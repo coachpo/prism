@@ -38,16 +38,34 @@ function errorsResponse(queryContext: string): UsageErrorsResponse {
     percentage: null,
     request_filters: null,
   };
+  const coverage: UsageErrorsResponse["coverage"] = {
+    requested_preset: "24h",
+    from_time: "2026-08-08T00:00:00Z",
+    to_time: "2026-08-09T00:00:00Z",
+    retention_from_time: null,
+    source: "raw",
+    complete: true,
+    gaps: [],
+  };
   return {
     generated_at: "2026-08-09T00:00:00Z",
-    coverage: {
-      requested_preset: "24h",
-      from_time: "2026-08-08T00:00:00Z",
-      to_time: "2026-08-09T00:00:00Z",
-      retention_from_time: null,
-      source: "raw",
-      complete: true,
-      gaps: [],
+    coverage,
+    dataset_coverage: { request_logs: coverage },
+    caliber: {
+      scope: "route_attempt",
+      grain: "upstream_attempt",
+      identity_basis: "attempt_target_model_id",
+      outcome_basis: "attempt_result",
+      latency_basis: "attempt_duration",
+      cost_basis: "none",
+      datasets: ["request_logs"],
+    },
+    samples: {
+      observation_count: 1,
+      latency_sample_count: 1,
+      latency_missing_count: 0,
+      cost_sample_count: 0,
+      cost_missing_count: 0,
     },
     requests_context: {
       view: "attempts",
@@ -60,6 +78,7 @@ function errorsResponse(queryContext: string): UsageErrorsResponse {
       request_count: 1,
       http_error_count: 1,
       stream_error_count: 0,
+      transport_error_count: 0,
       failed_count: 1,
       client_disconnected_count: 0,
       diagnostic_stream_anomaly_count: 0,
