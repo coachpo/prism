@@ -1,16 +1,12 @@
 # Backend Test Boundaries
 
-Choose one observable boundary for each regression:
+Test an observable contract at one layer. Use runner discovery, shared package `TestMain` and the existing disposable database/server builders; do not build binaries or create containers inside individual tests.
 
-- [Contract](contract/AGENTS.md): management HTTP/persistence contracts for one API surface.
-- [Integration](integration/AGENTS.md): startup, migration, launcher/container, retention, and cross-service contracts.
-- [Runtime](runtime/AGENTS.md): operation routes, request execution, retained request evidence, streaming, caches, and telemetry.
-- `priority/`: database/admission isolation, scheduler ownership, durable side effects, and no-inline-fallback behavior. Include this suite when changing admission, scheduler, outbox, pool, cache invalidation, or after-commit behavior.
+| Owner | Scope |
+| --- | --- |
+| `contract/` | One management HTTP/persistence boundary; reuse authenticated harness helpers. Do not duplicate the route artifact test in this suite. |
+| `integration/` | Bootstrap, migrations, launcher/container, retention and cross-service lifecycles. Use the checked-in migration runner and normalized schema fixture, not test-local schema rewrites. Keep restart-only and parse-only settings, single-image UID/GID and bootstrap path guards. The direct-entry SQL test verifies only disposable fixtures. |
+| `runtime/` | HTTP operation matrix, rejection isolation, hook residency, persisted operation names, execution and telemetry. Package-local tests own pure provider, planner, pricing and clock logic; runtime tests verify persisted card role and selection state independently. Use the existing upstream coordination and request-log harnesses. |
+| `priority/` | Include for changes to database/admission isolation, cache invalidation, scheduler, durable outboxes and after-commit behavior. |
 
-Go-specific rules:
-
-- Use the existing defaulted harness builders.
-- Route additions require operation matrix, rejection isolation, hook residency, and persisted operation-name coverage.
-- Migration regressions use the checked-in runner and normalized schema snapshots. Direct-entry changes need management omission/null/boolean, recursive routing versus entry rejection, witness/setup roots, model list/export/self-test selectors, and retained-row preservation coverage at their owning layers.
-- Keep bootstrap, launcher, partition retention, and Dockerfile regressions when changing their shipped contracts. Runtime allowlist absence and the container ownership/path contract remain permanent guards.
-- Use the narrowest owning suite first.
+Direct-entry changes cover omission/null/boolean rules, recursive reachability versus ingress rejection, witness/setup roots, model list/export/self-test selectors, cache transitions and retained-row preservation at their owning boundaries. Keep wrong-method, unsupported and non-entry rejection free of transport and durable side effects. Run the narrowest [affected backend check](../CONTRIBUTING.md#engineering-router).

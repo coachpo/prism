@@ -1,6 +1,10 @@
 # Runtime API
 
-This reference follows the [operation registry](../backend/internal/httpapi/runtime/operations.go). See [routing and execution](runtime-routing.md) for planning and attempt ownership, and [shared HTTP behavior](api-reference.md) for health and error envelopes.
+> **读取时机**：更改运行时方法、路径、原生能力、流或非流协议行为之前。
+>
+> **适用路径**：`backend/internal/httpapi/runtime/**`、`backend/internal/gateway/provider/**`
+
+Use the operation links below for caller-visible behavior. The [operation registry](../backend/internal/httpapi/runtime/operations.go) owns supported paths and methods. See [routing and execution](runtime-routing.md) for attempt ownership and [shared HTTP behavior](api-reference.md) for health and errors.
 
 Prism's runtime proxy is an explicit allowlist, not a full vendor API clone. It supports only the operations listed in this section through frozen Default profile id `1`. Other vendor routes, including stored-object, retrieve, delete, cancel, embedding, file, batch, and admin APIs, are outside Prism's runtime contract unless they appear in this allowlist.
 
@@ -8,7 +12,7 @@ Runtime proxy routes ignore management `X-Profile-Id` overrides and always resol
 
 After global CORS handling, the runtime branch applies HTTP proxy admission, then runtime proxy-key authentication, and only then the exact operation registry. HTTP admission and auth can therefore reject a `/v1` or `/v1beta` request before registry resolution. Registry rejections themselves do not read the request body or invoke planning, terminal-target admission, provider transport, telemetry, audit, feedback, or runtime side effects.
 
-When operator auth is enabled, runtime proxy routes require a valid active, unexpired proxy API key. Prism checks `Authorization: Bearer <key>` first, then `X-API-Key`, then `X-Goog-Api-Key`. Missing keys return `401` with `Proxy API key required`; invalid, inactive, expired, or unknown keys return `401` with `Invalid proxy API key`. When auth is disabled, supported runtime routes continue without proxy-key authentication. New runtime requests observe published auth and proxy-key changes. Rotation, disabling, and expiry invalidate the corresponding credentials for new requests while key enforcement is enabled. See the [management API](management-api.md#proxy-api-keys) for creation, rotation, and deletion.
+When operator auth is enabled, runtime proxy routes require a valid active, unexpired proxy API key. Prism checks `Authorization: Bearer <key>` first, then `X-API-Key`, then `X-Goog-Api-Key`. Missing keys return `401` with `Proxy API key required`; invalid, inactive, expired, or unknown keys return `401` with `Invalid proxy API key`. When auth is disabled, supported runtime routes continue without proxy-key authentication. New runtime requests observe published auth and proxy-key changes. Rotation, disabling, and expiry invalidate the corresponding credentials for new requests while key enforcement is enabled. See the [management API](management-api/settings.md#proxy-api-keys) for creation, rotation, and deletion.
 
 ## Supported Runtime Operations
 
@@ -43,7 +47,7 @@ When any planned Terminal Target candidate has custom request parameters configu
 
 Runtime planning keeps two explicit model indexes: all enabled models for recursive graph resolution, and only enabled `direct_request_enabled=true` models for client-bound operation lookup. A non-entry model ID therefore returns the existing `404` before provider transport, telemetry, audit, feedback, admission, or durable side effects; a direct parent may still resolve through that node. Once a direct root is accepted, planning orders its enabled mixed access-target rows once by `(position, id)` and lets the attached strategy shape the effective peer sequence: `single` keeps only the first enabled mixed row, `fill-first` walks the authored mixed order, and `round-robin` rotates the direct mixed rows once per request. A Model Target row recursively resolves through the child model's own strategy and contributes one contiguous block; a Terminal Target row contributes its own attempt. Candidate-local misses (zero-leaf child, unavailable connection, operation incompatibility, routing window closed) skip to the next effective peer, while cycle, depth, and missing-strategy errors fail closed. If no eligible Terminal Target is available inside the current retry window, Prism returns a routing-availability error before opening an upstream request. If all otherwise eligible attempts are blocked by admission counters, Prism returns `503` with `error: "admission_exhausted"` plus route-reason metadata before upstream transport. An OpenAI text request whose requested model does not accept the ingress operation rejects immediately with `400 openai_operation_not_supported`. Terminal Target connections that do not natively support the operation are skipped so later native attempts remain eligible; if every otherwise eligible attempt is wire-incompatible, Prism returns `400 openai_request_translation_unsupported` with `translation_mode: "none"` and `unsupported_reason: "operation_translation_unsupported"` before provider transport. Availability failures with no otherwise eligible attempt retain the ordinary `503` no-eligible-target response.
 
-Two family-neutral planning codes describe routing-schedule rejections, and this section is their authoritative definition. `terminal_target_schedule_closed` is returned when every terminal target the request evaluated was excluded solely because it sits outside its configured routing window; `terminal_target_schedule_unresolvable` is returned when they were all excluded solely because their routing timezone could not be resolved. Both are `503`. Neither fires when any other cause contributed to the failure — a mixed failure keeps the ordinary response and appends an `N of M` sentence to the detail instead, so the stable codes never overstate what happened. The closed code carries `schedule_excluded_connection_ids`, `schedule_excluded_connection_ids_truncated`, `schedule_excluded_connection_count`, `schedule_reference_now`, `schedule_earliest_next_open_at`, and `schedule_earliest_next_open_at_known`; the unresolvable code carries the matching `schedule_unresolvable_*` trio plus `schedule_reference_now`. The `_at` keys are absent whenever the matching `_known` flag is false.
+Two family-neutral planning codes describe routing-schedule rejections, and this section is their authoritative definition. `terminal_target_schedule_closed` is returned when every terminal target the request evaluated was excluded solely because it sits outside its configured routing window; `terminal_target_schedule_unresolvable` is returned when at least one evaluated target has an unresolvable routing timezone and all exclusions are schedule-related (closed or unresolvable). Both are `503`. Neither fires when any other cause contributed to the failure — a mixed failure keeps the ordinary response and appends an `N of M` sentence to the detail instead, so the stable codes never overstate what happened. The closed code carries `schedule_excluded_connection_ids`, `schedule_excluded_connection_ids_truncated`, `schedule_excluded_connection_count`, `schedule_reference_now`, `schedule_earliest_next_open_at`, and `schedule_earliest_next_open_at_known`; the unresolvable code carries the matching `schedule_unresolvable_*` trio plus `schedule_reference_now`. The `_at` keys are absent whenever the matching `_known` flag is false.
 
 Request-log detail keeps flat attribution fields for the ingress model, attempt target model, actual `terminal_target_id`, planned `selected_terminal_target_id`, endpoint, and operation translation mode. Deleted model-owned routing metadata is not exposed on public detail responses.
 
@@ -51,7 +55,7 @@ Request-log detail keeps flat attribution fields for the ingress model, attempt 
 
 OpenAI text routing is native-only and mode-strict. The requested model's `openai_accepted_format` and each Terminal Target connection's `openai_text_capability` use `responses_only`, `chat_completions_only`, or `dual_native`; both must be **exactly equal** (only the diagonal of the 3×3 mode matrix is legal). A requested model that does not accept the ingress operation returns `400 openai_operation_not_supported` before target resolution. A connection whose mode differs from the requested model is skipped so load balancing can try the next authored target; when every otherwise eligible connection is mode-incompatible, Prism returns `400 openai_request_translation_unsupported` before provider transport. The response detail is `Prism cannot translate this OpenAI request shape for the selected target.`, with `translation_mode: "none"` and `unsupported_reason: "operation_translation_unsupported"`. Responses adjunct operations, `openai.responses.input_tokens` and `openai.responses.compact`, require a responses-capable target, which equality guarantees for `responses_only` and `dual_native`.
 
-Management enforcement mirrors the runtime contract. Authoring any OpenAI relation (model to model, model to Terminal Target, including references to shared connections) whose source mode differs from the target mode is rejected with `422 Unprocessable` and issue code `target_openai_mode_mismatch` inside `routing_plan_issues`; disabled or inactive relations are not exempt. Changing a persisted model `openai_accepted_format` or connection `openai_text_capability` that would break an existing relation returns `409 Conflict`. Non-OpenAI families keep the existing api-family validation channels unchanged.
+Management enforces equality even for disabled or inactive relations. Graph authoring can reject with `422 target_openai_mode_mismatch` in `routing_plan_issues`; owner-scoped Terminal Target writes reject mismatched capability with `422` and a validation detail. A model mode change that breaks a persisted relation returns `409`.
 
 The internal `openaimodecheck.Check` scan is read-only and reports persisted `model_target`/`connection_target` violations in stable order. Startup invokes it as `openai_text_mode_check` after SQL migrations, pricing-transition validation, and observability upgrade, and before retention cutover and invariant/default seeds. A violation fails startup with `openai text mode equality check failed` and a summary. The executable has no separate `PRISM_OPENAI_MODE_PREFLIGHT` environment entrypoint.
 
@@ -59,212 +63,77 @@ Static diagnostics classify operation-set overlap as `full`, `partial`, or `none
 
 Prism does not convert requests, non-stream responses, or streams between Chat Completions and Responses. Native attempts use the ingress operation's upstream path and preserve `operation_translation_mode = "none"`. The `operation_translation_mode` columns and request-log fields remain readable for historical rows that recorded the retired translation values.
 
-### Application capability matrix
-
-The following application-spec example assumes these OpenAI text capabilities and matching access-target order:
-
-- `gpt-5.5`: `dual_native`
-- `gpt-5.4`: `dual_native`
-- `deepseek-v4-flash`: `chat_completions_only`
-
-Native request behavior (strict mode equality: each target shown is authored with the same mode as the requested model):
-
-| Requested model | Ingress path | Target capability | Upstream path | `operation_translation_mode` | Client-visible shape |
-| --- | --- | --- | --- | --- | --- |
-| `gpt-5.5` | `/v1/responses` | `dual_native` | `/v1/responses` | `none` | Responses |
-| `gpt-5.5` | `/v1/chat/completions` | `dual_native` | `/v1/chat/completions` | `none` | Chat Completions |
-| `gpt-5.4` | `/v1/responses` | `dual_native` | `/v1/responses` | `none` | Responses |
-| `gpt-5.4` | `/v1/chat/completions` | `dual_native` | `/v1/chat/completions` | `none` | Chat Completions |
-| `deepseek-v4-flash` | `/v1/responses` | `chat_completions_only` | No upstream request | N/A | Rejected |
-| `deepseek-v4-flash` | `/v1/chat/completions` | `chat_completions_only` | `/v1/chat/completions` | `none` | Chat Completions |
-
-Cross-mode targets are authoring-rejected before they can be persisted, so a requested `chat_completions_only` model can never reach a `dual_native` connection and a requested `responses_only` model can never reach a `dual_native` connection; such combinations would return `400 openai_request_translation_unsupported` before provider transport with zero upstream calls if they existed in legacy data.
-
 ## OpenAI image capability (independent dimension, containment)
 
 OpenAI image support is a second capability dimension that is independent of the text dimension. The requested model's `openai_image_operations` and each Terminal Target connection's `openai_image_capability` use `generations`, `edits`, or `generations_and_edits`; `NULL` means the row does not serve images at all. The two dimensions never answer for each other: a text capability serves no image operation, and an image capability serves no text operation.
 
 An OpenAI model or Terminal Target must declare at least one of the two dimensions. A row that declares neither could serve no operation, so `ck_model_configs_openai_dimensions` and `ck_connections_openai_dimensions` reject it, and the management API returns `400`/`422` with the same rule. `openai_accepted_format` and `openai_text_capability` are therefore nullable for `api_family = 'openai'`: a pure image model such as `gpt-image-2` speaks no text protocol.
 
-The frontend preserves that absence throughout Terminal Target authoring. `ConnectionDialog.tsx` hides the text capability section when the owner has no text mode; `useModelDetailDialogState.ts` and `connectionDataSupport.ts` preserve `null` in create/edit drafts and submitted OpenAI payloads, without substituting `responses_only`. Prefill keeps the destination owner's text capability. The local `classifyOpenAICoverage.ts` helper treats absent modes as empty text-operation sets: an owner with no accepted text operations has `full` text coverage because none is unserved. This display result proves neither image support nor a valid cross-mode relation; backend equality and image gates remain authoritative.
+An owner with no accepted text operations may display `full` text coverage because none is unserved. This proves neither image support nor a valid cross-mode relation; backend gates remain authoritative. Authoring preserves the destination owner's absent text mode rather than supplying a default.
 
-Image coverage is **containment**, not the strict equality the text dimension requires. Chat Completions and Responses are mutually exclusive wire protocols, so a text target speaking the other protocol is useless. Image generations and edits are additive capabilities on one protocol, so a target serving both can safely back a model that only accepts one. A Terminal Target must serve every image operation its owner model accepts and may serve more; a narrower target is rejected at authoring time with issue code `target_openai_image_uncovered`, and an omitted `openai_image_capability` is defaulted from the owner model's own image dimension.
+Image coverage is **containment**, not text mode equality. A Terminal Target must serve every image operation its owner model accepts and may serve more. Graph authoring can reject narrower coverage with `422 target_openai_image_uncovered` in `routing_plan_issues`; owner-scoped Terminal Target writes reject it with `422` and a validation detail. On creation, omitted image capability defaults from the owner.
 
 The image dimension has no separate startup check. Its authoring gate requires owner coverage, its runtime gate checks the requested image operation, and its diagnostics can describe partial coverage in an inspected graph. The `openai_text_mode_check` startup guard checks text equality only.
 
 At runtime an image request resolves against the image dimension alone: a model that does not accept the ingress image operation returns `400 openai_operation_not_supported` before target resolution, and Terminal Targets that do not serve it are skipped so later eligible attempts remain usable.
 
-## Retired Exact OpenAI Facade Routing
-
-Exact OpenAI facade routing and its model fields are retired. Runtime planning uses the requested model's ordinary access-target graph, native Terminal Target capability checks, and the attached Ban Policy strategy. Prism no longer performs context-window preflight filtering or returns context-window-exceeded planning errors.
-
-## Retired Overflow Replay
-
-Model-scoped overflow replay and its authoring fields are retired. Runtime planning now uses the ordinary operation registry, access-target graph, strict mode-equality checks, and the attached Ban Policy strategy. Public request-log and usage surfaces keep flat requested model, final target, Terminal Target, endpoint, and operation fields without nested retired routing metadata.
-
 ## OpenAI Operations
 
 ### Models
 
-```
-GET /v1/models
-```
-
-Local OpenAI-shaped `{"object":"list","data":[...]}` list of enabled `api_family="openai"` models with `direct_request_enabled=true` for frozen Default profile id `1`. Enabled non-entry Model Target nodes are omitted even though direct parents may route to them. Query parameters, including the retired `client_version`, do not select an alternate response shape. Prism does not contact configured model providers for this local operation.
+[Read the Models contract](runtime-api/models.md).
 
 ### Chat Completions
 
-```
-POST /v1/chat/completions
-```
-
-Request (standard OpenAI format):
-
-```json
-{
-  "model": "gpt-4o",
-  "messages": [
-    {"role": "system", "content": "You are a helpful assistant."},
-    {"role": "user", "content": "Hello!"}
-  ],
-  "temperature": 0.7,
-  "stream": false
-}
-```
-
-Response: Native attempts are proxied from an upstream Chat Completions-capable OpenAI endpoint. Canonical operation name: `openai.chat_completions`.
+[Read the Chat Completions contract](runtime-api/chat-completions.md).
 
 ### Responses
 
-```
-POST /v1/responses
-```
-
-Request (OpenAI Responses generation format):
-
-```json
-{
-  "model": "gpt-4o",
-  "input": "Hello!",
-  "stream": false
-}
-```
-
-Response: Native attempts are proxied from an upstream Responses-capable OpenAI endpoint. Canonical operation name: `openai.responses`.
+[Read the Responses contract](runtime-api/responses.md).
 
 ### Image Generations
 
-```
-POST /v1/images/generations
-```
-
-Request uses the upstream OpenAI-compatible image generation body, including body-bound `model`. `stream: true` opts into a server-sent event stream of `image_generation.partial_image` events terminated by `image_generation.completed`; the non-stream response is the ordinary `ImagesResponse` JSON body. Canonical operation name: `openai.images.generations`.
+[Read the Image Generations contract](runtime-api/image-generations.md).
 
 ### Image Edits
 
-```
-POST /v1/images/edits
-```
-
-Request uses the upstream OpenAI-compatible JSON image edit body, whose `images` array references inputs by URL, data URL, or uploaded file id. `stream: true` opts into `image_edit.partial_image` events terminated by `image_edit.completed`. Canonical operation name: `openai.images.edits`.
-
-`multipart/form-data` image edits are **not** part of this runtime contract. Only the JSON channel is registered, and the ordinary `20 MiB` request body limit applies. Because the operation binds its model from the JSON body, a multipart edit body cannot be routed and is rejected with `400 Cannot determine model for routing. Operation 'openai.images.edits' binds models from the body.` before provider transport; it is never proxied unrouted.
+[Read the Image Edits contract](runtime-api/image-edits.md).
 
 ### Responses Input Tokens
 
-```
-POST /v1/responses/input_tokens
-```
-
-Request uses the OpenAI Responses input-token counting format, including body-bound `model` and `input`.
-Response: Proxied directly from the upstream OpenAI-compatible endpoint. Canonical operation name: `openai.responses.input_tokens`.
+[Read the Responses Input Tokens contract](runtime-api/responses-input-tokens.md).
 
 ### Responses Compact
 
-```
-POST /v1/responses/compact
-```
-
-Request uses the OpenAI Responses compaction format, including body-bound `model` and `input`.
-Response: Proxied directly from the upstream OpenAI-compatible endpoint. Canonical operation name: `openai.responses.compact`.
+[Read the Responses Compact contract](runtime-api/responses-compact.md).
 
 ## Anthropic Operations
 
 ### Messages
 
-```
-POST /v1/messages
-```
-
-Request (standard Anthropic format):
-
-```json
-{
-  "model": "claude-sonnet-4-20250514",
-  "max_tokens": 1024,
-  "messages": [
-    {"role": "user", "content": "Hello!"}
-  ]
-}
-```
-
-Response: Proxied directly from the upstream Anthropic-compatible endpoint. Canonical operation name: `anthropic.messages`.
+[Read the Messages contract](runtime-api/messages.md).
 
 ### Token Count
 
-```
-POST /v1/messages/count_tokens
-```
-
-Request uses the upstream Anthropic-compatible token-count body, including body-bound `model`.
-Response: Proxied directly from the upstream Anthropic-compatible endpoint. Canonical operation name: `anthropic.count_tokens`.
+[Read the Token Count contract](runtime-api/anthropic-token-count.md).
 
 ## Gemini Operations
 
 ### Generate Content
 
-```
-POST /v1beta/models/{model}:generateContent
-```
-
-Request (standard Gemini native format):
-
-```json
-{
-  "contents": [
-    {
-      "role": "user",
-      "parts": [{"text": "Hello!"}]
-    }
-  ]
-}
-```
-
-Response: Proxied directly from the upstream Gemini-compatible endpoint. Canonical operation name: `gemini.generate_content`.
+[Read the Generate Content contract](runtime-api/generate-content.md).
 
 ### Stream Generate Content
 
-```
-POST /v1beta/models/{model}:streamGenerateContent
-```
-
-Request uses the upstream Gemini native generate-content body with the model bound from the path.
-Response: Proxied directly from the upstream Gemini-compatible endpoint. Canonical operation name: `gemini.stream_generate_content`.
-The `{model}` binding must be one non-empty path segment and cannot contain `/` or `:`.
+[Read the Stream Generate Content contract](runtime-api/stream-generate-content.md).
 
 ### Count Tokens
 
-```
-POST /v1beta/models/{model}:countTokens
-```
-
-Request uses the upstream Gemini native token-count body with the model bound from the path.
-Response: Proxied directly from the upstream Gemini-compatible endpoint. Canonical operation name: `gemini.count_tokens`.
-For all Gemini runtime paths in this section, the `{model}` binding must be one non-empty path segment and cannot contain `/` or `:`.
+[Read the Count Tokens contract](runtime-api/gemini-count-tokens.md).
 
 ## Streaming
 
-Streaming stays operation-native: `openai.chat_completions`, `openai.responses`, `openai.images.generations`, `openai.images.edits`, and `anthropic.messages` use their upstream-compatible request body flags, while `gemini.stream_generate_content` uses `POST /v1beta/models/{model}:streamGenerateContent`. Streaming responses are proxied from a natively compatible upstream.
+Streaming stays operation-native: `openai.chat_completions`, `openai.responses`, `openai.images.generations`, `openai.images.edits`, and `anthropic.messages` use their upstream-compatible request body flags, while `gemini.stream_generate_content` uses `POST /v1beta/models/{model}:streamGenerateContent`. Streaming responses are proxied from a natively compatible upstream. Token-count operations and Responses Compact are non-streaming.
 For Gemini, the `gemini.stream_generate_content` path is authoritative: `POST /v1beta/models/{model}:streamGenerateContent` is treated as streaming even when the request body omits `stream: true`. `gemini.generate_content` remains the non-stream generate-content operation.
 
 ## Token Usage Extraction

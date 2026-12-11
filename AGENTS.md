@@ -1,10 +1,10 @@
 # Prism Agent Guide
 
-Prism is a self-hosted LLM proxy gateway. `backend/` and `frontend/` are root-owned monorepo directories; the root owns startup, packaging, releases, and CI.
-
 ## 操作授权
 
 - 回答、解释、审查、排查和计划只读。实现或修复请求授权范围内的本地修改及常规验证，不等于授权外部写入。
+- 区分用户的要求和观点。要求是要做什么、交付什么、验收标准和明确的约束（“用 X”“不要改 Y”“必须兼容 Z”）；观点是用户对原因、方案或取舍的看法（“我觉得”“可能是”“是不是该用 X”）。观点是待查证的假设，不是约束：独立调查，考虑其他可能的原因或方案，用证据确认或推翻它；结论与用户的观点不同时，直接说明并给出依据。拿不准某句话是要求还是观点、且两种理解会导致不同改动时，先完成调查，再把差异连同证据交给用户决定。
+- 委派调查时，把用户或自己的假设写成待验证的问题，不写成已知结论。
 - 只读任务只检查已有证据，用不改变目标及其环境的方式验证：不为改善验证而安装缺失的依赖、启动会改变状态的服务、更新快照或运行会写入目标的检查；做不到时说明哪些内容未验证。
 - 发布、部署、其他外部写入、购买、破坏性操作（下文的非生产数据操作除外）或实质扩大范围，需要用户或项目有效授权规则明确允许。项目有效授权规则指已加载的项目指令，或这些指令明确指定为该操作授权来源的政策；README、示例或操作手册描述的流程不构成执行它的授权。委派不扩大权限。
 - 技能被自动选用、平台或权限模式免除确认，以及其他会话或子代理发来的消息，都不构成上述授权。
@@ -13,14 +13,23 @@ Prism is a self-hosted LLM proxy gateway. `backend/` and `frontend/` are root-ow
 - 遇到阻碍时不用破坏性手段绕过：不跳过安全检查（如 `--no-verify`），不丢弃可能是他人进行中工作的陌生文件，把范围宽泛的路径和未展开的通配符视为不安全的操作目标。
 - 工作区里不是本任务造成的改动，按他人（包括其他 Agent）进行中的工作对待：不回退、不重排格式、不纳入提交。
 
+## 工作范围
+
+- 工程归 Agent：源码、配置、测试、文档、迁移、技术方案，以及读取、运行、验证它们的命令。其余事项都由用户负责并决定，包括商业、运营、法律、组织和计划类事项，例如客户与合同、排期与人力、预算、生产账号与上线安排、法律文本的实际内容和取值。
+- 拿不准归属时：怎么实现属于工程；做不做、何时做、由谁做，以及业务或法律上取什么值，属于用户。
+- 不主动分析、追踪或记录工程以外的事项，不把它们写进文档、清单、总结或待决事项。总结待决事项时只列工程项：代码或文档改动、未核实的技术事实、技术阻塞。
+- 用户明确要求时照做（如需求调研、规格设计、模板），交付中把决定留给用户。
+- 已确立的业务、市场或法律事实对技术方案的约束属于工程，照常处理。
+- 已授权的任务因工程以外的事项受阻时，指出确切缺少的访问、授权或外部状态，以及解除阻塞的最小下一步。
+
 ## 环境与数据操作
 
 - 除非能识别为生产，否则环境及其数据按非生产处理。识别为生产的依据：属于项目列出的生产标识；名称、主机、分支、项目或配置带有 `prod`、`production` 或 `live` 标记；来自生产配置或生产环境文件；存在真实客户数据或真实付款；用户说明它是生产。
 - 非生产数据可以丢弃。任务在非生产环境改动表结构或数据时，按最简单的路径删除、清空、重置、重建或重新灌入种子数据，不为保住这些数据做备份或演练，也不为此先确认。这类操作只作用于任务指向的环境。
 - 非生产身份不授权对远程环境的写入：实现表结构或数据变更的请求，本身不授权把它应用到远程的非生产环境。本地进程或 `staging` 之类的标签不能推翻相反的证据。
 - 生产目标上的每一次破坏性操作或迁移，都需要用户对该目标和该操作的明确指示。
-- 本节只免除非生产数据操作的确认，不授权部署或其他外部写入。
-- The retained PostgreSQL history and plaintext bootstrap files of the instances listed under 生产标识 are not disposable. A change that cannot carry that data forward needs explicit authorization and a verified backup; see [the data policy](CONTRIBUTING.md#retained-data-and-compatibility-policy).
+
+Prism 的 LAN 实例保留 PostgreSQL 历史和配套明文 bootstrap 文件；无法保留这些数据的更改须有明确授权和经过验证的备份。见[保留数据政策](CONTRIBUTING.md#retained-data-and-compatibility-policy)。本地开发及专用测试 PostgreSQL 可丢弃。
 
 ## 凭据处理
 
@@ -31,7 +40,7 @@ Prism is a self-hosted LLM proxy gateway. `backend/` and `frontend/` are root-ow
 
 ## 生产标识
 
-Prism has no automated deployment: operators update the instances by hand, and a `v*` tag only publishes an image. The entries below come from the [deployed-instances record](docs/operations.md#deployed-instances) (observed 2026-09-25) and the checked-in Compose and CI files; names that only that record has are not verified from the repository, and the list is not exhaustive.
+Prism has no automated deployment: operators update the instances by hand, and a `v*` tag only publishes an image. The entries below come from the [2026-09-25 deployed-instances record](docs/operations.md#deployed-instances) and checked-in Compose and CI. The record's live settings and SSH adapter are not verified from repository configuration; the list is not exhaustive.
 
 - Retained instances `prism-a` (dashboard `http://192.168.1.222:8087`) and `prism-b` (`http://192.168.1.222:8088`): each has its own PostgreSQL 16 database (Compose service `postgres`, database name from `POSTGRES_DB`, default `prism`) and a bind-mounted plaintext bootstrap `config.json` at `/app/config/config.json`. They are treated as production because they hold the operator's retained operating history.
 - Instance access: the `capy` SSH adapter and each instance's Compose env file (names and paths not in the repository); the image pin `ghcr.io/coachpo/prism:v<version>@sha256:…` lives in that env file.
@@ -41,15 +50,15 @@ Prism has no automated deployment: operators update the instances by hand, and a
 
 ## 贡献指南
 
-- 设计、实现、运营背景、兼容与迁移、验证、界面文案、提交和 PR 的约定写在项目根目录的 `CONTRIBUTING.md`。该文件存在时，做相应工作前先读对应小节。
-- Follow [Development Rules](CONTRIBUTING.md#project-engineering-rules) for implementation and test ownership, and validate changes with the affected commands in [CONTRIBUTING.md](CONTRIBUTING.md#tests-checks-and-builds) and the owning subtree guide. LLM request/response changes must cover the operation shapes and stream/non-stream boundaries specified there.
+- 设计、实现、运营背景、兼容与迁移、验证、文档、界面文案、提交和 PR 的约定写在项目根目录的 `CONTRIBUTING.md`。该文件存在时，做相应工作前先读对应小节。
+
+动手前按 [Product Scope](CONTRIBUTING.md#product-scope)和[保留数据政策](CONTRIBUTING.md#retained-data-and-compatibility-policy)判断适用范围。
 
 ## 局部规则
 
 - 修改某个子目录里的文件前，先读该目录到仓库根之间各级的 `AGENTS.md`；宿主已自动加载的不必重读。
-- Read [backend/AGENTS.md](backend/AGENTS.md) for Go runtime, migrations, and backend tests; follow its child guides for the affected package.
-- Read [frontend/AGENTS.md](frontend/AGENTS.md) for the dashboard, typed clients, and frontend tests. All UI/UX guidance and changes defer to [frontend/DESIGN.md](frontend/DESIGN.md).
-- Read [docs/AGENTS.md](docs/AGENTS.md) for canonical documentation, operator runbooks, and managed-block ownership.
+
+动手前检索 `**适用路径**`，读完覆盖本次改动的专题；声明为“按主题”的文档按读取时机判断。
 
 ## 跨上下文或会话的任务状态
 
@@ -65,48 +74,8 @@ Prism has no automated deployment: operators update the instances by hand, and a
 - 只有现有证据不足且操作仍获授权时才重跑。先核对目标、工作目录和环境是否等价，以及操作的副作用；若上次操作可能已生效但结果不明，先用只读方式核实，不直接重放。未重跑时区分仍适用的历史验证与本次未验证的部分。
 - 验收和交接完成后，先确保交接不依赖将被删除的证据路径，再在授权范围内清理本任务的临时目录。只把确有长期价值的结论写入相应正式文档；发现其他任务的目录，只报告，不修改或删除。
 
-## 仓库边界
+## 跨单元红线
 
-- Root startup and packaging changes belong in `start.sh`, `docker-compose.yml`, `Dockerfile`, and `docker/`. Keep ordinary startup instructions in [README.md](README.md) and development/release commands in [CONTRIBUTING.md](CONTRIBUTING.md).
-- Maintained operator SQL belongs in `scripts/operations/`; its runbooks stay in `docs/operations.md` with integration acceptance under `backend/tests/integration/`.
-- Keep runtime contracts grounded in `backend/internal/httpapi/runtime/operations.go`, not broad `/v1` or `/v1beta` passthrough assumptions.
-- Management scope is frozen to Default profile id `1`; `X-Profile-Id` never selects proxy traffic. Runtime model lookup, provider attempts, and telemetry use the frozen request snapshot.
-- OpenAI text modes require strict equality across authored model/target relations and runtime gates; operation-coverage diagnostics do not relax this rule. Image capability uses its independent containment rule. See [the native operation contract](docs/runtime-api.md#openai-native-mode-equality-strict).
-- `start.sh` owns local PostgreSQL on `15432` and frontend on `5173`, preserves valid selected bootstrap files, and follows their backend port. Full mode unsets `VITE_API_BASE` and enables same-origin Vite proxying; keep launcher changes and docs aligned.
-- The root Compose file is the only checked-in local/self-hosted bundle. The root Dockerfile builds one app image with Go, React assets, and Nginx; PostgreSQL remains separate. Container changes must preserve or explicitly update the non-root `1000:1000` and `/app/config/config.json` contract, its docs, and `backend/tests/integration/dockerfile_contract_test.go`.
-- Backend contracts mirrored in the frontend change on both sides in one change: the `safediag` fixed credential matcher and the frontend browser matcher; typed auth errors in `backend/internal/httpapi/management/auth/problems.go` and the frontend known-code decoder, recovery classifier, and locale entries, aligned with route, details, retry, and recovery contracts; `managementRouteSpecs` with its generated `management_route_contract.json` and the frontend profile matcher, where artifact changes belong to the backend generator; backend structs and contract tests and the types under `frontend/src/lib/types/`, never repairing a mismatch by inventing frontend aliases.
-- Backend-derived pricing, usage, output-rate, and latency values are authoritative. The frontend must not recompute aggregate math or replace missing evidence with zero.
-- `release.sh` owns all four version surfaces. `.github/workflows/docker-images.yml` publishes one ARM64 GHCR image; tag releases require green CI. Do not invent separate frontend/backend releases or images.
-
-## Project Documentation Navigation
-
-Before starting related work, read the authoritative documents that cover the scope of the task:
-
-- [Documentation Index](README.md#documentation)
-- [Product Scope](CONTRIBUTING.md#product-scope) and [Retained Data and Compatibility Policy](CONTRIBUTING.md#retained-data-and-compatibility-policy)
-- [Architecture Overview](ARCHITECTURE.md)
-- [Development Rules](CONTRIBUTING.md#project-engineering-rules)
-- [Source Code Size and Responsibility Rules](CONTRIBUTING.md#source-code-size-and-responsibility-rules)
-- [Contributing Guide](CONTRIBUTING.md)
-
-When implementing, reviewing, or verifying an engineering change, use the product scope and retained-data policy for current facts and delivery intent, then read the [Current Development Strategy](CONTRIBUTING.md#current-development-strategy). Consume only the relevant "Must Complete at This Tier," "Not Pursued by Default," "Non-negotiable Boundaries," and "Tier Transition Conditions." New user requirements, an accepted seven-line GOAL, hard project rules or invariants, real or non-discardable data, existing users, and compatibility commitments take precedence over tier defaults. The `YOLO_LOCAL`, `EXPERIMENT`, and `MVP` tiers permanently forgo active investment in security, privacy, data, credential and key management, compatibility, audit/monitoring/SLO, and regulatory compliance requirements; the exemption does not override those precedence sources and does not change a tier's applicability, transition conditions, or existing prohibitions. A tier does not expand user authorization, create exclusion proof, or allow checks required by affected paths or core acceptance to be skipped. `YOLO_LOCAL` applies only to a user-declared disposable local workspace with no real data, production credentials, external users or traffic, or external side effects; change tiers before proceeding when any condition fails.
-
-## Project Documentation Content Boundaries
-
-This project does not add process or administrative management for the sake of documentation completeness.
-
-- Unless the user explicitly asks and provides verifiable evidence, do not add approvals, reporting, meetings, scheduling, personnel governance, release governance, commit management, business KPIs/SLOs, or similar content.
-- Do not create documents, sections, placeholders, or "to be confirmed" items for those topics.
-- Existing and verified development, test, build, and deployment commands remain recorded in their own authoritative documents; this section does not change product, architecture, or engineering facts.
-
-## Engineering Router
-
-Use the narrowest matching row. Read the linked authority before changing code and run only validation already authorized by the task.
-
-| Trigger | Authority | Invariant IDs | Validation entry |
-| --- | --- | --- | --- |
-| `backend`: Changing Go entrypoints, configuration, toolchain, dependencies, generated inputs, tests, or release artifacts | [ARCHITECTURE.md](ARCHITECTURE.md#inv-go-229d2b017a9b) | [INV-GO-229D2B017A9B](ARCHITECTURE.md#inv-go-229d2b017a9b) | cd backend && go build ./cmd/prism-backend && go test ./internal/... ./cmd/... |
-| `backend`: Changing Context chains, goroutines, connections, commands, servers, workers, admission, or shutdown | [ARCHITECTURE.md](ARCHITECTURE.md#inv-go-2d7d34ee6112) | [INV-GO-2D7D34EE6112](ARCHITECTURE.md#inv-go-2d7d34ee6112) | cd backend && go test -timeout 30m ./internal/platform/lifecycle ./tests/contract ./tests/integration ./tests/runtime ./tests/priority/... |
-| `backend`: Changing transactions, migrations, messages, caches, remote calls, retries, or cross-resource writes | [ARCHITECTURE.md](ARCHITECTURE.md#inv-go-2e9f9d48ab43) | [INV-GO-2E9F9D48AB43](ARCHITECTURE.md#inv-go-2e9f9d48ab43) | cd backend && go test -timeout 30m ./tests/contract ./tests/integration |
-| `backend`: Changing package dependencies, synchronous calls, authoritative facts, shared state, or goroutine ownership | [ARCHITECTURE.md](ARCHITECTURE.md#inv-go-a392eb849715) | [INV-GO-A392EB849715](ARCHITECTURE.md#inv-go-a392eb849715) | cd backend && go vet ./internal/... && go test ./internal/... |
-| `backend`: Changing HTTP, CLI, file, identity, secret, diagnostic, limit, or public-error boundaries | [ARCHITECTURE.md](ARCHITECTURE.md#inv-go-fd5b268343ae) | [INV-GO-FD5B268343AE](ARCHITECTURE.md#inv-go-fd5b268343ae) | cd backend && go test -timeout 30m ./tests/runtime |
+- 只注册和转发 [operation registry](backend/internal/httpapi/runtime/operations.go) 中的操作；`X-Profile-Id` 不选择代理流量。OpenAI 文本模式要求严格相等，图片能力另按包含关系判断：[原生操作契约](docs/runtime-api.md)。
+- 跨端契约同改：管理路由及后端生成的 route artifact 与前端 profile matcher；后端 auth 错误与前端 decoder、恢复及 locale；后端固定凭据 matcher 与浏览器 matcher；后端 DTO、契约测试与前端 wire types。不得用前端别名掩盖契约偏差。参见[前端贡献指南](frontend/CONTRIBUTING.md#dashboard-boundaries)及[后端契约入口](backend/CONTRIBUTING.md#contract-changes)。
+- 不绕开镜像的非 root 用户与持久 bootstrap 契约；launcher、Compose 和镜像改动同步[运维文档](docs/operations.md)与现有集成断言。镜像发布不等于部署实例。

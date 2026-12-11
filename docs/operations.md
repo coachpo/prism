@@ -1,35 +1,26 @@
 # Operating Prism
 
+> **读取时机**：更改启动引导、打包、实例配置、数据恢复或运维 SQL 之前。
+>
+> **适用路径**：`start.sh`、`release.sh`、`Dockerfile`、`docker-compose.yml`、`docker/**`、`scripts/operations/**`
+
 Use the [README quick start](../README.md#quick-start) for first startup. [Deployed instances](#deployed-instances) contains dated deployment observations. The [data policy](../CONTRIBUTING.md#retained-data-and-compatibility-policy) governs retained PostgreSQL and bootstrap state.
 
 ## Local Tooling and Build Workflow
 
-- Prism is a monorepo: `backend/` and `frontend/` are root-owned directories that share the root launcher, release helper, and CI wiring.
-- Root local orchestration lives in `start.sh`. It first validates `full|headless`, then loads the root `.env` only for variables absent from the invoking shell. Shell-provided values therefore take precedence over `.env`; the script restores its original `PATH` after loading the file.
-- The launcher then checks required tools, resolves and exports `PRISM_CONFIG_PATH` (defaulting to repo-local `config.json`) and its local `DATABASE_URL` (`localhost:15432`), builds `backend/prism-backend`, seeds a missing bootstrap file, and validates the selected bootstrap file against the local launcher contract.
-- Only after that validation does it bring down the helper compose project, reclaim Prism's backend/frontend ports, verify PostgreSQL port availability, start and wait for the PostgreSQL service from root `docker-compose.yml`, start the backend, and finally start Vite for `full` mode. The backend follows `server.port` in the selected bootstrap file; fresh local seeds use `8000`. PostgreSQL and Vite remain fixed at `15432` and `5173`.
-- `./start.sh full` launches the frontend on `5173`, unsets `VITE_API_BASE`, and enables a launcher-local Vite proxy via `PRISM_VITE_PROXY_ENABLED=1` plus `PRISM_VITE_PROXY_TARGET` pointed at that effective backend port so browser traffic stays same-origin.
-- Canonical startup config lives in a plaintext bootstrap JSON selected by `PRISM_CONFIG_PATH`; backend-native fresh seeds use listener `0.0.0.0:8000`, localhost/127.0.0.1 CORS origins on `5173`, and `runtime.sideEffects.attemptTimeout="10s"`; the database URL defaults to `postgres://prism:prism@localhost:5432/prism?sslmode=disable` unless `DATABASE_URL` is set, while `start.sh` sets `DATABASE_URL` to the local launcher PostgreSQL DSN on host port `15432` before seeding.
-- The root `Dockerfile` plus root `docker-compose.yml` are the default local/self-hosted bundle: Compose builds one Prism app image, runs PostgreSQL as a separate service, and the app image always includes the Go backend, migrations, version metadata, React assets, and Nginx. Nginx's `PRISM_BACKEND_UPSTREAM_PORT` is a static environment substitution; it is not derived from the bootstrap file. Any container deployment that changes bootstrap `server.port` must set `PRISM_BACKEND_UPSTREAM_PORT` to the same port.
-- The root app image runs as `prism:prism`, UID/GID `1000:1000`. Container deployments that bind mount `/app/config` or any other `PRISM_CONFIG_PATH` parent must make that host directory writable by UID/GID `1000:1000`; new and existing root-owned mounts should be prepared once with `sudo chown -R 1000:1000 <prism-config-dir>` and `sudo chmod 0700 <prism-config-dir>`.
-- Bootstrap JSON is strict v1: `meta.schemaVersion` must be `1`, unknown fields are rejected, and `runtime.sideEffects.attemptTimeout` is a required positive duration. The `runtime.transport` config section was removed outright (no compatibility shell); a leftover `runtime.transport` block is rejected with a readable migration error rather than a bare unknown-field error. Legacy encrypted bootstrap fields (`secretPayload`, `database.urlSecretRef`, and `auth.jwtSigningKeySecretRef`) are rejected rather than migrated at boot. Missing files are seeded once, and the entrypoint has a narrow repair path for stale files rejected only because they contain retired `docsEnabled`; other invalid legacy shapes fail validation.
-- Safe bootstrap snapshots expose non-secret values and secret metadata only. They never return secret material; `runtime.secretEncryptionKey` is preserve-only in v1; no management API edits the bootstrap document. File-backed startup edits require a process restart because Prism does not watch external config changes. Existing valid files are preserved until an operator stops Prism, removes or relocates the file, and restarts.
-- `database.pools.realtime`, `auth.resetCodeTtlSeconds`, `runtime.routing.openaiTerminalTranslationMode`, `stateTransfer.bundleEncryptionKey`, `mail`, and `telemetry` remain parse-and-validate compatibility fields for live `config.json` files. They do not restore the removed realtime pool, reset-code TTL override, terminal-translation mode, state transfer, mail delivery, or telemetry exporter processes.
-- The backend does not mount a local `/metrics` scrape endpoint.
-- Request-history APIs and settings-page state flows remain PostgreSQL-backed product state instead of bootstrap telemetry ownership.
-- Disaster recovery is handled outside the dashboard with `pg_dump` plus a copy of the plaintext startup config.
-- `.github/workflows/docker-images.yml` publishes only `ghcr.io/<owner>/<repo>` from the root Dockerfile for `linux/arm64`, using a native ARM64 runner. Tag pushes require a green CI conclusion for the tagged commit; manual dispatch publishes a `manual-<sha>` image, while only release tags move `latest`. `.github/workflows/cleanup.yml` prunes untagged versions of that single package; its safety assumption is the current single-platform manifest with provenance and SBOM manifests disabled.
+Use [the root launcher](../start.sh) for development. Shell variables override the root `.env`. The launcher validates the selected bootstrap file before reclaiming ports, starts PostgreSQL on `15432` and Vite in full mode on `5173`, and follows the bootstrap backend port. Full mode routes browser calls, including health, through the same-origin Vite proxy.
+
+The [Dockerfile](../Dockerfile) packages one app image; [Compose](../docker-compose.yml) runs PostgreSQL separately. Keep the bootstrap directory writable by UID/GID `1000:1000` and private. If you change the bootstrap `server.port`, set Nginx's `PRISM_BACKEND_UPSTREAM_PORT` to match before starting the container; Nginx does not read the bootstrap file. [Release conventions](../CONTRIBUTING.md#releases) cover the image name and tag behavior. Untagged image cleanup relies on the current single-platform manifest without provenance or SBOM manifests.
 
 ## Startup Config File
 
-Prism loads steady-state startup settings from the plaintext `config.json` selected by `PRISM_CONFIG_PATH`. The live v1 file requires `meta`, `server`, `database.url`, `database.pools`, `database.managementAdmission`, `runtime.secretEncryptionKey`, `runtime.sideEffects`, `http.corsAllowedOrigins`, and `auth`. Optional top-level sections are `alerting`, `mail`, `telemetry`, and `stateTransfer`; `mail`, `telemetry`, and `stateTransfer` are parsed for compatibility only and do not re-enable retired behavior. The `runtime.transport` section was removed outright and is rejected with a readable migration error when present. The management API does not edit this file; external edits require a Prism restart before they affect the running process.
+The plaintext file selected by `PRISM_CONFIG_PATH` is the authoritative startup configuration after seeding. `DATABASE_URL` supplies the initial seed only. See the [v1 document](../backend/internal/platform/config/bootstrap_document.go), [seed defaults](../backend/internal/platform/config/bootstrap_seed.go), and [legacy validation](../backend/internal/platform/config/bootstrap_legacy_format.go) for the shape. Management never edits the bootstrap file; external edits require an explicit process restart.
+
+Unknown fields and retired encrypted bootstrap shapes fail startup; `runtime.transport` receives a specific migration error. Startup only auto-reseeds a stale file rejected because of the retired `docsEnabled` field; this is **a file replacement**, not an in-place field deletion. For retained installations, inspect and correct stale configuration before starting and keep the verified original with the matching database backup. Legacy mail, exporter telemetry, state transfer and other accepted legacy options are parse-only; they do not reactivate retired services. The v1 encryption key is preserve-only, and safe bootstrap snapshots never return secret values.
 
 ## Configuration Persistence
 
-- Runtime and management configuration is stored in PostgreSQL with Go-backend-managed schema migrations applied at startup.
-- Startup/bootstrap process settings are owned by the plaintext `config.json` bootstrap file; external edits require a Prism restart.
-- The default profile exists from the first startup and remains editable after initialization.
-- Database setup is managed by the Go backend runtime and applies the checked-in fresh-install baseline on startup.
+PostgreSQL owns models, endpoints, policies, operator settings and retained history. Checked-in migrations run at startup. The independent bootstrap file owns process settings and must accompany the database backup.
 
 ## Deployment Inspection
 
@@ -39,7 +30,7 @@ Record the actual app image identity and the latest applied entry in `prism_sche
 
 ## Deployed Instances
 
-Observation-time facts, not continuous health guarantees. Both instances were deployed and verified on 2026-09-25 at 00:57 UTC through the `capy` SSH adapter, selected Docker/Compose fields, PostgreSQL metadata, and the health, Requests, `/v1/models`, and loadbalance strategy list and preview APIs:
+Historical observations carried forward from the prior deployment record; the live state is not verified by this repository. Both instances were reported deployed and verified on 2026-09-25 at 00:57 UTC through the `capy` SSH adapter, selected Docker/Compose fields, PostgreSQL metadata, and the health, Requests, `/v1/models`, and loadbalance strategy list and preview APIs:
 
 | Instance | Dashboard | App / PostgreSQL health | App version | Latest migration |
 | --- | --- | --- | --- | --- |
@@ -271,4 +262,53 @@ On a phone, start with the request summary and enter the full investigation. Obs
 
 ## Diagnose Routing and Observability
 
-Open **连接状态** at `/observe/routing-health`. Its Current State shows the live process. The Events timeline uses its own retained time window and reports coverage gaps. Use [priority enforcement and failure modes](priority-enforcement.md) to interpret admission responses, lane pressure, worker lag, durable telemetry, best-effort feedback, and cache-generation failures. The [backend regression commands](../CONTRIBUTING.md#tests-checks-and-builds) include the priority suites for local validation.
+Open **连接状态** at `/observe/routing-health`. Its Current State shows the live process. The Events timeline uses its own retained time window and reports coverage gaps. Use [priority enforcement and failure modes](priority-enforcement.md) to interpret admission responses, lane pressure, worker lag, durable telemetry, best-effort feedback, and cache-generation failures. The [backend regression commands](../backend/CONTRIBUTING.md#tests-and-build) include the priority suites for local validation.
+
+## Retained History Maintenance
+
+Prism drops wholly expired UTC partitions. Only the cutoff-overlapping child receives bounded row deletes and follow-up vacuum. The following inspection is read-only. For retained instances, authorization and a verified backup are required before manual destructive maintenance; preview the applicable retention operation first.
+
+Operators can inspect managed root, child, and TOAST relation sizes with a read-only catalog query. Partitioned roots normally have `reltoastrelid = 0`; physical child partitions can own TOAST relations through `pg_class.reltoastrelid`.
+
+```sql
+WITH managed_roots(root_name) AS (
+  VALUES
+    ('request_logs'),
+    ('audit_logs'),
+    ('usage_request_events'),
+    ('loadbalance_events')
+)
+SELECT
+  parent.relname AS root_relation,
+  parent.reltoastrelid::int8 AS root_reltoastrelid,
+  pg_total_relation_size(parent.oid) AS root_total_bytes,
+  pg_relation_size(parent.oid) AS root_main_bytes,
+  child.relname AS child_partition,
+  pg_get_expr(child.relpartbound, child.oid) AS child_partition_bound,
+  child.reltoastrelid::int8 AS child_reltoastrelid,
+  pg_total_relation_size(child.oid) AS child_total_bytes,
+  pg_relation_size(child.oid) AS child_main_bytes,
+  toast_ns.nspname AS toast_schema,
+  toast.relname AS toast_relation,
+  COALESCE(pg_total_relation_size(toast.oid), 0) AS toast_total_bytes,
+  COALESCE(pg_relation_size(toast.oid), 0) AS toast_main_bytes
+FROM managed_roots
+JOIN pg_class parent ON parent.relname = managed_roots.root_name
+JOIN pg_namespace parent_ns ON parent_ns.oid = parent.relnamespace
+JOIN pg_inherits inheritance ON inheritance.inhparent = parent.oid
+JOIN pg_class child ON child.oid = inheritance.inhrelid
+JOIN pg_namespace child_ns ON child_ns.oid = child.relnamespace
+LEFT JOIN pg_class toast ON toast.oid = child.reltoastrelid
+LEFT JOIN pg_namespace toast_ns ON toast_ns.oid = toast.relnamespace
+WHERE parent_ns.nspname = 'public'
+  AND child_ns.nspname = 'public'
+ORDER BY parent.relname, child.relname;
+```
+
+If an operator performs manual bounded deletes against the cutoff-overlapping boundary child, the standard follow-up is the same child-only vacuum Prism uses automatically. Replace the child name with the actual boundary partition and do not run this against the partitioned root or already expired children.
+
+```sql
+VACUUM (ANALYZE, PROCESS_TOAST TRUE) public.request_logs_pYYYYMMDD;
+```
+
+Routine retention does not run parent-root bulk deletes. Operator-only shrink tools such as `VACUUM FULL`, `CLUSTER`, and `pg_repack` are manual or emergency database actions. They are not automatic retention steps, and `pg_repack` is not installed in the default local `postgres:16-alpine` image.

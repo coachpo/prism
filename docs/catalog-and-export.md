@@ -1,6 +1,6 @@
 # Catalog Metadata, Pricing Import, and Client Export
 
-Shipped behavior of models.dev catalog binding, source-linked pricing import, and Pi and OpenCode client configuration export. Wire fields are in the [Management API](management-api.md#model-catalog-metadata-modelsdev); the loading procedure is in [operations](operations.md#client-configuration-export-quick-guide).
+Shipped behavior of models.dev catalog binding, source-linked pricing import, and Pi and OpenCode client configuration export. Wire fields are in the [Management API](management-api/model-catalog.md#model-catalog-metadata-modelsdev); the loading procedure is in [operations](operations.md#client-configuration-export-quick-guide).
 
 ## Product Behavior
 

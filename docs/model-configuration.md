@@ -2,15 +2,7 @@
 
 Shipped behavior of model configuration, endpoints, Terminal Targets, header and parameter injection, and profile scope. Wire fields are in the [Management API](management-api.md); tables are in the [data model](data-model.md); routing and failover behavior is in [load balancing](load-balancing.md) and [runtime routing](runtime-routing.md).
 
-## Product Behavior
-
-### Multi-Family Proxy
-
-- Operation-registered proxy support for OpenAI Chat Completions, Responses/input-token/compact, image generations/edits, Anthropic Messages/count-token, and Gemini generate/stream/count-token operations
-- Supports native streaming (SSE) and non-streaming generation responses; token-count operations and Responses compact remain non-streaming
-- Preserves native request/response formats per API family
-- Runtime compatibility is fixed by `api_family`
-- `GET /v1/models` is local and returns the OpenAI `object`/`data` list for enabled OpenAI models whose `model_configs.direct_request_enabled` is true; query parameters do not select an alternate response shape
+Use the [glossary](glossary.md) for Endpoint, Model Target, Terminal Target and upstream identity, and the [runtime registry](runtime-api.md) for supported operations.
 
 ### Model Configuration
 
@@ -56,19 +48,15 @@ Allow operators to attach an optional static top-level JSON object (`custom_requ
 - This is plaintext, non-secret configuration: the management API echoes it, and enabling request-body audit capture stores the final merged upstream body (which includes the injected parameters); validation errors and logs never echo the configured values
 - Prism does not guess vendors, download provider catalogs, or verify provider slugs; whether an upstream accepts or honors a parameter is the operator's and upstream's responsibility (for example OpenRouter `provider.only` / `provider.order` / `allow_fallbacks`)
 
-### Supported API Families
-
-- The application exclusively supports the shipped OpenAI, Anthropic, and Gemini `api_family` values
-
 ### Configurable Header Blocklist
 
-Database-backed header blocklist with CRUD API. Supports exact and prefix match types. System defaults for Cloudflare tunnel metadata, tracing headers, and standard proxy headers. Applied by the Go runtime on every request.
+The [Header Blocklist contract](management-api/header-blocklist.md) governs system and authored rules. Its final runtime filter also applies to per-target headers.
 
 ### Frozen Profile Scope
 
 - Prism preserves the `profiles` table and all `profile_id` storage columns for historical attribution and a future unfreeze path.
 - Profile-scoped management APIs are pinned to Default profile id `1`; `X-Profile-Id` is accepted for compatibility and ignored.
-- Global management routes stay outside profile scoping. Global routes include auth, auth-setting flows, `GET/PUT /api/settings/log-retention`, destructive preflights and manual jobs under `/api/maintenance/log-retention/*`, and global retention job list/detail/cancel under `/api/management/jobs*`.
+- [Global management routes](api-reference.md#profile-context-semantics) stay outside profile scoping.
 - Profile lifecycle APIs are not exposed in the current management surface.
 - Runtime proxy traffic on `/v1/*` and `/v1beta/*` ignores management profile headers and always resolves against frozen Default profile id `1`; `X-Profile-Id` and profile fields remain compatibility/storage attribution only.
 - Observability rows (`request_logs`, `audit_logs`) carry immutable `profile_id` attribution for historical correctness.

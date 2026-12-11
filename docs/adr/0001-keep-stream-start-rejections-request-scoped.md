@@ -14,4 +14,4 @@ A later request can still select the same target, with the usual admission and B
 
 ## Evidence
 
-The decision and rationale are recorded in commit `d456757`. The implementation separates [first-event inspection](../../backend/internal/httpapi/runtime/stream_start_inspection.go) from [request execution](../../backend/internal/httpapi/runtime/request_execution_loop.go). The [runtime regression test](../../backend/tests/runtime/stream_start_error_reroute_test.go) covers rerouting and subsequent requests.
+The decision and rationale are recorded in commit `d456757d34aa827c8a5e4f35810565d72a8169ab`. The [runtime regression test](../../backend/tests/runtime/stream_start_error_reroute_test.go) covers rerouting and subsequent requests.

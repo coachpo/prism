@@ -1,5 +1,9 @@
 # Prism Design System
 
+> **读取时机**：修改界面、交互、文案、无障碍或视觉约定之前。
+>
+> **适用路径**：`frontend/src/**/*.tsx`、`frontend/src/index.css`、`frontend/src/i18n/**`、`frontend/DESIGN.md`
+
 This is the binding UI design contract. Component and route references identify the current implementation owners. The requirements below remain binding where an existing implementation differs.
 
 Prism uses a two-layer UI system:
@@ -316,7 +320,7 @@ Shared specification, applied by every list page:
 - **Model-config exit mapping** (models list): the targets cell projects the DIRECT `access_targets` rows in shared `(position, id)` order and shows the first two — Terminal Target rows as `服务 → 服务提供的模型名称`, Model Target rows prefixed `转发到其他模型 →` — with the count and the first row sharing one line and the second row sharing a line with the remainder, capped at two lines. When exactly one row would remain, render it instead of folding: folding the last one saves no height. Otherwise the remainder folds into a `还有 N 项，见详情` pointer to the model-config detail. The upstream identity is shown as-is, without a label saying whether it matches the client model name. Non-participating (`未参与`) rows carry text, never color alone. A missing endpoint or upstream identity renders a reasoned `—`; the owning model configuration's `model_id` is never substituted for it, and the summary never follows Model Target rows recursively.
 - **Row actions**: faded out by default under a hovering pointer, faded in on row hover or focus, reachable by keyboard; the overflow-menu trigger stays visible (dimmed) so a row never looks actionless, and under `(hover:none)` every row action is visible. More than three actions collapse into an overflow menu. An action that cannot apply to a row is not rendered there as a disabled button, and a table whose rows have no applicable action drops the actions column.
 - **Frozen columns**: a table that scrolls horizontally freezes its identity column (`left-0`) and its actions column (`right-0`) against the panel ground with a 1px inset separator. Row actions that live past the scroll edge are not reachable. A row that also carries the status stripe must take its `position` back with `sticky!` — the stripe's `[&>td:first-child]:relative` outranks the cell's own class.
-- **Where the height goes**: the vertical limit belongs on the table's own scroll container, through `Table`'s `scrollAreaClassName` (`max-h-[calc(100dvh-18rem)]`). Wrapping `<Table>` in another `max-h` + `overflow-auto` element does **not** work: `overflow-x-auto` already computes `overflow-y` to `auto`, so the inner container is the nearest scrollport and it never scrolls vertically — measured, the header lands 599px above the viewport after a 600px scroll. The scroll container also becomes a keyboard-reachable `role="region"` and grows edge fades on its own once it overflows.
+- **Where the height goes**: apply the vertical limit to the table's own scroll container via `Table`'s `scrollAreaClassName`. A separate vertical wrapper leaves the horizontal container as the nearest scrollport and prevents the header from sticking during vertical scrolling. The scroll container is keyboard-reachable and signals clipped edges on overflow.
 - **Drag-to-reorder**: every drag ordering must have a keyboard and a menu equivalent — the handle is a 28×28 button handling ArrowUp/ArrowDown/Home/End, the row overflow menu carries 上移/下移/移到首位 (disabled at the boundaries), and each move is announced through `aria-live`. Only the handle arms the drag, so row text stays selectable, and the drop target renders a 2px insertion line.
 - **Pagination**: `共 N 条` on the left, page controls and page size on the right.
 - **Fill the table.** A list that claims eight rows renders eight rows.
@@ -345,15 +349,7 @@ The flow is:
 3. **Impact summary when nothing blocks.** Show the target's identity plus the facts that make it recognizable and the consequences of removing it, and state that the action cannot be undone. A target with no reference relationship skips step 1 and 2 and goes straight to this summary, including any consequence warnings the deletion triggers (for example traffic interruption).
 4. **Typed confirmation phrase for high-risk deletes** whose scope is not an enumerable list of rows — batch and bulk data cleanup. Keep confirmation disabled until both the phrase matches and the preflight facts are complete.
 
-Current adopters, and what each one contributes:
-
-- Batch retention cleanup (`src/pages/settings/dialogs/DeleteConfirmDialog.tsx`): retention preflight with matched/retained row counts, non-cascade notes and warnings, plus the typed confirmation phrase.
-- Endpoint delete (`src/pages/endpoints/DeleteEndpointDialog.tsx`): asynchronous preflight state machine (`checking` → `eligible` / `blocked` / `check_error` / `integrity_error`) with a paginated reference list and retry for failed checks; the confirm action is hidden while blocked.
-- Pricing template delete (`src/pages/pricing-templates/DeletePricingTemplateDialog.tsx`): terminal-target usage preflight, dependency table, and server conflict rows folded into the same blocked view.
-- Loadbalance strategy delete (`src/pages/loadbalance-strategies/DeleteLoadbalanceStrategyDialog.tsx`): attached-model and default-strategy blocks.
-- Proxy API key delete (`src/pages/proxy-api-keys/ProxyKeyDeleteAlertDialog.tsx`): no reference relationship, so impact summary only, with traffic-interruption and successor-key warnings.
-- Model delete (`src/pages/models/DeleteModelDialog.tsx`): client-side referrer preflight over the loaded model configurations, blocked view listing the configurations that target this one, and delete failures reported inline instead of by toast. Reachable from both the list row menu and the detail page header.
-- Access target removal (`DeleteAccessTargetDialog` in `src/pages/models/AccessTargetsEditor.tsx`): impact summary naming the target, its endpoint, upstream model ID, pricing template, routing participation and position, with an extra warning when it is the last enabled target.
+Deletion impact differs by resource: retention discloses matched/retained counts and non-cascading evidence; service, model, template and strategy deletion show blocking references; key deletion warns about traffic interruption and a successor key; removal of the last enabled access target warns about lost routing.
 
 Confirm buttons name the action (`删除服务`), never `确认`. The entry point that opens a blocked-delete dialog stays clickable so the operator can inspect the reason; the dialog's confirm action remains disabled or hidden. Silent disabling without a reason is not acceptable.
 

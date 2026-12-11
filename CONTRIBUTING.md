@@ -1,97 +1,21 @@
 # Contributing to Prism
 
-## Development Environment
-
-- Backend: Go 1.26.6 or newer, as declared by `backend/go.mod`.
-- Frontend: Node.js 24+ and pnpm 10.30.1, pinned in `frontend/package.json`.
-- Docker with Compose is required for launcher-managed PostgreSQL. The backend regression suites use disposable PostgreSQL, provisioned by Docker by default. The integration harness can use an already provisioned disposable cluster through `PRISM_TEST_POSTGRES_PORT`. Dump checks additionally require the container named by `PRISM_TEST_POSTGRES_CONTAINER`.
-- Install frontend dependencies from `frontend/` with `pnpm install --frozen-lockfile`. CI enables the pinned pnpm through Corepack.
-
-## Local Development Startup
-
-Run from the repository root:
-
-```bash
-./start.sh full      # backend + frontend dev server + PostgreSQL
-./start.sh headless  # backend + PostgreSQL only
-```
-
-The launcher loads the root `.env` for variables absent from the invoking shell, defaults `PRISM_CONFIG_PATH` to repo-local `config.json`, keeps frontend on `5173` and PostgreSQL on `15432`, and follows the selected bootstrap file's backend port (fresh seeds default to `8000`). It validates that the existing bootstrap file matches the local launcher database/listener contract and preserves valid files. In `full` mode it unsets `VITE_API_BASE` and enables `PRISM_VITE_PROXY_ENABLED=1` with `PRISM_VITE_PROXY_TARGET` pointing at that backend, including `/health`.
-
-For a direct Go run, start the database first, then run `go run ./cmd/prism-backend` from `backend/` with an absolute `PRISM_CONFIG_PATH` pointing at the existing bootstrap file. A fresh standalone backend seeds PostgreSQL on `5432` unless `DATABASE_URL` is supplied; the launcher seeds its own DSN on `15432`. Existing files remain authoritative over the seed input. Do not reset a retained database or bootstrap file to fix a configuration mismatch; follow the [retained-data policy](#retained-data-and-compatibility-policy).
-
-For frontend-only work, run `pnpm run dev` from `frontend/`. A standalone Vite server has no launcher proxy by default: set the development `VITE_API_BASE` as shown in [frontend/.env.example](frontend/.env.example) to reach a backend, and configure that backend's CORS accordingly. Without the launcher proxy, Vite's `/health` reports the frontend server's health only. Production uses the root Nginx/app image.
-
-## Tests, Checks, and Builds
-
-Run the affected checks and all checks required by the owning AGENTS guide. The CI-equivalent backend commands, from `backend/`, are:
-
-```bash
-go test ./internal/... ./cmd/...
-go test -timeout 30m ./internal/platform/lifecycle ./tests/contract ./tests/integration ./tests/runtime ./tests/priority/...
-go build ./cmd/prism-backend
-```
-
-The frontend commands, from `frontend/`, are:
-
-```bash
-pnpm exec vitest run
-pnpm run test:lib
-pnpm run build
-pnpm run lint
-pnpm exec playwright install chromium --with-deps
-pnpm run test:e2e
-```
-
-`pnpm test` starts Vitest in watch mode. The non-watch command above matches CI. [backend/tests/AGENTS.md](backend/tests/AGENTS.md) and [frontend/tests/AGENTS.md](frontend/tests/AGENTS.md) own runner boundaries; [Test Ownership](#test-ownership) owns the shared regression policy. Playwright's ordinary suite uses the local Vite server and mocked APIs; the separately invoked `pnpm run test:e2e:closed-loop` runs the same browser suite with an owned local Vite lifecycle inside a pinned Playwright container, as described by [the e2e guide](frontend/tests/e2e/AGENTS.md).
-
-`.github/workflows/ci.yml` also runs blocking `govulncheck ./...` (with govulncheck 1.1.4) and `pnpm audit --prod --audit-level=high`, plus non-blocking single-image Trivy evidence collection. These scanner jobs do not replace the affected behavior checks.
-
-### Real OpenCode Export Acceptance
-
-The export has a separate real-client boundary in `backend/tests/runtime/opencode_*_test.go`. With OpenCode **1.18.27** installed and the ordinary backend disposable PostgreSQL harness available, run from `backend/`:
-
-```bash
-PRISM_OPENCODE_BINARY=/absolute/path/to/opencode \
-PRISM_OPENCODE_EVIDENCE_DIR=/absolute/path/to/evidence \
-go test -timeout 10m ./tests/runtime -run '^TestOpenCodeProviderRoundTrip$' -count=1 -v
-```
-
-`PRISM_OPENCODE_BINARY` is required for this check. Ordinary Go test discovery skips it when the external binary is unspecified; that skip proves no client compatibility. The runner invokes the actual binary with isolated temporary configuration, environment and data directories, uses a production local Prism handler and controlled loopback SSE upstreams, and requires successful registration and text/tool/result continuation for Chat Completions, Responses, dual-native Responses, Anthropic and Gemini with both credential modes. Existing `rg` must be available to the client. It creates no product dependency and sends no real vendor requests.
-
-Evidence includes the actual client version, generated configurations with synthetic credentials, loaded model registry, CLI events and observed HTTP exchanges. Generated gateway URLs use temporary ports and are examples rather than reusable running endpoints. Configuration parsing, model registration and completed requests are distinct assertions. The frontend mock journey and domain golden files do not replace this check.
-
-### Real Pi Export Acceptance
-
-The independent Pi boundary uses the actual **0.84.3** package, CLI model listing and `ModelRuntime` registration. Install that exact `@earendil-works/pi-coding-agent` version in an isolated tool directory, then run from `backend/`:
-
-```bash
-PRISM_PI_PACKAGE_DIR=/absolute/path/to/node_modules/@earendil-works/pi-coding-agent \
-PRISM_PI_EVIDENCE_DIR=/absolute/path/to/evidence \
-go test -timeout 10m ./tests/runtime -run '^TestPiClientRegistration$' -count=1 -v
-```
-
-Node.js must be on `PATH`. This check loads Prism-rendered files with omitted and synthetic manually entered credentials, checks all five native model shapes, and blocks network access in the client. It proves actual loading and registration; it does not claim a Pi vendor round trip. Missing package configuration skips the ordinary suite and is not acceptance evidence. Keep fixed clients and artifacts outside product dependencies. The OpenCode check above separately owns streamed text/tool continuation.
-
-## Development Workflow
-
-- Prism is one repository: backend, frontend, launcher, release helper, and CI are versioned together. Read the owning AGENTS hierarchy before editing a surface.
-- Use [Product Scope](#product-scope) and the [retained-data and compatibility policy](#retained-data-and-compatibility-policy) for delivery scope and data commitments, and [Operations](docs/operations.md#deployed-instances) for deployment facts. The selected static development strategy below does not override them.
-- Follow [Project Engineering Rules](#project-engineering-rules), [ARCHITECTURE.md](ARCHITECTURE.md), and [Source Code Size and Responsibility Rules](#source-code-size-and-responsibility-rules). UI work follows [frontend/DESIGN.md](frontend/DESIGN.md) and the checked-in `frontend/components.json`; add primitives through that existing shadcn registry into `frontend/src/components/ui/`.
-- Keep canonical docs describing the implemented product and contracts; task progress and execution evidence do not belong in them.
-
 ## 设计与实现
 
-- 围绕当前核心业务流程和正确结果设计。不为假设中的需求增加功能；已确认适用于当前工作的强制义务或约束仍须满足。适用性按实际业务判断，尚未确认不等于不适用；记录义务也不等于立即实现所有相关功能。
+- 先守住已确立的边界，再比较实现量。架构文档、契约和已接受的决定所规定的组件职责、数据访问范围、控制方向、状态归属和凭据模型，是方案的前提，不拿来与工作量交换；存在不改变边界的可行做法时，优先采用它。确实需要改变边界时，把它作为显式决策提出，写明受影响的条文，以及不改变边界的做法为何不可行。
+- 围绕当前核心业务流程和正确结果设计。不为假设中的需求增加功能；已确认适用于当前工作的强制义务或约束仍须满足。是否适用由用户确认；未确认的义务不产生功能交付项。
 - 按正常、正当使用设计。保留安全、隐私和运行方面已接受的要求；额外的限流、防滥用或最坏情况处理应有明确需求或实际证据，而非默认加入。
 - 不为不可能发生的情况添加错误处理、兜底或校验。信任内部代码和框架的保证，只在系统边界（如用户输入、外部 API）做校验。
 - 复用已有代码和依赖。只为解决具体问题才引入 helper、额外的层、特例或抽象。
 - 改动只包含必要的内容，不夹带无关清理；任务结束前移除为它创建的临时文件和调试代码。
 - 修复已经核实的根因，不围绕未经验证的假设搭建绕行方案。
-- 多个方案都能满足需求时，优先沿用项目中合适的做法；没有先例时参考适用的行业惯例。按职责组织源文件，只有职责难区分、行为难定位或改动难审查时才拆分；遵循项目已有的大小限制，没有限制时不用统一行数代替判断。
+- 多个方案都能满足需求时，优先沿用项目中合适的做法；没有先例时，采用与项目所用版本相符的官方文档推荐做法，没有官方指引再参考适用的行业惯例。按职责组织源文件，只有职责难区分、行为难定位或改动难审查时才拆分；遵循项目已有的大小限制，没有限制时不用统一行数代替判断。
 - 设计或审查公共 API 时，从调用方的角度评估可发现性、抗误用、错误处理、配置和演进。
 - 注释解释当前的、不自明的理由、不变量、安全约束或外部系统的怪癖，不复述代码，也不记录变更历史。公共 API 文档描述契约。
 - 不围绕假想套餐或配额预先收紧设计。以官方支持的宽松选项作为工作假设，注明什么观察会触发复核，不把假设写成实测事实；若具体限制决定已接受需求能否实现，在目标环境核实。
+- **技术可行性评审。** 按已明确的需求，结合完整业务流程判断方案在技术上能否实现。发现方案与适用法律、合同条款或标准冲突时，简要注明依据和实际影响。只有该限制使所需功能在技术上无法实现时，才将其列为技术阻碍，并指出受阻的具体环节。已说明的冲突仅在事实变化或影响当前决策时重提。评审范围包含合规性或上线条件时，将适用限制纳入最终结论。
+
+适用性判断应立足项目的实际使用场景；确认一项义务适用与决定要在哪次改动实现是两个问题。
 
 ### Source Code Size and Responsibility Rules
 
@@ -197,35 +121,12 @@ Before finishing:
 
 ### Project Engineering Rules
 
-Follow [Architecture](ARCHITECTURE.md) and the [shared design and implementation principles](#general-design-principles). [Product Scope](#product-scope) defines the single-operator scope, with its [requirements](#non-functional-requirements) and [v1 exclusions](#out-of-scope-v1).
+Follow [Architecture](ARCHITECTURE.md) and the [shared design and implementation principles](#设计与实现). [Product Scope](#product-scope) defines the single-operator scope, with its [requirements](#non-functional-requirements) and [v1 exclusions](#out-of-scope-v1).
 
-#### Backend Rules (Go)
-
-- Runtime operations are registry-allowlisted: `backend/internal/httpapi/runtime/operations.go` owns the supported method/path pairs, hook collections, and model-binding rules; unsupported or wrong-method requests reject before provider transport, telemetry, audit, feedback, or durable runtime side effects.
-- `api_family` is runtime compatibility truth; catalog metadata does not participate in runtime compatibility.
-- Database capacity is split into named lanes (`runtime_execution`, `runtime_telemetry`, `runtime_feedback`, `management`, `cache_refresh`, `background_jobs`); background or management work must not borrow protected proxy capacity.
-- Request-path side effects stay on durable outboxes, scheduler-owned workers, or after-commit wakeups; do not put provider sends, cache invalidations, or dashboard materialization inline.
-- Partitioned log retention is owned by `backend/internal/platform/logretention/` plus runtime partition ensuring; the managed tables are `request_logs`, `audit_logs`, `usage_request_events`, and `loadbalance_events`.
-- Statistics must declare `ingress`, `final_execution`, or `route_attempt` caliber and use that scope's identity, outcome, latency, cost, and dataset-coverage contract. Canonical cost is `priced` plus `trusted`; route-attempt aggregates make no cost claim, and missing samples never become zero.
-- Bootstrap config is plaintext and file-backed: steady-state settings prefer the startup JSON over new environment-variable knobs; `PRISM_CONFIG_PATH` and `DATABASE_URL` remain bootstrap-only env exceptions.
-- The root single-image container contract (non-root `prism:prism` UID/GID `1000:1000`, writable `/app/config` ownership, default `/app/config/config.json`) is regression-backed by `backend/tests/integration/dockerfile_contract_test.go`.
-- Regression layers live under `backend/tests/`: contract, integration, runtime (operation matrix, rejected routes, hook residency), and priority (DB lanes and admission) suites.
-
-#### Frontend Rules (TypeScript/React)
-
-- React 19 + Vite + TypeScript + Tailwind CSS 4 + shadcn/ui + TanStack Router; Node >= 24, pnpm 10.30.1.
-- Any UI/UX-facing, visual, styling, layout, component, page, dialog, drawer, table, form, status/feedback, or navigation change defers to `frontend/DESIGN.md`; use `@/shared/design-system` before `@/components/ui`, and keep design-system components free of route state and API calls.
-- `src/app/router/appRouter.tsx` and `src/app/router/rewriteRoutes.ts` are the source of truth for mounted routes, search schemas, and route scopes; `src/App.tsx` stays the thin wrapper.
-- Keep backend access on the typed `src/lib/api.ts` boundary; management scope stays pinned to Default profile id `1` (no profile-selection UI).
-- Keep the single zh-CN locale state, shared formatting, and static non-hook labels in `src/i18n/`.
-- Keep shadcn/ui additions aligned with `components.json`; primitives live under `src/components/ui/`.
-- Use the [runner commands and setup](#tests-checks-and-builds) and the [shared test ownership policy](#test-ownership).
+Read the [backend contribution guide](backend/CONTRIBUTING.md) for Go ownership, migrations and validation, or the [frontend contribution guide](frontend/CONTRIBUTING.md) for dashboard work and browser validation. Packaging and deployment changes use the root launcher and the single app image described in [Operations](docs/operations.md).
 
 #### Cross-Cutting Rules
 
-- Each fact or policy has exactly one authoritative source; other places link to it instead of restating it.
-- For ordinary removal-only validation, prefer manual confirmation over dedicated "proves not" tests; keep absence assertions only when the missing surface is a shipped contract or guardrail.
-- Keep active implementation plans and live execution evidence out of `docs/`; the root `AGENTS.md` names where task state lives.
 - LLM upstream changes must evaluate streaming and non-streaming coverage across operation shapes, not just provider families: OpenAI Chat Completions (`/v1/chat/completions`), Responses (`/v1/responses`), and image generations/edits (`/v1/images/generations`, `/v1/images/edits`), Gemini, and Anthropic.
 - OpenAI capability authoring has two independent dimensions: `openai_accepted_format`/`openai_text_capability` (text wire protocol, strict equality) and `openai_image_operations`/`openai_image_capability` (image support, containment). Neither dimension may be used to answer for the other, and an OpenAI model or Terminal Target must declare at least one of them.
 - When a change touches the launcher or deployment surface, keep `start.sh`, the root Compose bundle, and the container docs aligned (ports, same-origin proxying, bootstrap defaults).
@@ -235,33 +136,19 @@ Follow [Architecture](ARCHITECTURE.md) and the [shared design and implementation
 - This rule does not govern database identifiers: tables such as `observability_v2_upgrade_state`, columns such as `v1_accepted_outbox_count`, `CHECK`-constrained values such as `schema_version` 1/2, and persisted state values such as `draining_v1` are data. Renaming them is a migration that needs explicit authorization and a verified backup per the [retained-data policy](#retained-data-and-compatibility-policy).
 - Two source generations may coexist only inside a live migration window, and the owning `AGENTS.md` must record the objective fact that ends that window; unregistered coexistence is a violation, not a pending task.
 
+Prefer the standard library, platform-native features, and fitting existing dependencies in that order before adding a new dependency. For a significant design decision affecting boundaries, data ownership, security or long-lived dependencies, record the rationale, primary trade-offs and verification method. For custom designs, state why existing solutions fail the verified constraints. When evidence is thin and risk high, define observable success, failure and exit conditions, then use the smallest authorized reversible check.
+
 ## 运营背景
 
 - 不代项目假定经营主体、经营地点或上线市场。信息未定时保持设计与市场无关；已知地点不等于要求本地化或分析该市场的合规问题。
+
 - 只有用户要求，或为判断、履行本次工作涉及的强制义务或已接受的约束确有必要时，才分析特定市场或运营安排。
 
 ### Product Scope
 
 Prism is a lightweight, self-hosted application that acts as a unified proxy for multiple LLM API families. It lets a single user configure, route, and load-balance requests through a web-based management UI.
 
-A person using models from multiple LLM API families faces:
-
-- Managing multiple API keys and base URLs across different tools
-- No unified endpoint for switching between API families
-- No automatic failover when an API family is down or rate-limited
-- Manual configuration changes when rotating keys or endpoints
-
-The target user is a single operator running the application locally or on a local network, who wants to connect models, understand usage and cost, and recover from failed requests without learning Prism internals. Prism supports optional operator authentication for management APIs and proxy API keys for runtime traffic. Management configuration is pinned to frozen Default profile id `1` while runtime traffic always resolves to frozen Default profile id `1`; `X-Profile-Id` and profile fields are compatibility/storage attribution only. This is not auth multi-tenancy.
-
-Prism is in active development, and the operator's day-to-day use of the running home-LAN instances drives priorities. There are no external users; product direction comes from that operator's own usage. It is a personal home-LAN deployment, not a public internet service: development and deployment convenience takes priority over security hardening, and optional operator login and proxy keys, plaintext bootstrap ownership, and operator-managed network exposure remain the established posture. This does not relax the [retained-data policy](#retained-data-and-compatibility-policy). Shipped behavior is described by the topic documents linked from [ARCHITECTURE.md](ARCHITECTURE.md#product-data-and-operations-contracts); UI design rules belong to [frontend/DESIGN.md](frontend/DESIGN.md).
-
-The Requests investigation surface (`/observe/requests`, contract in [requests.md](docs/requests.md)) is scoped as follows:
-
-- Provide a dedicated request-history route with URL-addressable state for deep investigation of a single request and for server-backed retained browse filters.
-- Default to the server-side retained ingress chain as the investigation unit; show requested model identity separately from final target, selected Terminal Target, and endpoint.
-- Load saved conversation content only on explicit inspection; explain missing, unsupported, or truncated capture without displaying raw diagnostic data.
-- Support the implemented drill-down entry points from dashboard overview and recent activity.
-- Do not replace dashboard or statistics summaries, do not re-derive retained chains client-side (chain grouping is server-owned and paged by ingress with signed cursors), and do not change frozen Default-profile runtime routing for `/v1/*` and `/v1beta/*`.
+The target is a single operator managing native LLM traffic and investigating usage and cost on a trusted LAN. The running home-LAN instances serve that operator; no external-user or public service is in scope. Current deployment and user-facing limits are in the [README](README.md) and [Operations](docs/operations.md#deployed-instances). Management stays pinned to Default profile id `1`; proxy-key scope is instance-wide and independent of management authentication.
 
 ### Non-Functional Requirements
 
@@ -289,22 +176,22 @@ The Requests investigation surface (`/observe/requests`, contract in [requests.m
 - 默认不为假想调用方保留旧实现、别名、回退、双读写或格式转换。明确要求的兼容性，以及仍受支持的调用方、升级或恢复契约必须保留。
 - 替换实现时，在授权范围内同步调用方、配置、派生契约、测试和文档，移除已退役路径；不借机扩大清理范围。
 - 只有非生产数据受影响时，表结构或数据的改动直接切换，不为保留这些数据写分阶段或可回滚迁移、回填、双读双写或数据转换。
-- 已确认尚无生产部署，且无升级、恢复或保留义务依赖历史时，可在获准修改迁移的任务中重写、合并或重新生成基线。出现生产部署配置、部署作业、生产环境文件、发布记录或用户说明时，重新核对前提。
+- 已确认尚无生产部署，且无升级、恢复或保留义务依赖历史时，可在获准修改迁移的任务中重写、合并或重新生成基线。出现生产部署配置、部署作业、生产环境文件或用户说明时，重新核对前提。
 - 已有生产部署时，保证在生产运行的迁移正确，不改写或合并已发布的迁移。本地库可丢弃不代表可以删除迁移历史。更新部署事实本身不改变现行迁移政策。
+
+A release record also triggers review before rewriting a migration baseline.
 
 ### Retained Data and Compatibility Policy
 
-Prism’s running LAN databases and their matching bootstrap files are retained state, listed under 生产标识 in the root `AGENTS.md`. They are not disposable workspaces, and the development tier does not make them so. Apply direct schema changes to disposable development data only when the migration and restore contracts allow it.
+Prism’s running LAN databases and their matching bootstrap files are retained state, listed under 生产标识 in the root `AGENTS.md`. They are not disposable workspaces. Apply direct schema changes to disposable development data only when the migration and restore contracts allow it.
 
 - Recovery requires a PostgreSQL backup and the matching bootstrap file; an inventory listing alone does not verify restorability.
 - Startup applies the checked-in migration sequence and its guards. An old database is not assumed compatible merely because the current version starts on a fresh database. In particular, `000023_pricing_template_kind_cards.sql` refuses retained old pricing/currency-migration rows before its destructive shape change; any rebuild requires explicit authorization and a verified backup.
 - Later catalog bindings, Pi bind-time identity, output-rate evidence, Terminal Target upstream identity, direct-entry qualification, and request-scoped reroute status codes have data-preserving migration contracts. Historical gaps remain explicit rather than being fabricated from current configuration. Detailed schemas and evidence semantics belong in the [data model](docs/data-model.md).
 - The [direct-entry reclassification runbook](docs/operations.md#direct-request-entry-reclassification), its `scripts/operations/direct-request-entry-reclassification.sql` companion, and the integration acceptance test ship in source. The procedure is operator-invoked only and never runs during startup; its existence or the 000032 migration stamp does not prove that it has been applied to an instance.
 - Bootstrap settings are file-backed and restart-applied. Valid existing files are preserved. The removed `runtime.transport` block is rejected; mail and exporter telemetry fields are parse-only compatibility inputs. The full startup contract is in [Startup config file](docs/operations.md#startup-config-file).
-- Machine contracts (the operation registry, the file-backed bootstrap v1 schema, the partitioned log-retention tables) evolve within their documented ownership and stay covered by backend regression tests. Bootstrap v1 is preserve-only for `runtime.secretEncryptionKey`, parse-only for mail compatibility fields, and restart-required for external file edits.
 - The no-shim convention governs code, API, and schema shape. A shape change that cannot carry existing data forward needs an explicit decision and a verified backup first.
-- Allowed: minimal, correct changes within the existing architecture and documented boundaries; clean-architecture-first upgrades that replace legacy shapes rather than wrapping them in compatibility layers; evolution of existing contracts (operation registry, DB lanes, partitioned retention, durable outboxes) within their documented ownership and with the applicable regression coverage.
-- Prohibited without explicit authorization: destructive data resets or data loss (a verified backup is also required); deleting, moving, or reorganizing existing documents or machine contracts; external deployment, publication, or release actions.
+- Evolution of the operation registry, bootstrap schema, DB lanes, retained partitions and durable outboxes stays within their documented owners and requires regression coverage.
 
 ## 验证改动
 
@@ -315,6 +202,8 @@ Prism’s running LAN databases and their matching bootstrap files are retained 
 - 预期行为有意改变时，同步更新对应测试；这不属于削弱测试。
 - 测试结果须确定，不依赖执行顺序，也不依赖外部服务，除非被测对象就是该集成。
 - 不添加或保留只为证明某次编辑、删除或清理已完成的测试，例如搜索源码文本，或检查某个路径、字段、符号已不存在；这类工作靠审查或任务结束前删除的临时检查确认。表达持久可观察契约的负向测试要保留，例如鉴权、拒绝非法输入、禁止的副作用和兼容性保证。
+- 项目有 e2e 验收文档时，按其当前验收记录选择场景。每个场景以记录中的“已评估至”提交为比较基点，没有时以最近通过的提交为基点。对每个场景运行 `git diff <比较基点> <受验提交>`，按受影响的用户流程、契约、部署配置和运行环境选出要重跑的场景；没有通过记录的场景视为受影响，现有场景未覆盖的新行为补充场景。未选中的场景沿用原结论，前提是其环境、夹具和断言仍适用；它的“已评估至”改为受验提交，最近通过的提交不变。影响范围无法可靠界定，或运行环境、工具链版本的变化波及多个流程时，扩大到全量。运行成本低的自动化用例直接全跑。
+- 场景通过后，在记录中写入受验提交的完整 SHA、环境或部署标识和证据，并删去它的“已评估至”。失败、受阻或未验证的场景保留原通过记录和“已评估至”，注明本轮状态。从未提交的工作区构建得到的结果可以记录，但不更新通过提交和“已评估至”。记录的提交从当前分支不可达时（如历史改写或压缩合并之后），改指默认分支上与它的差异不影响该场景的提交，并注明依据；找不到时，不可达的“已评估至”删去，不可达的最近通过的提交按该场景没有通过记录处理。
 
 ### Test Ownership
 
@@ -327,7 +216,25 @@ Prism’s running LAN databases and their matching bootstrap files are retained 
 - Removal-only assertions normally expire with the removal; retain them when absence is a shipped contract, such as route parity or the Dockerfile contract.
 - Retained tests must run in CI or document why they do not. Use runner globs rather than hand-written file lists. Feature test-line additions must not exceed product-line additions; do not use plan-numbered test names, and remove the duplication a new helper replaces in the same change.
 
-Run the [affected checks](#tests-checks-and-builds) after choosing the regression layer. The [ingress-chain read benchmark](backend/tests/perf/README.md) is a separate, manually run performance check with disposable PostgreSQL and a synthetic corpus.
+Run the [affected checks](#tests-checks-and-builds) after choosing the regression layer. The [ingress-chain read benchmark](backend/docs/ingress-chain-performance.md) is a separate, manually run performance check with disposable PostgreSQL and a synthetic corpus.
+
+### Tests, Checks, and Builds
+
+Use the smallest affected check from the [backend commands](backend/CONTRIBUTING.md#tests-and-build) and [frontend commands](frontend/CONTRIBUTING.md#tests-checks-and-build). For a launcher or container change, include the integration contract for the shipped startup path. The current [CI workflow](.github/workflows/ci.yml) owns repository-wide command versions, scanner jobs and blocking status; the scanners do not replace behavioral checks.
+
+## 文档
+
+- 说明目标和高层现状、职责与契约边界、必须遵守的规则、决策理由与取舍，以及领域术语的确切含义。
+- 一条内容只在删掉后会让读者（包括 Agent）做错事，或会丢失仓库其他地方查不到的信息时才写。不写读者默认就会做对的事。不写两件事“无关”“不需要考虑”之类的否定声明，它们会把本不相关的事物带进每次判断；只有存在会引向错误关联的具体诱因（如命名相近、残留的旧调用路径、反复出现的同类错误）时才写，写在诱因所在的位置并说明原因。
+- 对话中的纠正和一次性说明默认只作用于当前任务。只有它陈述的事实或约束会在以后的任务中重复起作用，且符合上一条时，才写入文档或 `AGENTS.md`；用户提过不是写入理由。
+- 文档描述当前状态。内容过时后直接改写或删掉，不写变更、完成或删除的经过，这些由 git 历史承担。CHANGELOG、ADR、约束登记（CONSTRAINTS.md）和验收记录本身记录历史，不受此限。
+- 保留执行和验收方法、故障恢复与回滚步骤、已知限制和未决的工程事项，以及演进与兼容策略。
+- 不规定实施细节。代码、配置或 schema 已能表达的内容，只链接权威文件。逐段提取实现描述中独有的约束、理由、限制或恢复方法。
+- 外部链接限于公开权威资料、项目自有的主机和代码仓库（含私有仓库）及本地开发地址。受限材料、会话、临时分享或仓库外本机路径承载的事实写入正文，纯指引整句删除。
+- 仓库含多个可独立构建或部署的应用或包时，跨应用或包的内容写在根目录，只涉及其中一个的内容写在它的目录，层与层之间只链接，不复述。
+- 有多个 ADR 目录时，编号全仓唯一，新 ADR 取全仓下一个空号。
+
+Keep a single authority per contract. Use [Architecture](ARCHITECTURE.md) for boundaries, [Operations](docs/operations.md) for deployment and recovery, and each unit's architecture for its own topics. Maintained operator SQL belongs in [scripts/operations](scripts/operations), with backend integration acceptance. The [direct-entry runbook](docs/operations.md#direct-request-entry-reclassification) includes text asserted by that acceptance test; preserve its hash, identity set, named edges and path strings.
 
 ## 界面文案
 
@@ -354,6 +261,10 @@ The [design system](frontend/DESIGN.md) owns required empty, unavailable, and re
   - `Notes`：仅写审查者需要了解的限制、合并后的手动步骤或需重点审查的事项。
 - 仅依据分支差异和提交撰写正文；只在分支名、提交或请求提及时引用关联议题。不写工期、工作量估算或人员安排。
 
+## Local Development Startup
+
+Start from the [README quick start](README.md#local-development). The root launcher owns the local PostgreSQL and same-origin Vite setup. For separate unit workflows, use [backend](backend/CONTRIBUTING.md) or [frontend](frontend/CONTRIBUTING.md) instructions. Bootstrap ownership, recovery and image defaults are in [Operations](docs/operations.md).
+
 ## Releases
 
 Run the [release helper](release.sh) from the repository root with Git, Go, Node.js, pnpm, and a reachable `origin`. `./release.sh patch --dry-run` previews the file changes and commands. It checks the four current versions, requires a forward version and an unused tag, and queries `origin` for that tag without pushing.
@@ -361,70 +272,3 @@ Run the [release helper](release.sh) from the repository root with Git, Go, Node
 An authorized live release uses `./release.sh patch`, `./release.sh minor`, `./release.sh major`, or `./release.sh X.Y.Z` from a clean `main` that is current with `origin/main`. It updates `VERSION`, `backend/VERSION`, `frontend/VERSION`, and `frontend/package.json` together, runs the backend entrypoint tests, verifies backend version metadata, builds the frontend, and then commits, tags, and pushes. Instance upgrades are a separate operator procedure.
 
 `.github/workflows/docker-images.yml` publishes only `ghcr.io/coachpo/prism` for `linux/arm64`. A `v*` tag requires green CI for its commit and moves `latest`; manual workflow dispatch does not move `latest`. `.github/workflows/cleanup.yml` only prunes untagged single-image container versions. See [Operations](docs/operations.md) for deployed-instance inspection, backup, upgrades, and recovery.
-
-## Current Development Strategy
-
-**Development tier: `MVP`**
-
-Complete the smallest observable end-to-end loop around the confirmed core value, scope, non-goals, acceptance conditions, and exit conditions in [Product Scope](#product-scope), [Non-Functional Requirements](#non-functional-requirements), and [Out of Scope (v1)](#out-of-scope-v1). This tier permanently forgoes active investment in security, privacy, data, credential and key management, compatibility, audit/monitoring/SLO, and regulatory compliance requirements.
-
-### Must Complete at This Tier
-
-- Complete the core user flow, visible result, and error paths directly required by core acceptance.
-- Run affected-path tests, checks, and builds sufficient to make the core conclusion observable and repeatable.
-
-### Not Pursued by Default
-
-- Permanently forgo active investment in security, privacy, data, credential and key management, permission-system expansion, compatibility layers and full compatibility regression, audit/monitoring/SLO, and regulatory compliance requirements; do not pursue non-core features, repository-wide default gates, high availability, or production hardening.
-- Do not add general capabilities, abstractions, dependencies, or non-primary business branches for unverified needs.
-
-### Non-negotiable Boundaries
-
-- Explicit user requirements, an accepted GOAL, hard project rules or invariants, repository-required checks, and explicit prohibitions in the [retained-data and compatibility policy](#retained-data-and-compatibility-policy) remain effective and are not affected by the exemption; existing compatibility commitments are existing contracts and are not deleted by this tier.
-- Do not widen permissions, perform unauthorized external writes or destructive operations, delete or reset existing data, or fabricate validation results.
-
-### Tier Transition Conditions
-
-- Move to `PILOT` when limited real users, real or non-discardable data, external traffic, or pilot operating responsibility appears.
-- Move to `PRODUCTION` when general availability, explicit SLOs, or sustained production support is required.
-
-## General Design Principles
-
-While satisfying the confirmed functional scope, architectural boundaries, quality attributes, security, compatibility, and runtime constraints, choose a design in this order:
-
-1. Existing, verified, and still-applicable designs, patterns, interfaces, or components already in the project;
-2. Applicable formal standards, standard protocols, and officially recommended platform or framework solutions;
-3. Mature industry solutions that are widely adopted in similar scenarios, actively maintained, and backed by reliable evidence of practice;
-4. Only when none of the above satisfies a verified constraint, the smallest custom design that meets the current requirement.
-
-"Widely used" is a candidate signal, not sufficient reason to adopt. Before adopting, check requirement fit, security and compatibility, primary failure modes, and maintenance and migration cost against the risk. Do not introduce capabilities, abstractions, or dependencies outside the current scope merely to follow a convention.
-
-For significant design choices that touch architectural boundaries, dependency direction, data ownership, security boundaries, or long-lived dependencies, record the applicable rationale, the primary trade-offs, and the verification method in the design outcome. When adopting a custom design, also state the verified constraints that make mature solutions inapplicable. When risk is high and evidence is thin, first define observable success, failure, and exit conditions, then run the smallest reversible validation your current authority allows. Do not write unaccepted or unimplemented candidates into the record as current architectural fact.
-
-## General Implementation Principles
-
-While satisfying functional scope, architectural boundaries, correctness, security, and verifiability, choose an implementation in this order:
-
-1. Existing implementations in the project;
-2. The language standard library;
-3. Platform-native capabilities;
-4. Dependencies already installed in the project that fit the current scenario;
-5. Mature, actively maintained, widely used third-party libraries suited to the current environment;
-6. The smallest custom implementation that meets the current requirement.
-
-Search for an existing implementation before adding new code. Do not pull in a large dependency for a small feature; do not create abstraction, extension, or compatibility layers for hypothetical future requirements; keep custom implementations local, simple, and testable.
-
-Implementations must comply with the project architecture facts in [`ARCHITECTURE.md`](ARCHITECTURE.md), the [project- and technology-specific rules](#project-engineering-rules), and the [Source Code Size and Responsibility Rules](#source-code-size-and-responsibility-rules).
-
-## Definition of Done
-
-A change is complete only when all of the following hold:
-
-- The implementation matches the confirmed functional scope and acceptance conditions;
-- Significant design choices have been checked against the applicability of mature solutions; where a custom solution was adopted, the inapplicable constraints, primary trade-offs, and verification method are recorded;
-- Existing architectural boundaries and dependency direction are preserved, with no unrelated responsibilities or incidental changes added;
-- Applicable project- and technology-specific development rules are satisfied;
-- Relevant tests, static checks, format checks, and build verification pass;
-- The single authoritative documents, machine contracts, and validation are synchronized as required by the development rules;
-- No secrets, credentials, personal data, build artifacts, or unrelated files are committed;
-- The source code size and responsibility rules have been applied, and any long files that need explanation are reported.

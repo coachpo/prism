@@ -1,6 +1,10 @@
 # Requests Workflow Contract
 
-This specification covers retained ingress and attempt investigation. Use the [Observability API](observability-api.md) for wire fields and the [design system](../frontend/DESIGN.md) for UI patterns.
+> **读取时机**：更改请求浏览、审计查看、比较或相关深链接之前。
+>
+> **适用路径**：`frontend/src/pages/request-logs/**`
+
+This specification covers retained ingress and attempt investigation. Use the [Observability API](../../docs/observability-api.md) for wire fields and the [design system](../DESIGN.md) for UI patterns.
 
 **Scope:** Frontend route `/observe/requests` and its request-investigation helper cluster
 
@@ -21,7 +25,7 @@ Supported canonical query parameters:
 - Browse filters: `ingress_request_id`, `ingress_model_id`, `endpoint`, `terminal_target_id`, `client_rule_id`, `proxy_api_key_id`, `attempt_target_model_id`, `api_family`, `row_kind`, `status`, `status_code`, `stream_outcome`, `stream_error_kind`, `error_text`, `pricing_status`, `unpriced_reason`, `pricing_card_role`, `pricing_selection_state`, `ingress_final_result`, `confirmed_failover`, `time_range`, paired `from_time`/`to_time`; ingress chains additionally support `cost_segment_key`
 - Signed Observe filters: `query_context` plus repeated/comma-equivalent `final_result`, `outcome_detail`, `final_status_code`, `final_stream_outcome`, `final_stream_error_kind`, `final_target_model_id`, `final_endpoint_id`, `final_terminal_target_id`, `final_pricing_status`, `final_unpriced_reason`, `reporting_currency_epoch`, `attempt_trigger`, and `attempt_result`; server-generated Other links additionally use the bounded, typed `final_exclude` complement selector
 - View: `view` (`ingress_chains` default | `attempts`), `chain_cursor` for chain outer-page continuation
-- Sorting: `sort_by`, `sort_order` (accepted values depend on the view; see the [request query contract](observability-api.md#list-request-logs--ingress-chains))
+- Sorting: `sort_by`, `sort_order` (accepted values depend on the view; see the [request query contract](../../docs/observability-api/request-logs.md#list-request-logs--ingress-chains))
 - Pagination: `limit`, `cursor` (attempt view)
 - Exact-investigation flow: `request_id`
 - Row selection without exact mode: `selected_request_id`
@@ -50,7 +54,6 @@ Primary APIs:
 
 Required behavior:
 
-- Debounce fetches by 300 ms.
 - Send the server-supported scope-specific identity, grouping, caller-client, status/error, pricing, triage and time filters without browser-side cohort refinement.
 - Keep `ingress_model_id` and `attempt_target_model_id` unchanged on the wire; translate only `endpoint` to `endpoint_id`, status aliases to `status_family`, and attempt `cursor` to `offset`.
 - Send `unpriced_reason` only when `pricing_status=unpriced`; other pricing states omit it from backend params.
@@ -125,8 +128,7 @@ Grouped request-tracking workflow:
 
 Required behavior:
 
-- Virtualized rows with `45px` row height.
-- `10` rows of overscan.
+- Virtualize large result sets without hiding pagination or focus.
 - Adaptive table height: the body fills the remaining shell viewport and is the single scroll container (no fixed component-owned pixel height).
 - Sticky headers in all views.
 - Default attempt columns: time, status, TTFT, output rate, requested model, attempt target model, Terminal Target, total tokens, known cost, and pricing state. Optional columns include latency, client, reasoning effort, API family, endpoint, stream, and the persisted upstream model ID; column visibility is configurable.
@@ -135,7 +137,7 @@ Required behavior:
 - Page-size controls limited to `100`, `300`, and `500`, with `100` as the route default.
 - Footer controls for page size plus previous and next pagination (attempt view); chain view paginates by signed chain cursor.
 - Show `api_family`, requested model, final target model, endpoint, and caller/upstream client display fields without adding browser-side post-filtering.
-- CSV export is server-side over the full filtered result set; the frontend downloads the produced file and never assembles CSV from the current page. `GET /api/stats/requests/export` uses RFC 4180 quoting with formula-neutralizing cells, `X-Prism-Export-Row-Count` + `Digest` + exact `Content-Length`, bounded by 100k rows / 128 MiB / 31 days, and `attachment`/`private, no-store`.
+- Use the [server export contract](../../docs/observability-api/request-export.md) for CSV encoding, integrity, bounds and headers. A failed export is not a partial file.
 - The successful list response carries a non-null `coverage` projection (`known|legacy_unknown`) from the owning actual-coverage snapshot; Requests attempts/chains and CSV export resolve `time_range=1h|6h|24h|7d|30d|all|custom` on the server. When the requested window reaches before the retention floor or actual retained intersection, the page shows an explicit gap instead of pretending the result is complete, and `legacy_unknown` never enters true-empty. A page-size count is not coverage precision.
 
 ### Detail Sheet Workflow
@@ -156,7 +158,7 @@ Dense overview requirements:
 
 ### Payload Views And Copy
 
-The dedicated request-content page uses the existing audit detail API to read saved request and response bodies on demand. Stored bytes still arrive as Base64 with encoding, capture, and observed/stored-byte metadata; the wire and raw-download contracts remain in [Audit Log Detail](observability-api.md#get-audit-log-detail).
+The dedicated request-content page uses the existing audit detail API to read saved request and response bodies on demand. Stored bytes still arrive as Base64 with encoding, capture, and observed/stored-byte metadata; the wire and raw-download contracts remain in [Audit Log Detail](../../docs/observability-api/audit-detail.md#get-audit-log-detail).
 
 - Recognized text formats render user, assistant, and system messages, with natural-language indications of tool activity. Tool arguments/results, headers, raw JSON, JSON events, and raw SSE are not product views or copy targets.
 - Streaming content is reassembled through the operation-aware parser. An incomplete or truncated capture keeps a visible limitation; missing or unsupported content never becomes an empty successful conversation.
@@ -168,7 +170,7 @@ The dedicated request-content page uses the existing audit detail API to read sa
 
 The Requests comparison feature reuses the existing request-detail and audit-list contracts for metadata and an explicit selected-audit-detail read for payloads. Ordinary list browsing does not fetch audit bodies. It retains the audit source/direction, capture byte ledger and completeness, then compares only readable conversation text extracted from supported retained formats, with a bounded positional display. Tool arguments, images, attachments, and raw protocol envelopes stay outside the comparison. It never invokes runtime execution or manufactures missing content.
 
-Requests/Audit list, detail, chain, and export responses preserve auth/profile-sensitive `Vary` and send `Cache-Control: private, no-store`. See the [observability API](observability-api.md) for the wire headers and [portable personal preferences](dashboard.md#portable-personal-preferences) for saved-view file transfer.
+Requests/Audit list, detail, chain, and export responses preserve auth/profile-sensitive `Vary` and send `Cache-Control: private, no-store`. See the [observability API](../../docs/observability-api.md) for the wire headers and [portable personal preferences](dashboard.md#portable-personal-preferences) for saved-view file transfer.
 
 ## Cross-Route Integrations
 

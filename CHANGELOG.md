@@ -16,7 +16,7 @@ This history covers the surviving repository tags from `v1.0.9` through `v1.1.21
 
 ## v1.1.18
 
-- Added configurable request-scoped upstream rejection codes to routing strategies. Migration `000035_request_scoped_reroute` adds the strategy field and persisted reroute attribution.
+- Added configurable request-scoped upstream rejection codes to routing strategies. Request history distinguishes a reroute from a Ban Policy failover.
 
 ## v1.1.17
 
@@ -28,7 +28,7 @@ This history covers the surviving repository tags from `v1.0.9` through `v1.1.21
 
 ## v1.1.15
 
-- Refined token contracts and dashboard state handling.
+- Improved empty states in service and model views, setup copy and timezone fallback during dashboard loading.
 
 ## v1.1.14
 
@@ -104,7 +104,7 @@ This history covers the surviving repository tags from `v1.0.9` through `v1.1.21
 
 ## v1.0.21
 
-- Removed the hot configuration snapshot pipeline and reorganized durable management-job ownership.
+- Bootstrap configuration changes take effect after a restart.
 
 ## v1.0.20
 
@@ -128,7 +128,7 @@ This history covers the surviving repository tags from `v1.0.9` through `v1.1.21
 
 ## v1.0.15
 
-- Updated the Go toolchain and CI actions.
+- No user-facing changes.
 
 ## v1.0.14
 
@@ -144,7 +144,7 @@ This history covers the surviving repository tags from `v1.0.9` through `v1.1.21
 
 ## v1.0.11
 
-- Updated the frontend Nano ID override to 3.3.18.
+- Updated a dashboard dependency to address a security advisory.
 
 ## v1.0.10
 

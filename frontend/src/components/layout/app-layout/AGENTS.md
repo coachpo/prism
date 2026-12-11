@@ -1,6 +1,4 @@
-# Protected shell
+# Protected Shell
 
-- Keep `../page.tsx` compositional. `useShellNavigation.ts` owns sidebar links, route matching, and breadcrumbs. `GlobalSearch.tsx` searches that same navigation set.
-- Route entity labels publish through `breadcrumbEntity.ts` and `BreadcrumbEntityProvider.tsx`; do not duplicate route-name resolution in the header.
-- `SidebarFooterStatus.tsx` reads the version surface from `../../../lib/appVersion.ts`; keep version formatting there.
-- Shell navigation remains independent of page queries and runtime routing.
+- Sidebar, breadcrumbs and global search share one navigation source. Publish route entity labels through the breadcrumb provider rather than resolving them again in the header.
+- Version text uses the injected app version and build metadata; do not hard-code another visible version. Keep the shell independent of page queries.

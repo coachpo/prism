@@ -1,10 +1,14 @@
 # Dashboard Contract
 
-This reference covers mounted dashboard routes, session and read lifecycles, and the UI's management API dependencies. The [route tree](../frontend/src/app/router/appRouter.tsx) and [route normalization](../frontend/src/app/router/rewriteRoutes.ts) define paths and search parameters. The [shell navigation](../frontend/src/components/layout/app-layout/useShellNavigation.ts), [auth provider](../frontend/src/context/AuthContext.tsx), and [management client](../frontend/src/lib/api/request.ts) own the corresponding browser behavior. [Requests](requests.md) covers the request browser and investigation contract. See [operator procedures](operations.md) for client setup, maintenance, and recovery.
+> **读取时机**：更改控制台路由、登录、管理表单或刷新归属之前。
+>
+> **适用路径**：`frontend/src/app/**`、`frontend/src/context/auth/**`、`frontend/src/pages/**`
+
+This reference covers mounted dashboard routes, session and read lifecycles, and the UI's management API dependencies. The [route tree](../src/app/router/appRouter.tsx) and [route normalization](../src/app/router/rewriteRoutes.ts) define paths and search parameters. The [shell navigation](../src/components/layout/app-layout/useShellNavigation.ts), [auth provider](../src/context/AuthContext.tsx), and [management client](../src/lib/api/request.ts) own the corresponding browser behavior. [Requests](requests.md) covers the request browser and investigation contract. See [operator procedures](../../docs/operations.md) for client setup, maintenance, and recovery.
 
 ## Dashboard URLs
 
-Dashboard routes are relative to the Prism origin. See [Operations](operations.md) for client setup and deployment URLs. The legacy `/models` and `/models/:id` paths redirect to `/route/models` and `/route/models/:id`; legacy Observe `overview`/`analytics` values open Trend, and `events` redirects to `/observe/routing-health`.
+Dashboard routes are relative to the Prism origin. See [Operations](../../docs/operations.md) for client setup and deployment URLs. The legacy `/models` and `/models/:id` paths redirect to `/route/models` and `/route/models/:id`; legacy Observe `overview`/`analytics` values open Trend, and `events` redirects to `/observe/routing-health`.
 
 ## Shared Scope Rules
 
@@ -12,7 +16,7 @@ Dashboard routes are relative to the Prism origin. See [Operations](operations.m
 - Protected shell routes cover `/observe`, `/observe/routing-health`, `/observe/requests`, `/observe/requests/:requestId/audit`, `/route/models`, `/route/models/:id`, `/route/models/export`, `/route/endpoints`, `/route/ban-policies`, `/route/pricing`, `/system/settings`, and `/system/proxy-keys`; the canonical trend view is `/observe?tab=trend`.
 - Profile-scoped management requests are pinned to Default profile id `1`. `X-Profile-Id` is still accepted for compatibility, but the backend ignores its value.
 - Global management routes omit `X-Profile-Id` and include `/api/auth/*`, `/api/settings/auth*`, `GET/PUT /api/settings/log-retention`, destructive preflights and manual jobs under `/api/maintenance/log-retention/*`, and global retention job list/detail/cancel under `/api/management/jobs*`.
-- Runtime proxy traffic has its own [operation and profile boundary](runtime-api.md).
+- Runtime proxy traffic has its own [operation and profile boundary](../../docs/runtime-api.md).
 
 ## Sign In And Session Bootstrap
 
@@ -33,16 +37,6 @@ Dashboard routes are relative to the Prism origin. See [Operations](operations.m
 9. Root `/` makes exactly one decision: anonymous + enabled goes straight to `/auth/login` (no canonical shell mount, no business requests, no “会话已过期”); authenticated or disabled redirects exactly once to the route-metadata canonical `/observe`. Auth-disabled `/auth/login` renders the open-access explainer with “进入控制台 / 前往身份验证设置” instead of silently skipping.
 10. Persisted fail-closed auth transitions (`enabling_fail_closed` / `rollback_required`) map to the global `AUTH_TRANSITION_FAIL_CLOSED` blocker for ordinary management, refresh, and login with the registered typed 503; the coordinator polls transition status with a bounded budget (≤12 checks or 60s per epoch/generation/operation) and never creates a second mutation from a lost response.
 
-**UI-driven backend touchpoints**
-
-- `GET /api/auth/status` (tagged `PublicAuthStatus` union)
-- `GET /api/auth/public-bootstrap`
-- `POST /api/auth/login` (typed 401/429 flat envelope)
-- `POST /api/auth/logout` (idempotent strict 204)
-- `POST /api/auth/refresh`
-- `GET /api/auth/session`
-- `GET /api/auth/operations/{operation_id}/status`
-
 ## Shell Bootstrap
 
 **User entrypoints**
@@ -55,11 +49,6 @@ Dashboard routes are relative to the Prism origin. See [Operations](operations.m
 2. The shell groups pages under 使用情况, 模型与服务, and 访问与设置; 模型 precedes 服务 in the configuration group. The header contains breadcrumbs, global search, density, theme, and account controls; sign-out is available through the account menu when auth is enabled. The sidebar footer shows authentication state, its settings link, and a copyable build identifier. Interface copy uses the single Simplified Chinese locale.
 3. Default-profile pages send the pinned compatibility `X-Profile-Id: 1` header from the shared API client.
 4. Auth-disabled shells show the open-access state in the footer and explainer surfaces; issued proxy keys are never labeled as protecting access.
-
-**UI-driven backend touchpoints**
-
-- `GET /api/auth/status`
-- Default-profile-scoped `/api/*` routes with accepted-but-ignored `X-Profile-Id`
 
 ## Dashboard And Statistics
 
@@ -112,38 +101,6 @@ The older dashboard aggregate, recent-activity, incident, usage-snapshot, and en
 8. Choosing OpenCode switches to its independent source and result lifecycle. Operators inspect persisted models.dev source/override/final values and open the existing metadata editor in place from the export row. After saving reliable limits, the source is re-read and still-valid choices are preserved; cancelling or returning leaves the export context intact. No Pi binding or live catalog is needed for OpenCode rendering.
 9. Source and render requests use `private, no-store`; a stale digest forces a source refresh, a bind/rebind/refresh/override write forces the same, and generated content is held only long enough to copy, download, or open the exact bytes in a new tab.
 
-**UI-driven backend touchpoints**
-
-- `GET /api/models`
-- `POST /api/models`
-- `GET /api/models/{model_config_id}`
-- `PUT /api/models/{model_config_id}`
-- `DELETE /api/models/{model_config_id}`
-- `POST /api/models/by-endpoints`
-- `GET /api/models/{model_config_id}/targets`
-- `POST /api/models/{model_config_id}/targets`
-- `PATCH /api/models/{model_config_id}/targets/{target_id}`
-- `PATCH /api/models/{model_config_id}/targets/{target_id}/position`
-- `DELETE /api/models/{model_config_id}/targets/{target_id}`
-- `GET /api/models/{model_config_id}/connections`
-- `POST /api/models/{model_config_id}/connections`
-- `PATCH /api/models/{model_config_id}/connections/{connection_id}`
-- `DELETE /api/models/{model_config_id}/connections/{connection_id}`
-- `GET /api/models/exports/pi/source`
-- `POST /api/models/exports/pi/render`
-- `GET /api/models/exports/opencode/source`
-- `POST /api/models/exports/opencode/render`
-- `GET /api/models/{model_config_id}/pi`
-- `POST /api/models/{model_config_id}/pi/bind`
-- `POST /api/models/{model_config_id}/pi/search`
-- `POST /api/models/{model_config_id}/pi/refresh/preview`
-- `POST /api/models/{model_config_id}/pi/refresh/commit`
-- `PUT /api/models/{model_config_id}/pi/override`
-- `DELETE /api/models/{model_config_id}/pi/override`
-- `DELETE /api/models/{model_config_id}/pi`
-
-`POST /api/models/by-endpoints` is used by the Endpoints page to hydrate model references. `GET /api/models/by-endpoint/{endpoint_id}` and `POST /api/models/connections/batch` remain backend/API-client surfaces without a current production frontend caller.
-
 ## Endpoints, Loadbalance Strategies, And Pricing Templates
 
 **User entrypoints**
@@ -163,35 +120,7 @@ The older dashboard aggregate, recent-activity, incident, usage-snapshot, and en
 7. These resources are Default-profile-scoped and are usually managed before or alongside model-detail work.
 8. The defaults action creates the canonical loadbalance strategy rows for Default profile id `1`.
 
-**UI-driven backend touchpoints**
-
-- `GET /api/endpoints`
-- `POST /api/endpoints`
-- `PUT /api/endpoints/{endpoint_id}`
-- `DELETE /api/endpoints/{endpoint_id}`
-- `POST /api/endpoints/{endpoint_id}/duplicate`
-- `GET /api/loadbalance/strategies`
-- `POST /api/loadbalance/strategies/defaults`
-- `POST /api/loadbalance/strategies`
-- `GET /api/loadbalance/strategies/{strategy_id}`
-- `PUT /api/loadbalance/strategies/{strategy_id}`
-- `DELETE /api/loadbalance/strategies/{strategy_id}`
-- `GET /api/loadbalance/current-state`
-- `POST /api/loadbalance/current-state/{connection_id}/reset`
-- `GET /api/loadbalance/events`
-- `GET /api/loadbalance/events/{event_id}`
-
-`GET /api/endpoints/connections` remains a shared API-client/reference-data catalog surface without a current production frontend consumer.
-
-The loadbalance strategy routes are pinned to Default profile id `1`, and the defaults action is a no-body POST that returns the created/current canonical rows plus creation metadata.
-
-- `GET /api/pricing-templates`
-- `POST /api/pricing-templates`
-- `POST /api/pricing-templates/import`
-- `GET /api/pricing-templates/{template_id}`
-- `PUT /api/pricing-templates/{template_id}`
-- `DELETE /api/pricing-templates/{template_id}`
-- `GET /api/pricing-templates/{template_id}/connections`
+Service deletion requires a fresh, complete zero-reference check; unknown or stale results block. A conflict at delete time replaces the preview with the server's known blockers. Ownerless connection cleanup stays a separate action. When attaching a service to a model, carry only `action=create-terminal-target` and `endpoint_id` in the URL, never key material or fingerprints. Ban Policy deletion shows the authoritative replacement or blocking information for attached or default policies. Pricing-template deletion uses concrete server reference evidence; refresh that evidence after a stale write.
 
 ## Settings And Access Control
 
@@ -206,13 +135,13 @@ The loadbalance strategy routes are pinned to Default profile id `1`, and the de
 2. Reporting currency retains its single active epoch contract, while the UI shows the current currency and explains the effect of changing it without exposing the epoch. Once an epoch exists, a currency change still goes through migration preflight; historical snapshots remain read-only and existing request costs are not recalculated.
 3. Timezone is part of the costing CAS (no standalone timezone route); preview uses the current instant and current IANA offset, and changing the preference only affects display and Custom input interpretation.
 4. Destructive retention changes (enable `null -> N`, shorten `M -> N`, or one-time cleanup) always run through a fresh server preflight dialog with exact/estimated impact, owner coverage after, and keyword confirmation, then create a server-persisted job; queued manual jobs are cancellable from the job center, running manual purges are not.
-5. Startup settings are maintained through the [bootstrap file](operations.md#startup-config-file).
+5. Startup settings are maintained through the [bootstrap file](../../docs/operations.md#startup-config-file).
 6. Saving a transition from disabled to enabled authentication broadcasts a localStorage auth-state update, refreshes local auth state, and redirects the current tab to `/auth/login`; other open tabs re-bootstrap from the broadcast. Enabling/disabling requires explicit acknowledgements (proxy-key readiness, permissive attribution when disabling, session invalidation).
 7. “客户端密钥” manages global credentials on its own route. Keys can be created while authentication is disabled, but the page explicitly says they are not required for access then. Auth enablement retains the Proxy owner's one-instant readiness count and 30-second safe-active horizon; a zero-safe-key enable requires explicit acknowledgement. One-time secrets have copy/save acknowledgement and an explicit leave-without-saving confirmation; leaving does not delete the created key. Mutation errors stay with the form and preserve a recoverable draft.
 8. “验证接入” combines model/key selection, one explicit test send, and its result in one dialog. It offers only enabled direct-entry models, preselects a model from `action=verify&model_id=...`, and defaults to no-key testing only when authentication is known to be disabled. Sending may incur service fees; record-only retry does not send another model request. The UI separates the received outcome, record lookup failure or absence, and cancellation; stopping the wait does not promise to cancel execution.
 9. Verification exposes an exact-request link after the authoritative finalized request summary and its detail match the returned request identifier. Execution and cost come from that final summary, including when multiple attempts occurred or HTTP 200 ended incompletely. Receiving a response alone is shown separately from confirmed execution. A response-body interruption preserves any already received request identifier so its record can still be checked. Missing or unavailable records remain explicit and offer the selected model's recent requests with instructions to check the time; retrying a read never sends another model request.
 
-The authoring controls follow [native OpenAI text mode equality](runtime-api.md#openai-native-mode-equality-strict) and [independent image capability containment](runtime-api.md#openai-image-capability-independent-dimension-containment). Text-mode selectors filter Model Target candidates and lock Terminal Target capability to the owner's mode. An omitted image capability is derived from the owner model.
+The authoring controls follow [native OpenAI text mode equality](../../docs/runtime-api.md#openai-native-mode-equality-strict) and [independent image capability containment](../../docs/runtime-api.md#openai-image-capability-independent-dimension-containment). Text-mode selectors filter Model Target candidates and lock Terminal Target capability to the owner's mode. An omitted image capability is derived from the owner model.
 
 **Backend touchpoints**
 
@@ -283,4 +212,3 @@ Personal preferences are frontend-owned; no server account, background sync or n
 - Requests can compare two retained request records across pages. Metadata loads independently; a chosen audit record loads only on explicit action, then its request or response direction can be compared. The existing audit-detail API returns both directions for that selected record. Comparison never sends a reproduction request or executes captured tool calls. It compares readable conversation text extracted from supported retained request/response formats; tool parameters, images, attachments, and raw protocol envelopes are excluded. Missing or truncated content and unsupported/binary captures remain explicit limitations. The displayed positional difference is bounded to 200 lines and 2,000 characters per line, with the display limit stated.
 - Narrow screens show ingress summaries with result, model, measured duration and known cost, preserving the complete chain, attempts and audit entry points. Filters may be collapsed without changing their active values; the full desktop table remains available.
 - Named export presets and request views use browser storage plus explicit versioned JSON file transfer. Restoring an export preset rechecks model identities against the current client source and the normal render gates. Imported numeric request filters and currency segments require explicit reconciliation with current-instance references, even if a numeric id happens to exist. Missing/renamed models, unsupported or damaged files, conflicting names and storage failures are explained; invalid filters never silently become all data. Files contain no keys, rendered configurations, captured bodies, signed query contexts, cursors or exact-request selection. Failed storage writes remain usable only in the current tab and may be downloaded for recovery.
-

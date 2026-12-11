@@ -1,6 +1,6 @@
 # Ingress-chain read-path benchmark
 
-CI does not run this directory. The correctness suites work with a handful of
+CI does not run the [benchmark harness](../tests/perf/bench.sh). The correctness suites work with a handful of
 rows, and every bottleneck this harness exists to measure only appears once a
 retention window holds a realistic number of rows *and* partitions: partition
 pruning, per-page recomputation, `work_mem` spills, and the JIT compilation
@@ -34,29 +34,9 @@ point these knobs at someone else’s resources.
 
 Requirements: `docker`, `go`, `python3`, `curl`.
 
-## What it builds
+## Fixture Contract
 
-`generate_load.py` synthesizes the corpus from the template rows in
-`templates.jsonl` using `json_populate_record(template, overrides)`. The
-templates are complete, schema-shaped rows, so the generator inherits every
-column the schema currently has and a new NOT NULL column or CHECK constraint
-surfaces as a load failure instead of a silently different corpus. Only
-per-row identity is overridden: id, ingress ID, timestamps, and the attempt
-shape. The values in the templates are synthetic.
-
-The chain mix mirrors what a live instance shows: ~98% single-row ingresses,
-~1.2% three-row failover chains, ~1.5% failures, one finalized usage event per
-ingress. A flatter mix would understate per-ingress work.
-
-Two load-path details matter and are handled by `bench.sh`:
-
-- The retained-history triggers are disabled during the load. The
-  retention-coverage append trigger upserts one shared row per statement, so
-  parallel loaders would otherwise queue on that single tuple.
-- After the load the triggers come back, the coverage projection is marked
-  dirty, and the backend is restarted so its startup owner recomputes
-  coverage. Without that restart the API clamps every requested window to the
-  pre-load `latest_retained_at` and measures nothing.
+The synthetic corpus includes realistic partitions and a mix of single-attempt, failover and failed ingress chains. Use the same corpus for before/after runs. [Fixture generation](../tests/perf/generate_load.py) and [load lifecycle](../tests/perf/bench.sh) are authoritative; run the load through the harness so coverage is rebuilt before measuring.
 
 ## Reading the output
 

@@ -33,54 +33,7 @@ Operator -> Settings `访问与数据` group -> 手动清理
 
 ### Partition Drop and Boundary Cleanup
 
-Retention removes old partitions before it falls back to bounded row cleanup. Daily partitions use half-open UTC ranges, with `FROM` inclusive and `TO` exclusive. A whole child partition is expired when its upper bound is `<= cutoff`; those children are dropped as tables rather than cleaned with row deletes.
-
-Only the single child partition that overlaps the cutoff receives a bounded delete for rows older than the cutoff. After that boundary delete, Prism runs `VACUUM (ANALYZE, PROCESS_TOAST TRUE)` on the boundary child so planner statistics and TOAST cleanup catch up without rewriting the whole table.
-
-Operators can inspect managed root, child, and TOAST relation sizes with a read-only catalog query. Partitioned roots normally have `reltoastrelid = 0`; physical child partitions can own TOAST relations through `pg_class.reltoastrelid`.
-
-```sql
-WITH managed_roots(root_name) AS (
-  VALUES
-    ('request_logs'),
-    ('audit_logs'),
-    ('usage_request_events'),
-    ('loadbalance_events')
-)
-SELECT
-  parent.relname AS root_relation,
-  parent.reltoastrelid::int8 AS root_reltoastrelid,
-  pg_total_relation_size(parent.oid) AS root_total_bytes,
-  pg_relation_size(parent.oid) AS root_main_bytes,
-  child.relname AS child_partition,
-  pg_get_expr(child.relpartbound, child.oid) AS child_partition_bound,
-  child.reltoastrelid::int8 AS child_reltoastrelid,
-  pg_total_relation_size(child.oid) AS child_total_bytes,
-  pg_relation_size(child.oid) AS child_main_bytes,
-  toast_ns.nspname AS toast_schema,
-  toast.relname AS toast_relation,
-  COALESCE(pg_total_relation_size(toast.oid), 0) AS toast_total_bytes,
-  COALESCE(pg_relation_size(toast.oid), 0) AS toast_main_bytes
-FROM managed_roots
-JOIN pg_class parent ON parent.relname = managed_roots.root_name
-JOIN pg_namespace parent_ns ON parent_ns.oid = parent.relnamespace
-JOIN pg_inherits inheritance ON inheritance.inhparent = parent.oid
-JOIN pg_class child ON child.oid = inheritance.inhrelid
-JOIN pg_namespace child_ns ON child_ns.oid = child.relnamespace
-LEFT JOIN pg_class toast ON toast.oid = child.reltoastrelid
-LEFT JOIN pg_namespace toast_ns ON toast_ns.oid = toast.relnamespace
-WHERE parent_ns.nspname = 'public'
-  AND child_ns.nspname = 'public'
-ORDER BY parent.relname, child.relname;
-```
-
-If an operator performs manual bounded deletes against the cutoff-overlapping boundary child, the standard follow-up is the same child-only vacuum Prism uses automatically. Replace the child name with the actual boundary partition and do not run this against the partitioned root or already expired children.
-
-```sql
-VACUUM (ANALYZE, PROCESS_TOAST TRUE) public.request_logs_pYYYYMMDD;
-```
-
-Routine retention does not run parent-root bulk deletes. Operator-only shrink tools such as `VACUUM FULL`, `CLUSTER`, and `pg_repack` are manual or emergency database actions. They are not automatic retention steps, and `pg_repack` is not installed in the default local `postgres:16-alpine` image.
+Expiration uses half-open UTC-day boundaries. Wholly expired partitions are dropped; only the cutoff-overlapping child is eligible for bounded row cleanup. Counts do not estimate rows removed by partition drop. For relation inspection and manual follow-up, use [retained history maintenance](operations.md#retained-history-maintenance).
 
 ### Audit and Request Linkage
 

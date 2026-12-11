@@ -1,9 +1,5 @@
 # Platform Ownership
 
-Keep feature handlers and provider behavior outside platform assembly.
-
-- Production wiring must pass each service the pool for its responsibility. Preserve protected execution, telemetry, feedback, management, cache-refresh, and background-job capacity.
-- Use durable stores and `managementsideeffects/` after-commit dispatch; do not add inline fallback execution for background side effects.
-- `logretention/` owns partition maintenance and the low-priority horizon worker. Retention handlers enqueue work in `managementjobs/`; physical reclaim and visibility publication must retain those ownership boundaries.
-- `migrate/runner.go` applies pending SQL from `../../migrations/`, rejects missing/mismatched baselines and histories ahead of the binary, and enforces migration provenance. Preserve each migration's retained-data guard; migrations are not uniformly fresh-install-only.
-- Preserve the [shutdown order](../../../ARCHITECTURE.md#process-lifecycle); new resources need an explicit close/drain owner.
+- Production wiring must pass each service its own pool and protect proxy, telemetry, feedback, management, cache and background lanes. Do not add a direct or inline fallback for scheduled or durable side effects.
+- Keep retention horizon maintenance in the log-retention owner; management jobs own execution and publication of manual reclaim. Preserve retained-state guards in the migration runner.
+- New resources need an explicit close or drain owner in the [startup and shutdown sequence](../../ARCHITECTURE.md#process-lifecycle).

@@ -2,11 +2,7 @@
 
 This reference covers profile resolution, the management request boundary, health, and error envelopes. See [Runtime API](runtime-api.md), [Management API](management-api.md), and [Observability API](observability-api.md) for resource and operation contracts.
 
-Local `./start.sh` backend base URL follows the selected bootstrap file's `server.port`; fresh repo-local bootstrap seeds use `http://localhost:8000`.
-
-Container and custom deployments use the listener configured in the plaintext bootstrap file. The root single-image Docker bundle publishes Nginx on `http://localhost:8080` by default and proxies to the private backend upstream on port `8000`.
-
-Prism does not expose a backend-local `/metrics` operations endpoint or start telemetry exporters. The startup `telemetry` block is parsed for existing `config.json` compatibility only. The retained `/api/stats/*` routes remain product-facing request-history and aggregate APIs.
+See [Operations](operations.md) for listener and deployment URLs. The retained statistics API is not a metrics exporter.
 
 ## Profile Context Semantics
 
@@ -14,11 +10,8 @@ Prism does not expose a backend-local `/metrics` operations endpoint or start te
   - Global management routes, which omit `X-Profile-Id`.
   - Profile-scoped management routes, which accept `X-Profile-Id` but ignore its value and resolve against Default profile id `1`.
   - Runtime proxy routes, which resolve against frozen Default profile id `1` and ignore management scope overrides.
-- Proxy endpoints (`/v1/*`, `/v1beta/*`) always resolve against frozen Default profile id `1` and ignore management scope overrides.
-- Global management routes include `/api/auth/*`, `/api/settings/auth*`, `GET/PUT /api/settings/log-retention`, destructive preflights and manual jobs under `/api/maintenance/log-retention/*`, and global retention job list/detail/cancel under `/api/management/jobs*`.
 - Management job routes `/api/management/jobs*` are low-priority management routes: list resolves Default-profile jobs, while read and cancel resolve Default-profile jobs and can fall back to global log-retention jobs by ID. The frontend does not treat them as `X-Profile-Id`-scoped routes.
-- Profile-scoped management routes include `/api/config/header-blocklist-rules*`, `/api/config/user-agent-client-rules*`, `/api/settings/costing` (including the timezone preference CAS), `/api/settings/audit`, `/api/stats/*`, `/api/audit/*`, `/api/loadbalance/*`, `/api/models/*`, `/api/endpoints/*`, `/api/pricing-templates*`, and `/api/connections/*`.
-- Detail endpoints return `404` when a resource exists outside Default profile id `1`.
+- [The route artifact](../backend/internal/platform/http/management_route_contract.json) defines management route scope. Detail endpoints return `404` when a resource exists outside Default profile id `1`.
 - Scope-control failures return structured JSON with `code` and `detail`, where `code` is stable for machine handling and `detail` is safe to show to operators.
 
 ## Request Boundary

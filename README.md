@@ -14,7 +14,7 @@ A single Go binary, a React dashboard, and PostgreSQL are all it needs.
 - Applies *ban policies*: a failing Terminal Target is excluded temporarily or until reset, according to its configured strategy.
 - Records request logs, token usage, latency, and spending in PostgreSQL, with dashboard analysis by entry request, final target, or routing attempt.
 - Prices each request from reusable pricing templates you define per provider, with optional import from the [models.dev](https://models.dev) catalog: model metadata on the model detail page plus one-click source-linked price templates assigned atomically to a Terminal Target.
-- Exports Pi 0.84.3 and OpenCode 1.18.27 client configuration from `/route/models/export`. Pi uses its independent pi.dev bindings; OpenCode uses saved models.dev metadata and overrides. Both use Prism entry IDs, routing and current prices. Review final values and warnings, then copy or download the client file; [the product specification](docs/catalog-and-export.md) describes the workflow.
+- Exports Pi and OpenCode configuration from enabled text entries; see [catalog and client export](docs/catalog-and-export.md) for supported versions and behavior.
 - Protects access with optional operator login for the dashboard and optional API keys for proxy callers; provider keys are encrypted at rest.
 - Ships as one Docker image plus PostgreSQL.
 
@@ -66,17 +66,12 @@ The launcher serves the frontend on port `5173`, runs PostgreSQL on `15432`, and
 
 ## Configuration
 
-Prism boots from a plaintext JSON file (default `config.json`, path set by `PRISM_CONFIG_PATH`). It is seeded with defaults on first start and owns the listen address, database URL, timeouts, and secrets from then on. `DATABASE_URL` only seeds the database connection initially; afterwards the file is the source of truth. There is no config UI or hot reload — edit the file and restart Prism.
+Prism seeds a plaintext bootstrap file on first start, then takes startup settings from that file. Keep it with the database backup and restart Prism after editing it. Models, targets, pricing, proxy keys and other product settings live in PostgreSQL and are managed through the dashboard. See [startup configuration](docs/operations.md#startup-config-file) and [recovery](docs/operations.md#back-up-upgrade-and-recover).
 
-The backend requires one side-effect timeout field and seeds it automatically: `runtime.sideEffects.attemptTimeout` (`"10s"`, per-attempt background side-effect budget). The `runtime.transport` section was removed outright: the Go provider transport applies no connection or timeout limits, and a leftover `runtime.transport` block is rejected with a readable migration error.
+## Source Units
 
-Everything else — models, endpoints, load-balance strategies, pricing templates, proxy keys — is managed from the dashboard and stored in PostgreSQL. Schema migrations run automatically on startup.
-
-See [Operations](docs/operations.md#startup-config-file) for the full bootstrap schema and [backup and recovery](docs/operations.md#back-up-upgrade-and-recover) for retained instances.
-
-## Development
-
-Development setup, tests, checks, builds, and the single-image release workflow are documented in [CONTRIBUTING.md](CONTRIBUTING.md).
+- [Backend](backend/ARCHITECTURE.md)
+- [Frontend](frontend/ARCHITECTURE.md)
 
 ## Documentation
 
@@ -86,7 +81,7 @@ Development setup, tests, checks, builds, and the single-image release workflow 
 - [Operations](docs/operations.md) covers configuration, inspection, backup, upgrades, and recovery.
 - [Product scope](CONTRIBUTING.md#product-scope) describes the single-operator scope, requirements, and exclusions; the [retained-data policy](CONTRIBUTING.md#retained-data-and-compatibility-policy) records the compatibility commitments.
 - The topic documents linked from [Architecture](ARCHITECTURE.md#product-data-and-operations-contracts) describe shipped behavior.
-- [Architecture decisions](docs/adr/) record decisions with repository evidence.
+- [Architecture decisions](docs/adr) record decisions with repository evidence.
 
 ## Security
 
