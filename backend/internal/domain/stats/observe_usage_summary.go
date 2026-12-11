@@ -563,12 +563,17 @@ func projectScopedUsageEvidence(result *UsageSummaryResult, observations []scope
 	}
 }
 
+// costSparklineMaxBuckets bounds the cost sparkline through its bucket width;
+// see resolveBoundedInterval.
+const costSparklineMaxBuckets = 120
+
 func loadCostSparkline(ctx context.Context, exec queryExecutor, profileID int, bounds QueryBounds, _ string, _ string) (CostSparkline, error) {
-	sparkline := CostSparkline{Interval: "auto", Points: []CostSparklinePoint{}}
+	intervalName, bucketSize := resolveBoundedInterval(bounds.UsageFrom, bounds.UsageTo, costSparklineMaxBuckets)
+	sparkline := CostSparkline{Interval: intervalName, Points: []CostSparklinePoint{}}
 	rows, err := exec.Query(ctx, `
 WITH classified AS (
 	SELECT
-		date_bin(interval '1 hour', created_at, $2) AS bucket_start,
+		date_bin(interval '`+bucketDurationLiteral(bucketSize)+`', created_at, $2) AS bucket_start,
 		pricing_status,
 		unpriced_reason,
 		CASE WHEN pricing_status = 'priced' AND pricing_evidence_trust = 'trusted' THEN total_cost_user_currency_micros END AS trusted_cost
@@ -589,8 +594,7 @@ SELECT
 	SUM(trusted_cost)
 FROM classified
 GROUP BY bucket_start
-ORDER BY bucket_start ASC
-LIMIT 120`, profileID, bounds.UsageFrom, bounds.UsageTo)
+ORDER BY bucket_start ASC`, profileID, bounds.UsageFrom, bounds.UsageTo)
 	if err != nil {
 		return sparkline, fmt.Errorf("load cost sparkline for profile %d: %w", profileID, err)
 	}

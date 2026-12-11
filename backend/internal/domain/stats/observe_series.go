@@ -571,6 +571,26 @@ func bucketDurationLiteral(duration time.Duration) string {
 	}
 }
 
+// resolveBoundedInterval keeps hourly buckets while the window fits maxBuckets
+// of them and otherwise widens to the finest usage-series interval that does.
+// The width alone bounds a statement binned by it, so that statement carries
+// no row limit that could cut off its newest buckets.
+func resolveBoundedInterval(from time.Time, to time.Time, maxBuckets int) (string, time.Duration) {
+	span := to.Sub(from)
+	for _, interval := range []struct {
+		name string
+		size time.Duration
+	}{
+		{"1h", time.Hour}, {"6h", 6 * time.Hour}, {"1d", 24 * time.Hour},
+		{"1w", 7 * 24 * time.Hour}, {"1mo", 30 * 24 * time.Hour},
+	} {
+		if span <= time.Duration(maxBuckets)*interval.size {
+			return interval.name, interval.size
+		}
+	}
+	return "1y", 365 * 24 * time.Hour
+}
+
 func boolPointer(value bool) *bool {
 	return &value
 }

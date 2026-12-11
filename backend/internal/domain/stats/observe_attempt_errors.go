@@ -27,8 +27,9 @@ type attemptStreamAccumulator struct {
 }
 
 func loadAttemptErrors(ctx context.Context, exec queryExecutor, profileID int, bounds QueryBounds, coverage Coverage, params UsageErrorsParams, queryContext string, referenceNow time.Time) (UsageErrorsResult, error) {
+	intervalName, bucketSize := resolveBoundedInterval(bounds.UsageFrom, bounds.UsageTo, errorsTimelineMaxBuckets)
 	result := UsageErrorsResult{
-		GeneratedAt: referenceNow.UTC(), Coverage: coverage, Caliber: CaliberForScope(ScopeRouteAttempt),
+		GeneratedAt: referenceNow.UTC(), Coverage: coverage, Caliber: CaliberForScope(ScopeRouteAttempt), TimelineInterval: intervalName,
 		DatasetCoverage: DatasetCoverage{RequestLogs: &coverage}, Timeline: []ErrorsTimelinePoint{}, HTTPStatuses: []ErrorsHTTPStatus{}, StreamOutcomes: []ErrorsStreamOutcome{}, Groups: []ErrorsGroup{},
 		Other: ErrorsOther{
 			HTTPStatuses:   ErrorsRemainder{RequestFilters: map[string][]string{}},
@@ -91,7 +92,7 @@ func loadAttemptErrors(ctx context.Context, exec queryExecutor, profileID int, b
 			continue
 		}
 
-		bucket := createdAt.Truncate(time.Hour)
+		bucket := dateBinUTC(createdAt, bounds.UsageFrom, bucketSize)
 		point := timeline[bucket]
 		if point == nil {
 			point = &ErrorsTimelinePoint{BucketStart: bucket.Format(time.RFC3339)}

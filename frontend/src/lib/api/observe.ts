@@ -294,6 +294,7 @@ export type UsageErrorsResponse = {
     client_disconnected_count: number;
     diagnostic_stream_anomaly_count: number;
   };
+  timeline_interval: string;
   timeline: {
     bucket_start: string;
     http_error_count: number;

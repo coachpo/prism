@@ -64,6 +64,7 @@ function errorsResponse(queryContext: string): UsageErrorsResponse {
       client_disconnected_count: 0,
       diagnostic_stream_anomaly_count: 0,
     },
+    timeline_interval: "1h",
     timeline: [],
     http_statuses: [
       {

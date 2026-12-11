@@ -37,14 +37,17 @@ type UsageErrorsResult struct {
 	Coverage        Coverage              `json:"coverage"`
 	RequestsContext ErrorsRequestsContext `json:"requests_context"`
 	Summary         ErrorsSummary         `json:"summary"`
-	Timeline        []ErrorsTimelinePoint `json:"timeline"`
-	HTTPStatuses    []ErrorsHTTPStatus    `json:"http_statuses"`
-	StreamOutcomes  []ErrorsStreamOutcome `json:"stream_outcomes"`
-	Groups          []ErrorsGroup         `json:"groups"`
-	Other           ErrorsOther           `json:"other"`
-	Caliber         ScopeCaliber          `json:"caliber"`
-	DatasetCoverage DatasetCoverage       `json:"dataset_coverage"`
-	Samples         ScopeSampleCounts     `json:"samples"`
+	// TimelineInterval names the width of every timeline bucket; buckets
+	// start at the window start.
+	TimelineInterval string                `json:"timeline_interval"`
+	Timeline         []ErrorsTimelinePoint `json:"timeline"`
+	HTTPStatuses     []ErrorsHTTPStatus    `json:"http_statuses"`
+	StreamOutcomes   []ErrorsStreamOutcome `json:"stream_outcomes"`
+	Groups           []ErrorsGroup         `json:"groups"`
+	Other            ErrorsOther           `json:"other"`
+	Caliber          ScopeCaliber          `json:"caliber"`
+	DatasetCoverage  DatasetCoverage       `json:"dataset_coverage"`
+	Samples          ScopeSampleCounts     `json:"samples"`
 }
 
 type ErrorsRequestsContext struct {
@@ -233,6 +236,10 @@ func errorFilterWhere(params UsageErrorsParams) (string, []any, error) {
 	return where, args, nil
 }
 
+// errorsTimelineMaxBuckets bounds every errors timeline through its bucket
+// width; see resolveBoundedInterval.
+const errorsTimelineMaxBuckets = 400
+
 // LoadUsageErrors runs the three-statement error aggregate. Statement 1:
 // filtered cohort summary + timeline. Statement 2: HTTP status ranking.
 // Statement 3: stream outcome ranking with kind Top 5 and entity groups.
@@ -294,12 +301,15 @@ func LoadUsageErrors(ctx context.Context, exec queryExecutor, profileID int, bou
 		where += " AND resolved_target_model_id IS NOT NULL AND final_attempt_number IS NOT NULL"
 	}
 	args := append([]any{profileID, bounds.UsageFrom, bounds.UsageTo}, filterArgs...)
+	intervalName, bucketSize := resolveBoundedInterval(bounds.UsageFrom, bounds.UsageTo, errorsTimelineMaxBuckets)
+	result.TimelineInterval = intervalName
 
-	// Statement 1: summary + timeline over the filtered cohort.
+	// Statement 1: summary + timeline over the filtered cohort. The bucket
+	// literal comes from the closed bucketDurationLiteral enum.
 	rows, err := exec.Query(ctx, fmt.Sprintf(`
 WITH classified AS (
 	SELECT
-		date_bin(interval '1 hour', created_at, $2) AS bucket_start,
+		date_bin(interval '%s', created_at, $2) AS bucket_start,
 		`+outcomeDetailSQL+` AS outcome_detail,
 		stream_outcome,
 		stream_error_kind,
@@ -323,8 +333,7 @@ SELECT
 	COUNT(*) FILTER (WHERE outcome_detail = 'client_disconnected')::int
 FROM classified
 GROUP BY bucket_start
-ORDER BY bucket_start ASC
-LIMIT 400`, where), args...)
+ORDER BY bucket_start ASC`, bucketDurationLiteral(bucketSize), where), args...)
 	if err != nil {
 		return result, fmt.Errorf("load usage errors summary/timeline: %w", err)
 	}
