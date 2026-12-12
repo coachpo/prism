@@ -1,4 +1,4 @@
-FROM golang:1.26.6-bookworm AS backend-builder
+FROM golang:1.26.12-bookworm AS backend-builder
 
 WORKDIR /app/backend
 

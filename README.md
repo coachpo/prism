@@ -55,7 +55,7 @@ The only prebuilt app image is `ghcr.io/coachpo/prism`, published for `linux/arm
 
 ### Local development
 
-Run from the repository root with Go 1.26.6 or newer and Docker with Compose. Full mode also requires Node.js 24 or newer and pnpm 10.30.1. Backend and frontend live in this monorepo under `backend/` and `frontend/`.
+Run from the repository root with Go 1.26.12 or newer and Docker with Compose. Full mode also requires Node.js 24 or newer and pnpm 10.30.1. Backend and frontend live in this monorepo under `backend/` and `frontend/`.
 
 ```bash
 ./start.sh full      # backend + frontend dev server + PostgreSQL

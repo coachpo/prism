@@ -18,7 +18,7 @@ const GIT_RUN_NUMBER = resolveGitRunNumber()
 
 function resolveAppVersion() {
   try {
-    const packageJson = JSON.parse(readFileSync(path.resolve(__dirname, "package.json"), "utf8")) as {
+    const packageJson = JSON.parse(readFileSync(path.resolve(import.meta.dirname, "package.json"), "utf8")) as {
       version?: string
     }
     return packageJson.version?.trim() || "0.0.0"
@@ -36,7 +36,7 @@ function resolveGitRevision() {
 
   try {
     return execSync("git rev-parse --short HEAD", {
-      cwd: __dirname,
+      cwd: import.meta.dirname,
       stdio: ["ignore", "pipe", "ignore"],
     })
       .toString()
@@ -99,7 +99,7 @@ function createLauncherProxyConfig(target: string): Record<string, string | Prox
 }
 
 export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, __dirname, "")
+  const env = loadEnv(mode, import.meta.dirname, "")
   const launcherProxyEnabled = isTruthyEnvFlag(env.PRISM_VITE_PROXY_ENABLED)
   const launcherProxyTarget = env.PRISM_VITE_PROXY_TARGET?.trim() || "http://localhost:8000"
   const browserApiBase = launcherProxyEnabled ? "" : env.VITE_API_BASE?.trim() || ""
@@ -126,7 +126,7 @@ export default defineConfig(({ mode }) => {
     ],
     resolve: {
       alias: {
-        "@": path.resolve(__dirname, "./src"),
+        "@": path.resolve(import.meta.dirname, "./src"),
       },
     },
     server: launcherProxyEnabled

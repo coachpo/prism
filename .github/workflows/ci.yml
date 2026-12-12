@@ -38,7 +38,10 @@ jobs:
         run: go build ./cmd/prism-backend
 
   frontend-seams:
-    runs-on: ubuntu-latest
+    # `playwright install --with-deps` only supports the Ubuntu releases known to
+    # the locked Playwright; keep this runner on one of them instead of the
+    # floating ubuntu-latest label.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Checkout repository
