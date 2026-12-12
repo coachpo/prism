@@ -186,6 +186,17 @@ jobs:
           curl -fsS "http://127.0.0.1:${PRISM_PUBLIC_PORT}/" | tee /tmp/prism-single-index.html | grep -qi '<!doctype html>'
           grep -Eq '(/assets/|/src/)' /tmp/prism-single-index.html
 
+          # A dashboard write carries the page's own Origin. It must pass the
+          # management write guard (unregistered path: 404), not hit its 403.
+          write_status=$(curl -sS -o /tmp/prism-single-write.json -w '%{http_code}' -X POST \
+            -H "Origin: http://127.0.0.1:${PRISM_PUBLIC_PORT}" -H 'Content-Type: application/json' \
+            --data '{}' "http://127.0.0.1:${PRISM_PUBLIC_PORT}/api/__smoke-same-origin-write")
+          if [ "$write_status" != "404" ]; then
+            echo "same-origin management write returned ${write_status}"
+            cat /tmp/prism-single-write.json
+            exit 1
+          fi
+
       - name: Install pinned Trivy
         uses: aquasecurity/setup-trivy@e07451d2e059ed86c2870430ea286b3a9e0bf241
         with:

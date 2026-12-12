@@ -35,8 +35,10 @@ shutdown() {
   if [ -n "$backend_pid" ] && kill -0 "$backend_pid" 2>/dev/null; then
     kill -TERM "$backend_pid" 2>/dev/null || true
   fi
+  # QUIT is nginx's graceful stop: it stops accepting and lets in-flight
+  # requests finish while the backend drains; TERM would drop them at once.
   if [ -n "$nginx_pid" ] && kill -0 "$nginx_pid" 2>/dev/null; then
-    kill -TERM "$nginx_pid" 2>/dev/null || true
+    kill -QUIT "$nginx_pid" 2>/dev/null || true
   fi
 }
 

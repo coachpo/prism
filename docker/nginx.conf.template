@@ -38,12 +38,19 @@ http {
         keepalive 16;
     }
 
+    # The management write guard compares the browser's Origin with Host, so
+    # the backend must see the host:port the browser used; $host drops the port.
+    map $http_host $prism_forwarded_host {
+        ""      $host;
+        default $http_host;
+    }
+
     server {
         listen ${PRISM_NGINX_PORT};
         root /usr/share/nginx/html;
         index index.html;
         proxy_http_version 1.1;
-        proxy_set_header Host $host;
+        proxy_set_header Host $prism_forwarded_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
@@ -65,13 +72,17 @@ http {
             proxy_pass http://prism_backend;
         }
 
+        # Runtime calls carry no time limit of their own: a long reasoning call
+        # can send nothing back for many minutes, so only an idle day ends it.
         location /v1 {
             proxy_buffering off;
+            proxy_read_timeout 24h;
             proxy_pass http://prism_backend;
         }
 
         location /v1beta {
             proxy_buffering off;
+            proxy_read_timeout 24h;
             proxy_pass http://prism_backend;
         }
 
