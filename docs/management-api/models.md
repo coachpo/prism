@@ -123,7 +123,7 @@ Request (all fields optional):
 }
 ```
 
-Update payloads use the same field contract as create and do not mutate access targets. Existing access targets and private Terminal Targets are preserved and remain managed by model-scoped target and connection routes. Response `200`: Updated model object. Returns `409` if `model_id` conflicts within the effective profile. Changing `openai_accepted_format` that would break an existing mode-equal relation (own connection targets, outbound model targets, or inbound referrers) also returns `409`. Changing `direct_request_enabled` is a routing-affecting mutation and refreshes the last-good planning snapshot before the next request.
+Update payloads use the same field contract as create and do not mutate access targets. Existing access targets and private Terminal Targets are preserved and remain managed by model-scoped target and connection routes. Response `200`: Updated model object. Returns `409` if `model_id` conflicts within the effective profile. Changing `openai_accepted_format` that would break an existing mode-equal relation (own connection targets, outbound model targets, or inbound referrers) also returns `409`. Changing `api_family` returns `409` while the model owns private Terminal Targets or other models reference it through Model Targets, disabled targets included. Changing `direct_request_enabled` is a routing-affecting mutation and refreshes the last-good planning snapshot before the next request.
 
 ## Delete Model
 

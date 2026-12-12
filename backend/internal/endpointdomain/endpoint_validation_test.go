@@ -3,6 +3,7 @@ package endpointdomain
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestNormalizeBaseURLOrder(t *testing.T) {
@@ -88,9 +89,27 @@ func TestValidateEndpointName(t *testing.T) {
 func TestBuildDuplicateEndpointName(t *testing.T) {
 	t.Parallel()
 
-	existing := map[string]struct{}{"Primary copy": {}}
-	got := BuildDuplicateEndpointName("Primary", existing)
-	if got != "Primary copy 2" {
-		t.Fatalf("expected suffix after collision, got %q", got)
+	longName := strings.Repeat("界", MaxEndpointNameCodePoints)
+	cases := []struct {
+		name     string
+		source   string
+		existing []string
+		want     string
+	}{
+		{"short base unchanged", "Primary", nil, "Primary copy"},
+		{"short base numbers past a collision", "Primary", []string{"Primary copy"}, "Primary copy 2"},
+		{"long base cut by code points", longName, nil, strings.Repeat("界", 123) + " copy"},
+		{"long base numbers past an existing copy", longName, []string{strings.Repeat("界", 123) + " copy"}, strings.Repeat("界", 121) + " copy 2"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			existing := map[string]struct{}{}
+			for _, name := range test.existing {
+				existing[name] = struct{}{}
+			}
+			if got := BuildDuplicateEndpointName(test.source, existing); got != test.want {
+				t.Fatalf("got %q (%d code points), want %q (%d code points)", got, utf8.RuneCountInString(got), test.want, utf8.RuneCountInString(test.want))
+			}
+		})
 	}
 }

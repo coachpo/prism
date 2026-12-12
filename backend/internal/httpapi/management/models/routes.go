@@ -298,8 +298,10 @@ func (s *Service) handleUpdateModel(w http.ResponseWriter, r *http.Request) {
 		if requestBody.LoadbalanceStrategyID.Set {
 			next.LoadbalanceStrategyID = requestBody.LoadbalanceStrategyID.Value
 		}
-		if requestBody.APIFamily.Set && next.APIFamily != current.APIFamily && hasConnectionAccessTargetRecords(currentAccessTargetsByModel[current.ID]) {
-			return modelMutationEnvelope{}, &domainError{StatusCode: http.StatusConflict, Detail: "Cannot change api_family while private connections exist"}
+		if requestBody.APIFamily.Set && next.APIFamily != current.APIFamily {
+			if err := ensureAPIFamilyChangeAllowed(r.Context(), tx, profile.ID, current.ID, currentAccessTargetsByModel[current.ID]); err != nil {
+				return modelMutationEnvelope{}, err
+			}
 		}
 		if requestBody.OpenAIAcceptedFormat.Set && providerauth.IsOpenAI(next.APIFamily) && !providerauth.OpenAITextModesMatch(next.OpenAIAcceptedFormat, current.OpenAIAcceptedFormat) {
 			if err := ensureOpenAIAcceptedFormatChangeAllowed(r.Context(), tx, profile.ID, current.ID, currentAccessTargetsByModel[current.ID], next.OpenAIAcceptedFormat); err != nil {

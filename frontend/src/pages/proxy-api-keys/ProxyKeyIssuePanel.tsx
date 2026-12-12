@@ -1,5 +1,5 @@
 import { OperatorCallout } from "@/shared/design-system";
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Field,
@@ -70,6 +70,9 @@ export function ProxyKeyIssuePanel({
   const copy = messages.proxyApiKeys;
   const timezone = useTimezone();
   const fieldsDisabled = creatingProxyKey || !authAvailable || !capacity;
+  // The expiry field seeds its draft only on mount; clearing remounts it so the
+  // form shows never-expires instead of the date that will no longer be sent.
+  const [expiryFieldKey, setExpiryFieldKey] = useState(0);
 
   // The submit button keeps its verb. Why it is unavailable is stated under it
   // instead of being written into the button's own label.
@@ -145,6 +148,7 @@ export function ProxyKeyIssuePanel({
                         gapError: false,
                         overlapNotice: false,
                       });
+                      setExpiryFieldKey((key) => key + 1);
                     }}
                     disabled={fieldsDisabled}
                   >
@@ -153,6 +157,7 @@ export function ProxyKeyIssuePanel({
                 ) : null}
               </div>
               <ProxyKeyExpiryField
+                key={expiryFieldKey}
                 mode="create"
                 timezone={timezone.timezone}
                 timezoneLoading={timezone.loading}

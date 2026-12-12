@@ -2,6 +2,7 @@ import { zodResolver } from "@hookform/resolvers/zod"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useForm, useWatch, type Resolver, type UseFormRegisterReturn } from "react-hook-form"
 import { Loader2, Sparkles } from "lucide-react"
+import { ZodError } from "zod"
 import type { LoadbalanceStrategy, StrategyPreviewResponse } from "@/lib/types"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -10,7 +11,7 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { useLocale } from "@/i18n/useLocale"
-import { api } from "@/lib/api"
+import { api, ApiError } from "@/lib/api"
 import { OperatorCallout, OperatorLoadingState, OperatorTypeBadge } from "@/shared/design-system"
 import { BAN_POLICY_PRESETS, BAN_POLICY_PRESET_ORDER, banPolicyFormSchema, banPolicyModes, banPolicyRoutingTypes, buildBanPolicyPreviewPayload, presetMatchingValues, type BanPolicyFormValues, type BanPolicyPresetKey, type ProvenanceMap } from "./banPolicySchemas"
 
@@ -29,6 +30,7 @@ type PreviewState =
   | { phase: "idle" }
   | { phase: "loading"; generation: number }
   | { phase: "ready"; data: StrategyPreviewResponse; generation: number }
+  | { phase: "invalid"; generation: number }
   | { phase: "error"; message: string; generation: number }
 
 export function BanPolicyDialog({ editingStrategy, initialValues, open, saving, saveError, onClose, onOpenChange, onSave }: BanPolicyDialogProps) {
@@ -71,7 +73,7 @@ export function BanPolicyDialog({ editingStrategy, initialValues, open, saving, 
 
   const recordChange = useCallback((field: keyof BanPolicyFormValues, from: string, to: string, reason: string) => {
     setProvenance((current) => ({ ...current, [field]: { origin: "system", change: { from, to, reason } } }))
-    liveRegionRef.current?.replaceChildren(`${provenanceFieldLabel(field, copy)}：${from} → ${to}（${reason}）`)
+    liveRegionRef.current?.replaceChildren(copy.provenanceChange(provenanceFieldLabel(field, copy), from, to, reason))
   }, [copy])
 
   const announce = useCallback((text: string) => {
@@ -83,8 +85,7 @@ export function BanPolicyDialog({ editingStrategy, initialValues, open, saving, 
   const setWithProvenance = useCallback((field: keyof BanPolicyFormValues, value: unknown, from: string, to: string, reason: string) => {
     form.setValue(field, value as never, { shouldDirty: true, shouldValidate: true })
     recordChange(field, from, to, reason)
-    announce(`${field} ${from} → ${to}（${reason}）`)
-  }, [announce, form, recordChange])
+  }, [form, recordChange])
 
   // Auto-linkage with provenance (SPEC §10.2): off->temporary|until_reset
   // fills the derived threshold; temporary gets the safe 900s suggestion;
@@ -95,25 +96,25 @@ export function BanPolicyDialog({ editingStrategy, initialValues, open, saving, 
     form.setValue("ban_mode", value, { shouldDirty: true, shouldValidate: true })
     if (value === "off") {
       if (current.ban_cumulative_retry_attempt_threshold !== 0) {
-        setWithProvenance("ban_cumulative_retry_attempt_threshold", 0, String(current.ban_cumulative_retry_attempt_threshold), "0", "封禁关闭时累计阈值必须为 0")
+        setWithProvenance("ban_cumulative_retry_attempt_threshold", 0, String(current.ban_cumulative_retry_attempt_threshold), "0", copy.provenanceReasonOffThreshold)
       }
       if (current.ban_duration_seconds !== 0) {
-        setWithProvenance("ban_duration_seconds", 0, String(current.ban_duration_seconds), "0", "封禁关闭或直到重置时时长提交 0")
+        setWithProvenance("ban_duration_seconds", 0, String(current.ban_duration_seconds), "0", copy.provenanceReasonOffDuration)
       }
     } else if (from === "off" && current.ban_cumulative_retry_attempt_threshold === 0) {
       const suggested = current.cycle_retry_attempt_limit * 2
-      setWithProvenance("ban_cumulative_retry_attempt_threshold", suggested, "0", String(suggested), "从关闭切换到封禁时按每轮上限推导")
+      setWithProvenance("ban_cumulative_retry_attempt_threshold", suggested, "0", String(suggested), copy.provenanceReasonThresholdDerived)
     }
     if (value === "temporary") {
       const userSet = provenance.ban_duration_seconds?.origin === "user" || (provenance.ban_duration_seconds?.origin === "preset")
       if (!userSet && (current.ban_duration_seconds < 1 || provenance.ban_duration_seconds?.change)) {
-        setWithProvenance("ban_duration_seconds", 900, String(current.ban_duration_seconds), "900", "临时封禁建议时长（后端合法下限为 1 秒）")
+        setWithProvenance("ban_duration_seconds", 900, String(current.ban_duration_seconds), "900", copy.provenanceReasonTemporaryDuration)
       }
     }
     if (value === "until_reset" && current.ban_duration_seconds !== 0) {
-      setWithProvenance("ban_duration_seconds", 0, String(current.ban_duration_seconds), "0", "直到重置时提交时长 0")
+      setWithProvenance("ban_duration_seconds", 0, String(current.ban_duration_seconds), "0", copy.provenanceReasonUntilResetDuration)
     }
-    announce(`封禁模式已切换为 ${value}`)
+    announce(copy.banModeChanged(copy[banModeKey(value)]))
   }
 
   // User-edited thresholds are never silently overwritten by a higher cycle
@@ -125,13 +126,13 @@ export function BanPolicyDialog({ editingStrategy, initialValues, open, saving, 
     const currentThreshold = form.getValues("ban_cumulative_retry_attempt_threshold")
     const thresholdTouched = form.formState.dirtyFields.ban_cumulative_retry_attempt_threshold
     if (currentThreshold !== 0 && currentThreshold < resolved && !thresholdTouched) {
-      setWithProvenance("ban_cumulative_retry_attempt_threshold", resolved, String(currentThreshold), String(resolved), "累计阈值低于新的每轮上限，已同步")
+      setWithProvenance("ban_cumulative_retry_attempt_threshold", resolved, String(currentThreshold), String(resolved), copy.provenanceReasonThresholdBelowLimit)
     }
   }
 
   const syncThresholdToLimit = () => {
     const current = form.getValues()
-    setWithProvenance("ban_cumulative_retry_attempt_threshold", current.cycle_retry_attempt_limit, String(current.ban_cumulative_retry_attempt_threshold), String(current.cycle_retry_attempt_limit), "一键同步为每轮上限")
+    setWithProvenance("ban_cumulative_retry_attempt_threshold", current.cycle_retry_attempt_limit, String(current.ban_cumulative_retry_attempt_threshold), String(current.cycle_retry_attempt_limit), copy.syncThresholdToLimit)
   }
 
   const applyPreset = (key: BanPolicyPresetKey) => {
@@ -162,7 +163,7 @@ export function BanPolicyDialog({ editingStrategy, initialValues, open, saving, 
       ban_cumulative_retry_attempt_threshold: { origin: "preset", change: null },
       ban_duration_seconds: { origin: "preset", change: null },
     })
-    announce(`已应用${presetLabel(key, messages.routingStrategyDialog)}预设`)
+    announce(copy.presetApplied(presetLabel(key, copy)))
     void runPreview()
   }
 
@@ -177,9 +178,15 @@ export function BanPolicyDialog({ editingStrategy, initialValues, open, saving, 
       setPreview({ phase: "ready", data: response, generation })
     } catch (error) {
       if (generation !== previewGeneration.current) return
-      setPreview({ phase: "error", message: error instanceof Error ? error.message : "预览计算失败", generation })
+      // An invalid draft is an editing state, not a failed calculation: its
+      // issues belong to the form fields, never to the preview as raw JSON.
+      if (error instanceof ZodError) {
+        setPreview({ phase: "invalid", generation })
+        return
+      }
+      setPreview({ phase: "error", message: error instanceof ApiError ? error.message : copy.previewFailedFallback, generation })
     }
-  }, [form])
+  }, [copy, form])
 
   useEffect(() => {
     if (!open) return
@@ -288,7 +295,7 @@ export function BanPolicyDialog({ editingStrategy, initialValues, open, saving, 
                   <OperatorCallout intent="warning" title={copy.presetAggressiveWarning} className="mt-2" />
                 ) : null}
                 {activePresetKey === null && (banMode !== "off" || cycleRetryAttemptLimit !== 3) ? (
-                  <p className="mt-2 text-xs text-muted-foreground">{copy.presetCustomLabel("均衡")}</p>
+                  <p className="mt-2 text-xs text-muted-foreground">{copy.presetCustomLabel}</p>
                 ) : null}
                 {presetConfirmKey ? (
                   <OperatorCallout intent="warning" title={copy.presetReplaceConfirm} className="mt-2">
@@ -521,6 +528,14 @@ function PreviewPanel({ preview, onRetry }: {
       </div>
     )
   }
+  if (preview.phase === "invalid") {
+    return (
+      <div className="flex flex-col gap-2">
+        <p className="text-sm text-muted-foreground">{copy.previewInvalidDraft}</p>
+        <PreviewDetails copy={copy} label={messages.common.moreDetails} />
+      </div>
+    )
+  }
   if (preview.phase === "error") {
     return (
       <OperatorCallout intent="danger" title={copy.previewFailed}>
@@ -551,7 +566,7 @@ function PreviewPanel({ preview, onRetry }: {
             <span className="flex flex-wrap items-center gap-2 font-medium">
               {copy.previewStep(step.failure_ordinal)}
               {step.cycle_exhausted ? <OperatorTypeBadge label={copy.previewCycleExhausted} intent="degraded" /> : null}
-              {step.ban_transition ? <OperatorTypeBadge label={copy.previewBanTransition(step.ban_transition.mode, step.ban_transition.duration_seconds)} intent="danger" /> : null}
+              {step.ban_transition ? <OperatorTypeBadge label={copy.previewBanTransition(copy[banModeKey(step.ban_transition.mode)], step.ban_transition.duration_seconds)} intent="danger" /> : null}
             </span>
             <span className="text-foreground/70">{copy.previewNominal(step.nominal_delay_ms)}</span>
             <span className="text-foreground/70">{copy.previewJitterRange(step.jitter_min_delay_ms, step.jitter_max_delay_ms)}</span>
@@ -563,7 +578,7 @@ function PreviewPanel({ preview, onRetry }: {
         {terminationCopy(data.termination_reason, data.cycle_exhaustion_after_attempt, copy)}
       </p>
       <p className="text-sm text-foreground/70">
-        {copy.previewBanProjection(data.ban_projection.mode, data.ban_projection.cumulative_retry_attempt_threshold)}
+        {copy.previewBanProjection(copy[banModeKey(data.ban_projection.mode)], data.ban_projection.cumulative_retry_attempt_threshold)}
       </p>
       <p className="text-xs text-muted-foreground">{copy.previewValidationNote}</p>
     </div>

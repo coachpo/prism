@@ -124,6 +124,24 @@ func listAccessTargetReferrers(ctx context.Context, exec queryExecutor, profileI
 	return items, nil
 }
 
+// ensureAPIFamilyChangeAllowed rejects a family change while a relation still
+// assumes the old family: a private Terminal Target or another model's Model
+// Target, disabled ones included. Outbound Model Targets are rejected when the
+// stored targets are re-resolved under the new family.
+func ensureAPIFamilyChangeAllowed(ctx context.Context, exec queryExecutor, profileID int, modelConfigID int, accessTargets []accessTargetRecord) error {
+	if hasConnectionAccessTargetRecords(accessTargets) {
+		return &domainError{StatusCode: http.StatusConflict, Detail: "Cannot change api_family while private connections exist"}
+	}
+	referrers, err := listAccessTargetReferrers(ctx, exec, profileID, modelConfigID, nil)
+	if err != nil {
+		return err
+	}
+	if len(referrers) > 0 {
+		return &domainError{StatusCode: http.StatusConflict, Detail: fmt.Sprintf("Cannot change api_family: models [%s] target this model", joinModelIDs(referrers))}
+	}
+	return nil
+}
+
 // ensureOpenAIAcceptedFormatChangeAllowed prevents a model mode change from
 // leaving any existing direct, inbound, or disabled relation in a different
 // strict OpenAI mode. Disabled relations remain configuration references and

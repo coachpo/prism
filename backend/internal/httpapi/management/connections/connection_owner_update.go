@@ -94,7 +94,7 @@ func (s *Service) handleUpdateModelConnection(w http.ResponseWriter, r *http.Req
 				break
 			}
 		}
-		warnings := ownerScopedConnectionWarnings(OwnerModel{ID: owner.ID, ProfileID: owner.ProfileID, ModelID: owner.ModelID, APIFamily: owner.APIFamily, OpenAIAcceptedFormat: owner.OpenAIAcceptedFormat, OpenAIImageOperations: owner.OpenAIImageOperations}, updated.OpenAITextCapability, updated.OpenAIImageCapability, accessTargetID, connectionID)
+		warnings := ownerScopedConnectionWarnings(ownerModelFromRecord(owner), updated.OpenAITextCapability, updated.OpenAIImageCapability, accessTargetID, connectionID)
 		return connectionMutationEnvelope{Connection: updated.maskedForWire(), AccessTargets: accessTargets, ConfigurationWarnings: warnings}, nil
 	})
 	if err != nil {

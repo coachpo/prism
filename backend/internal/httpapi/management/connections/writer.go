@@ -2,6 +2,7 @@ package connections
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -32,6 +33,12 @@ type OwnerModel struct {
 	APIFamily             string
 	OpenAIAcceptedFormat  *string
 	OpenAIImageOperations *string
+}
+
+// ownerModelFromRecord is the only projection of a loaded owner row into the
+// writer identity, so every owner-scoped handler sees the same dimensions.
+func ownerModelFromRecord(record modelRecord) OwnerModel {
+	return OwnerModel{ID: record.ID, ProfileID: record.ProfileID, ModelID: record.ModelID, APIFamily: record.APIFamily, OpenAIAcceptedFormat: record.OpenAIAcceptedFormat, OpenAIImageOperations: record.OpenAIImageOperations}
 }
 
 // OwnerConnectionCreateInput is the HTTP-neutral input for creating an
@@ -214,8 +221,16 @@ func resolveWriterEndpoint(ctx context.Context, tx pgx.Tx, profileID int, endpoi
 
 func insertWriterInlineEndpoint(ctx context.Context, tx pgx.Tx, profileID int, inline InlineEndpointCreate, secretEncryptionKey string, now func() time.Time) (endpointRecord, error) {
 	endpointName := strings.TrimSpace(inline.Name)
-	if endpointName == "" {
-		return endpointRecord{}, &DomainError{StatusCode: http.StatusUnprocessableEntity, Detail: "endpoint_create.name must not be empty"}
+	// The varchar(128) column would otherwise fail the insert as a 500; report it
+	// in this route's flat field-error envelope like upstream_model_id.
+	if reason := endpointdomain.ValidateEndpointName(endpointName); reason != "" {
+		fields := map[string]any{"field": "endpoint_create.name", "path": "endpoint_create.name", "reason": reason}
+		detail := "endpoint_create.name must not be empty"
+		if reason == endpointdomain.FieldErrorNameTooLong {
+			fields["limit"] = endpointdomain.MaxEndpointNameCodePoints
+			detail = fmt.Sprintf("endpoint_create.name must be at most %d characters", endpointdomain.MaxEndpointNameCodePoints)
+		}
+		return endpointRecord{}, &DomainError{StatusCode: http.StatusUnprocessableEntity, Detail: detail, Fields: fields}
 	}
 	normalizedURL := endpointdomain.NormalizeBaseURL(inline.BaseURL)
 	if warnings := endpointdomain.ValidateBaseURL(normalizedURL); len(warnings) > 0 {

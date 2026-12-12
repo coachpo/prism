@@ -460,19 +460,41 @@ func TestTargetDeleteOwnedConnectionDeletesConnectionNoOrphan(t *testing.T) {
 	_ = targetModelID
 }
 
-func TestModelAPIFamilyChangeRejectsPrivateConnections(t *testing.T) {
+// A family change is blocked while any relation, disabled ones included, still
+// assumes the old family; otherwise it would persist a cross-family edge.
+func TestModelAPIFamilyChangeConflicts(t *testing.T) {
 	harness := newEndpointConnectionContractHarness(t)
-	defaultProfileID := modelLoadDefaultProfileID(t, harness)
-	vendorID := modelLoadVendorIDByKey(t, harness, "openai")
-	strategyID := modelInsertLoadbalanceStrategy(t, harness, defaultProfileID, "Task 4 Family Change Strategy")
-	modelConfigID := modelInsertModel(t, harness, defaultProfileID, &vendorID, "openai", "task4-family-change-owner", nil, "native", &strategyID, true)
-	endpointID := modelInsertEndpoint(t, harness, defaultProfileID, "Task 4 Family Change Endpoint")
-	createConnection := harness.requestJSON(t, harness.client, http.MethodPost, fmt.Sprintf("/api/models/%d/connections", modelConfigID), map[string]any{"endpoint_id": endpointID, "openai_text_capability": "dual_native", "name": "Family Change Private"}, modelHeader(defaultProfileID))
-	assertStatus(t, createConnection, http.StatusCreated)
-
-	changeFamily := harness.requestJSON(t, harness.client, http.MethodPut, fmt.Sprintf("/api/models/%d", modelConfigID), map[string]any{"api_family": "anthropic"}, modelHeader(defaultProfileID))
-	assertErrorResponse(t, changeFamily, http.StatusConflict, "Cannot change api_family while private connections exist")
-	assertStoredModelAPIFamily(t, harness, modelConfigID, "openai")
+	profileID := modelLoadDefaultProfileID(t, harness)
+	strategyID := modelInsertLoadbalanceStrategy(t, harness, profileID, "Family Change Conflict Strategy")
+	endpointID := modelInsertEndpoint(t, harness, profileID, "Family Change Conflict Endpoint")
+	cases := []struct {
+		name       string
+		family     string
+		body       map[string]any
+		seed       func(t *testing.T, modelConfigID int)
+		wantDetail string
+	}{
+		{name: "private-connection", family: "openai", body: map[string]any{"api_family": "anthropic"}, seed: func(t *testing.T, modelConfigID int) {
+			modelInsertConnection(t, harness, profileID, modelConfigID, endpointID, 0, true, nil)
+		}, wantDetail: "Cannot change api_family while private connections exist"},
+		{name: "inbound-openai", family: "openai", body: map[string]any{"api_family": "anthropic"}, seed: func(t *testing.T, modelConfigID int) {
+			referrerID := modelInsertModel(t, harness, profileID, "openai", "openai-referrer", nil, &strategyID, false)
+			modelInsertModelTarget(t, harness, profileID, referrerID, modelConfigID, 0, true)
+		}, wantDetail: "Cannot change api_family: models [openai-referrer] target this model"},
+		{name: "inbound-disabled-anthropic", family: "anthropic", body: map[string]any{"api_family": "openai", "openai_accepted_format": nil, "openai_image_operations": "generations"}, seed: func(t *testing.T, modelConfigID int) {
+			referrerID := modelInsertModel(t, harness, profileID, "anthropic", "anthropic-referrer", nil, &strategyID, false)
+			modelInsertModelTarget(t, harness, profileID, referrerID, modelConfigID, 0, false)
+		}, wantDetail: "Cannot change api_family: models [anthropic-referrer] target this model"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			modelConfigID := modelInsertModel(t, harness, profileID, tc.family, "family-change-"+tc.name, nil, &strategyID, false)
+			tc.seed(t, modelConfigID)
+			response := modelResponse(t, harness, profileID, http.MethodPut, modelPath(modelConfigID), tc.body)
+			assertErrorResponse(t, response, http.StatusConflict, tc.wantDetail)
+			assertStoredModelAPIFamily(t, harness, modelConfigID, tc.family)
+		})
+	}
 }
 
 func TestModelScopedConnectionCreateCreatesOwnerTarget(t *testing.T) {
@@ -514,6 +536,38 @@ func TestModelScopedConnectionCreateCreatesOwnerTarget(t *testing.T) {
 		t.Fatalf("expected owner model list to contain only its private connection, excluding standalone %d and other-owned %d, got %+v", standaloneConnectionID, otherConnectionID, listed)
 	}
 	assertNoConnectionProbeHealthFields(t, listed[0])
+}
+
+// An omitted openai_image_capability inherits the owner's image operations, so
+// image-only owners can be served and /v1/images/* routes to the new target.
+func TestModelScopedConnectionCreateDefaultsImageCapabilityFromOwner(t *testing.T) {
+	harness := newEndpointConnectionContractHarness(t)
+	profileID := modelLoadDefaultProfileID(t, harness)
+	strategyID := modelInsertLoadbalanceStrategy(t, harness, profileID, "Image Capability Default Strategy")
+	endpointID := modelInsertEndpoint(t, harness, profileID, "Image Capability Default Endpoint")
+	cases := []struct {
+		name            string
+		textMode        any
+		imageOperations string
+	}{
+		{name: "image-only-owner", textMode: nil, imageOperations: "generations"},
+		{name: "text-and-image-owner", textMode: "dual_native", imageOperations: "generations_and_edits"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			owner := modelMutationModel(t, harness, profileID, http.MethodPost, "/api/models", openAIModelBody(strategyID, tc.name, map[string]any{"openai_accepted_format": tc.textMode, "openai_image_operations": tc.imageOperations}), http.StatusCreated)
+			response := harness.requestJSON(t, harness.client, http.MethodPost, fmt.Sprintf("/api/models/%d/connections", jsonInt(t, owner["id"])), map[string]any{"endpoint_id": endpointID, "openai_text_capability": tc.textMode}, modelHeader(profileID))
+			assertStatus(t, response, http.StatusCreated)
+			created := connectionMutationConnection(t, response)
+			var stored string
+			if err := harness.conn.QueryRow(context.Background(), `SELECT COALESCE(openai_image_capability, '') FROM connections WHERE id = $1`, jsonInt(t, created["id"])).Scan(&stored); err != nil {
+				t.Fatalf("load stored openai_image_capability: %v", err)
+			}
+			if created["openai_image_capability"] != tc.imageOperations || stored != tc.imageOperations {
+				t.Fatalf("expected openai_image_capability %q from the owner, got response %v and stored %q", tc.imageOperations, created["openai_image_capability"], stored)
+			}
+		})
+	}
 }
 
 func TestModelScopedConnectionCreateRejectsConflictingAPIFamily(t *testing.T) {

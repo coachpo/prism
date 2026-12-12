@@ -48,7 +48,7 @@ func (s *Service) handleCreateModelConnection(w http.ResponseWriter, r *http.Req
 		if err != nil {
 			return connectionMutationEnvelope{}, err
 		}
-		created, _, _, warnings, err := CreateOwnerConnection(r.Context(), tx, profile.ID, OwnerModel{ID: owner.ID, ProfileID: owner.ProfileID, ModelID: owner.ModelID, APIFamily: owner.APIFamily, OpenAIAcceptedFormat: owner.OpenAIAcceptedFormat}, s.secretEncryptionKey, s.now, OwnerConnectionCreateInput{
+		created, _, _, warnings, err := CreateOwnerConnection(r.Context(), tx, profile.ID, ownerModelFromRecord(owner), s.secretEncryptionKey, s.now, OwnerConnectionCreateInput{
 			EndpointID:              requestBody.EndpointID,
 			EndpointCreate:          inlineEndpoint,
 			IsActive:                resolvedBool(requestBody.IsActive, true),

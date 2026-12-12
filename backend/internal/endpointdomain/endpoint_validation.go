@@ -75,19 +75,20 @@ func ValidateEndpointName(name string) string {
 	return ""
 }
 
-// BuildDuplicateEndpointName derives the next free "<name> copy [N]" name.
+// BuildDuplicateEndpointName derives the next free "<name> copy [N]" name. The
+// source name is cut by code points so each candidate, suffix included, stays
+// within MaxEndpointNameCodePoints.
 func BuildDuplicateEndpointName(sourceName string, existingNames map[string]struct{}) string {
-	baseName := strings.TrimSpace(sourceName) + " copy"
-	if _, exists := existingNames[baseName]; !exists {
-		return baseName
-	}
-
-	suffix := 2
-	for {
-		candidate := fmt.Sprintf("%s %d", baseName, suffix)
+	sourceRunes := []rune(strings.TrimSpace(sourceName))
+	for suffix := 1; ; suffix++ {
+		copySuffix := " copy"
+		if suffix > 1 {
+			copySuffix = fmt.Sprintf(" copy %d", suffix)
+		}
+		baseLength := min(len(sourceRunes), MaxEndpointNameCodePoints-utf8.RuneCountInString(copySuffix))
+		candidate := string(sourceRunes[:baseLength]) + copySuffix
 		if _, exists := existingNames[candidate]; !exists {
 			return candidate
 		}
-		suffix++
 	}
 }
