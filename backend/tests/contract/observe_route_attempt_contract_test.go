@@ -54,8 +54,8 @@ func TestObserveRouteAttemptErrorsClassifyAndReplayWithoutNullMaps(t *testing.T)
 	token := observeAttemptContext(t, harness, profileID)
 	scopedSummary := modelJSON[map[string]any](t, harness, profileID, http.MethodGet,
 		"/api/stats/usage-summary?query_context="+token, nil, http.StatusOK)
-	if asMap(t, scopedSummary["caliber"])["scope"] != "route_attempt" || scopedSummary["known_cost_micros"] != nil {
-		t.Fatalf("route-attempt summary claimed the wrong caliber or cost: %+v", scopedSummary)
+	if asMap(t, scopedSummary["caliber"])["scope"] != "route_attempt" {
+		t.Fatalf("route-attempt summary claimed the wrong caliber: %+v", scopedSummary)
 	}
 	if segments, ok := scopedSummary["cost_segments"].([]any); !ok || len(segments) != 0 {
 		t.Fatalf("route-attempt summary cost_segments must be a non-null empty list: %+v", scopedSummary["cost_segments"])
@@ -181,8 +181,8 @@ func TestEndpointModelStatisticsPublishesCompleteFinalEnvelope(t *testing.T) {
 		"priced_request_count": 2, "unpriced_request_count": 0,
 		"p50_ttft_ms": 200, "p95_ttft_ms": 290, "total_tokens": 2000,
 	})
-	if item["known_cost_micros"] != float64(1200000) || item["avg_output_rate_tps"] == nil {
-		t.Fatalf("cost/output-rate fields were not populated: %+v", item)
+	if item["avg_output_rate_tps"] == nil {
+		t.Fatalf("output rate was not populated: %+v", item)
 	}
 	itemSamples := asMap(t, item["samples"])
 	assertJSONIntFields(t, itemSamples, map[string]int{"latency_sample_count": 2, "cost_sample_count": 2})

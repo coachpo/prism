@@ -2,10 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import type { ModelConfigListItem } from "@/lib/types";
-import type {
-  ObservabilityScope,
-  StatsCoverageByDataset,
-} from "@/lib/types/model-stats";
+import type { ObservabilityScope } from "@/lib/types/model-stats";
 import type {
   ModelDerivedMetric,
   ModelMetricsByScope,
@@ -18,7 +15,6 @@ function emptyMetric(): ModelDerivedMetric {
     success_rate: null,
     request_count_24h: null,
     p95_latency_ms: null,
-    known_cost_micros: null,
     caliber: null,
     samples: null,
   };
@@ -38,9 +34,6 @@ export function useModelMetrics24h(
   const [modelMetricsByScope, setModelMetricsByScope] = useState<
     Record<number, ModelMetricsByScope>
   >({});
-  const [coverage, setCoverage] = useState<
-    { quality: StatsCoverageByDataset; spending: StatsCoverageByDataset } | null
-  >(null);
   const [metricsLoading, setMetricsLoading] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
   // A failed read is its own state. Blanking every metric to `null` made a
@@ -56,7 +49,6 @@ export function useModelMetrics24h(
     const fetchModelMetrics = async () => {
       if (models.length === 0) {
         setModelMetricsByScope({});
-        setCoverage(null);
         setMetricsLoading(false);
         setMetricsFailed(false);
         return;
@@ -71,7 +63,6 @@ export function useModelMetrics24h(
         const response = await api.stats.modelMetrics({
           model_ids: uniqueModelIds,
           summary_window_hours: 24,
-          spending_preset: "last_30_days",
         });
 
         if (cancelled) {
@@ -97,7 +88,6 @@ export function useModelMetrics24h(
         }
 
         setModelMetricsByScope(nextMetrics);
-        setCoverage(response.coverage ?? null);
         setMetricsFailed(false);
         setLastSuccessAt(new Date().toISOString());
       } catch {
@@ -125,7 +115,6 @@ export function useModelMetrics24h(
   const refresh = useCallback(() => setReloadToken((value) => value + 1), []);
 
   return {
-    coverage,
     lastSuccessAt,
     metricsFailed,
     metricsLoading,
@@ -141,7 +130,6 @@ function toDerivedMetric(
     success_rate: block.success_rate,
     request_count_24h: block.request_count,
     p95_latency_ms: block.p95_latency_ms,
-    known_cost_micros: block.known_cost_micros,
     caliber: block.caliber,
     samples: block.samples,
   };

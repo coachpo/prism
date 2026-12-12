@@ -1,3 +1,7 @@
+import { OBSERVE_METRICS, type ObserveMetric } from "@/lib/types/usage-statistics";
+
+export { OBSERVE_METRICS, type ObserveMetric };
+
 export const OBSERVE_PRESETS = ["1h", "6h", "24h", "7d", "30d", "all"] as const;
 export type ObservePreset = (typeof OBSERVE_PRESETS)[number];
 
@@ -14,7 +18,6 @@ export const SCOPE_METRICS = {
     "output_rate",
     "tokens",
     "cache_read_share",
-    "cost",
   ],
   final_execution: [
     "requests",
@@ -22,31 +25,15 @@ export const SCOPE_METRICS = {
     "final_attempt_latency",
     "tokens",
     "cache_read_share",
-    "cost",
   ],
   route_attempt: ["attempts", "errors", "attempt_latency"],
-} as const;
+} as const satisfies Record<ObserveScope, readonly ObserveMetric[]>;
 
 export const SCOPE_DEFAULT_METRIC = {
   ingress: "requests",
   final_execution: "requests",
   route_attempt: "attempts",
 } as const;
-
-/** Union of all metrics for URL schema validation */
-export const OBSERVE_METRICS = [
-  "requests",
-  "errors",
-  "ttft",
-  "output_rate",
-  "tokens",
-  "cache_read_share",
-  "cost",
-  "attempts",
-  "final_attempt_latency",
-  "attempt_latency",
-] as const;
-export type ObserveMetric = (typeof OBSERVE_METRICS)[number];
 
 export const OBSERVE_GROUPS = [
   "none",

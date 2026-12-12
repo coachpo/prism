@@ -81,7 +81,6 @@ type endpointModelStatisticAccumulator struct {
 	totalTokens     int
 	pricedCount     int
 	unpricedCount   int
-	costMicros      int64
 	costSamples     int
 	costMissing     int
 	outputRateSum   float64
@@ -125,8 +124,7 @@ func buildEndpointModelStatistics(observations []scopedStatObservation, scope st
 		case "unpriced":
 			aggregate.unpricedCount++
 		}
-		if observation.TrustedCost != nil {
-			aggregate.costMicros += *observation.TrustedCost
+		if observation.HasTrustedCost {
 			aggregate.costSamples++
 			samples.CostSampleCount++
 		} else if observation.PricingStatus == "priced" || observation.PricingStatus == "unpriced" || observation.PricingStatus == "unknown" {
@@ -142,7 +140,7 @@ func buildEndpointModelStatistics(observations []scopedStatObservation, scope st
 			SuccessCount: intPtr(aggregate.successCount), FailedCount: intPtr(failed),
 			SuccessRate: successRate(aggregate.successCount, aggregate.requestCount),
 			P50TTFTMS:   percentileContInt(aggregate.latencies, 0.50), P95TTFTMS: percentileContInt(aggregate.latencies, 0.95),
-			TotalTokens: aggregate.totalTokens, TotalCostMicros: aggregate.costMicros,
+			TotalTokens:      aggregate.totalTokens,
 			AvgOutputRateTPS: averageOutputRatePointer(aggregate.outputRateSum, aggregate.outputRateCount),
 			Samples: ScopeSampleCounts{
 				ObservationCount: aggregate.requestCount, LatencySampleCount: len(aggregate.latencies),
@@ -152,10 +150,6 @@ func buildEndpointModelStatistics(observations []scopedStatObservation, scope st
 		if scope == ScopeFinal {
 			item.PricedRequestCount = intPtr(aggregate.pricedCount)
 			item.UnpricedRequestCount = intPtr(aggregate.unpricedCount)
-			if aggregate.costSamples > 0 {
-				known := aggregate.costMicros
-				item.KnownCostMicros = &known
-			}
 		}
 		items = append(items, item)
 	}

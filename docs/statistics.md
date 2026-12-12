@@ -6,7 +6,7 @@
 
 A request ID identifies a stored row. An ingress ID groups [retained chains](observability-api/request-logs.md) including retries and failovers. Planning and admission diagnostics are not upstream launches. Keep actual execution distinct from a selected route. Read [status and duration](observability-api/request-detail.md) by row kind: upstream completion timing takes precedence over attempt timing. A header sample does not prove a stream completed.
 
-Use the server's [cost segments](../backend/internal/domain/stats/cost_segments.go), separating reporting epochs from legacy currency groups. Do not combine costs across them.
+Use the server's [cost segments](../backend/internal/domain/stats/cost_segments.go), separating reporting epochs from legacy currency groups. Only priced, trusted evidence contributes to amounts within one identified segment. A trusted zero is a sample, not missing evidence. The `l.__unknown__` segment and its selected-card roles keep counts but have null amounts. Individual requests and finalized chains retain their own costs.
 
 ## Dashboard And Analytics REST Polling
 
@@ -42,8 +42,8 @@ Select one [metric scope](../backend/internal/domain/stats/scope.go):
 - Final execution groups the same fact by resolved leaf and actual winning target. Join latency to the matching final attempt. Expired log evidence reduces samples, not finalized requests.
 - Route attempt counts each real upstream launch against its attempted target and uses attempt duration. It makes no cost claim.
 
-Do not add ingress and final-execution costs. Both project the same served-final fact. Sum only priced, trusted evidence; a trusted zero is a sample, absence is not.
+Ingress and final-execution sample counts describe served-final evidence from different perspectives. The [usage summary](observability-api/usage-summary.md) reports amounts only within ingress cost segments.
 
-A missing metric selects the scope default. Normalize incompatible browser links before the first series read. Explicit incompatible API inputs fail with 422, not an implicit alias. Keep signed drilldowns bound to the returned cohort. Activity links to one ingress without forwarding the current time preset or context so lookup uses all retained evidence.
+A missing metric selects the scope default. Normalize unknown or incompatible browser links before the first series read. Explicit unknown or incompatible API inputs fail with `422 metric_invalid`, not an implicit alias. Keep signed drilldowns bound to the returned cohort. Activity links to one ingress without forwarding the current time preset or context so lookup uses all retained evidence.
 
 Treat non-positive retained identifiers as unattributed. Do not repair history from current model or endpoint settings.

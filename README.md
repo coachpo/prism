@@ -2,7 +2,7 @@
 
 > For a single operator on a trusted LAN. Check [product scope](CONTRIBUTING.md#product-scope), [deployed instances](docs/operations.md#deployed-instances) and the [retained-data policy](CONTRIBUTING.md#retained-data-and-compatibility-policy) before upgrading.
 
-Prism routes native OpenAI, Anthropic and Gemini requests through one self-hosted gateway. The dashboard manages models and credentials and lets the operator investigate failed attempts, usage and known costs.
+Prism routes native OpenAI, Anthropic and Gemini requests through one self-hosted gateway. The dashboard manages models and credentials and lets the operator investigate failed attempts, usage and known costs by request or currency segment.
 
 ## Client configuration export
 

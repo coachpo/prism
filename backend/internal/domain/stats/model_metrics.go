@@ -29,7 +29,6 @@ type modelMetricAccumulator struct {
 	successes    int
 	latencies    []int
 	latencyMiss  int
-	cost         int64
 	costSamples  int
 	costMissing  int
 }
@@ -57,19 +56,18 @@ func GetModelMetrics(ctx context.Context, exec queryExecutor, params ModelMetric
 	if err != nil {
 		return ModelMetricsBatchResponse{}, err
 	}
-	spendingPreset := normalizeModelSpendingPreset(params.SpendingPreset)
-	spendingBounds, spendingCoverage, err := ResolveDatasetCoverage(ctx, exec, "usage_request_events", spendingPreset, nil, &referenceNow, referenceNow)
+	samplePreset := normalizeModelSpendingPreset(params.SpendingPreset)
+	sampleBounds, sampleCoverage, err := ResolveDatasetCoverage(ctx, exec, "usage_request_events", samplePreset, nil, &referenceNow, referenceNow)
 	if err != nil {
 		return ModelMetricsBatchResponse{}, err
 	}
-	qualityFromEffective, qualityToEffective := qualityUsageBounds.UsageFrom, qualityUsageBounds.UsageTo
-	qualityUsage, err := loadUsageEventRecords(ctx, exec, params.ProfileID, &qualityFromEffective, &qualityToEffective, nil, nil, nil, nil)
+	qualityUsage, err := loadUsageEventRecords(ctx, exec, params.ProfileID, qualityUsageBounds, nil, modelIDs, nil, nil)
 	if err != nil {
 		return ModelMetricsBatchResponse{}, err
 	}
-	spendingFromEffective, spendingToEffective := spendingBounds.UsageFrom, spendingBounds.UsageTo
-	spendingUsage, err := loadUsageEventRecords(ctx, exec, params.ProfileID, &spendingFromEffective, &spendingToEffective, nil, nil, nil, nil)
-	if err != nil {
+	ingress := newModelMetricAccumulatorMap(modelIDs)
+	final := newModelMetricAccumulatorMap(modelIDs)
+	if err := loadModelCostSampleCounts(ctx, exec, params.ProfileID, sampleBounds, modelIDs, ingress, final); err != nil {
 		return ModelMetricsBatchResponse{}, err
 	}
 	attempts, err := loadModelAttemptMetricRows(ctx, exec, params.ProfileID, modelIDs, qualityRequestBounds.UsageFrom, qualityRequestBounds.UsageTo)
@@ -77,8 +75,6 @@ func GetModelMetrics(ctx context.Context, exec queryExecutor, params ModelMetric
 		return ModelMetricsBatchResponse{}, err
 	}
 
-	ingress := newModelMetricAccumulatorMap(modelIDs)
-	final := newModelMetricAccumulatorMap(modelIDs)
 	attempt := newModelMetricAccumulatorMap(modelIDs)
 	finalAttemptLatency := make(map[string]int, len(attempts))
 	for _, row := range attempts {
@@ -114,16 +110,6 @@ func GetModelMetrics(ctx context.Context, exec queryExecutor, params ModelMetric
 			acc.addUsageObservation(row, latency)
 		}
 	}
-	for _, row := range spendingUsage {
-		if acc := ingress[row.ModelID]; acc != nil {
-			acc.addUsageCost(row)
-		}
-		if row.ResolvedTargetModelID != nil && row.FinalAttemptNumber != nil {
-			if acc := final[*row.ResolvedTargetModelID]; acc != nil {
-				acc.addUsageCost(row)
-			}
-		}
-	}
 	for _, modelID := range modelIDs {
 		response.Items = append(response.Items, ModelMetricsBatchItem{
 			ModelID:        modelID,
@@ -134,7 +120,7 @@ func GetModelMetrics(ctx context.Context, exec queryExecutor, params ModelMetric
 	}
 	response.Coverage = ModelMetricsCoverage{
 		Quality:  DatasetCoverage{UsageRequestEvents: &qualityUsageCoverage, RequestLogs: &qualityRequestCoverage},
-		Spending: DatasetCoverage{UsageRequestEvents: &spendingCoverage},
+		Spending: DatasetCoverage{UsageRequestEvents: &sampleCoverage},
 	}
 	return response, nil
 }
@@ -173,16 +159,51 @@ func (acc *modelMetricAccumulator) addUsageObservation(row usageEventRecord, lat
 	}
 }
 
-func (acc *modelMetricAccumulator) addUsageCost(row usageEventRecord) {
+// The sample window can cover all retained history. Only the two attribution
+// keys and the evidence used by hasTrustedCost distinguish groups in it.
+func loadModelCostSampleCounts(ctx context.Context, exec queryExecutor, profileID int, bounds QueryBounds, modelIDs []string, ingress, final map[string]*modelMetricAccumulator) error {
+	rows, err := exec.Query(ctx, `SELECT model_id,
+			CASE WHEN final_attempt_number IS NOT NULL THEN resolved_target_model_id END AS final_model,
+			pricing_status, pricing_evidence_trust,
+			total_cost_user_currency_micros IS NOT NULL AS has_cost, COUNT(*)
+		FROM usage_request_events
+		WHERE `+usageWindowPredicate+` AND `+modelMetricFilterSQL(4)+`
+		GROUP BY model_id, final_model, pricing_status, pricing_evidence_trust, has_cost`,
+		profileID, bounds.UsageFrom, bounds.UsageTo, modelIDs)
+	if err != nil {
+		return fmt.Errorf("query model cost sample counts for profile %d: %w", profileID, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var row usageEventRecord
+		var count int
+		if err := rows.Scan(
+			&row.ModelID, &row.ResolvedTargetModelID, &row.PricingStatus,
+			&row.PricingEvidenceTrust, &row.HasTotalCostUserCurrencyMicros, &count,
+		); err != nil {
+			return fmt.Errorf("scan model cost sample counts: %w", err)
+		}
+		if acc := ingress[row.ModelID]; acc != nil {
+			acc.countCostSamples(row, count)
+		}
+		if row.ResolvedTargetModelID != nil {
+			if acc := final[*row.ResolvedTargetModelID]; acc != nil {
+				acc.countCostSamples(row, count)
+			}
+		}
+	}
+	return rows.Err()
+}
+
+func (acc *modelMetricAccumulator) countCostSamples(row usageEventRecord, count int) {
 	if row.PricingStatus == "ineligible" {
 		return
 	}
-	if row.TrustedKnownCost() && row.HasTotalCostUserCurrencyMicros {
-		acc.cost += row.TotalCostUserCurrencyMicros
-		acc.costSamples++
+	if row.hasTrustedCost() {
+		acc.costSamples += count
 		return
 	}
-	acc.costMissing++
+	acc.costMissing += count
 }
 
 func metricBlockFromAccumulator(scope string, acc *modelMetricAccumulator) ModelScopeMetricBlock {
@@ -196,10 +217,6 @@ func metricBlockFromAccumulator(scope string, acc *modelMetricAccumulator) Model
 		block.SuccessRate = &rate
 	}
 	block.P95LatencyMS = percentileContInt(acc.latencies, 0.95)
-	if scope != ScopeRouteAttempt && acc.costSamples > 0 {
-		cost := acc.cost
-		block.KnownCostMicros = &cost
-	}
 	block.Samples = ScopeSampleCounts{
 		ObservationCount: acc.observations, LatencySampleCount: len(acc.latencies), LatencyMissingCount: acc.latencyMiss,
 		CostSampleCount: acc.costSamples, CostMissingCount: acc.costMissing,

@@ -36,8 +36,7 @@ segment_groups AS (
 		COUNT(*) FILTER (WHERE pricing_status = 'unpriced' AND unpriced_reason = 'MISSING_TOKEN_USAGE')::int AS missing_token_usage,
 		COUNT(*) FILTER (WHERE pricing_status = 'unpriced' AND unpriced_reason = 'STREAM_USAGE_UNAVAILABLE')::int AS stream_usage_unavailable,
 		COUNT(*) FILTER (WHERE pricing_status = 'unpriced' AND unpriced_reason = 'MISSING_PRICE_DATA')::int AS missing_price_data,
-		COALESCE(SUM(total_cost_user_currency_micros) FILTER (WHERE pricing_status = 'priced' AND pricing_evidence_trust = 'trusted'), 0) AS trusted_cost_micros,
-		COUNT(total_cost_user_currency_micros) FILTER (WHERE pricing_status = 'priced' AND pricing_evidence_trust = 'trusted')::int AS trusted_cost_samples
+		` + knownSegmentCostSQL + ` AS known_cost_micros
 	FROM classified
 	GROUP BY canonical_segment_key
 ),
@@ -66,23 +65,19 @@ segments AS (
 			WHEN priced_count > 0 THEN 'partial'
 			ELSE 'no_trusted_cost'
 		END,
-		'known_cost_micros', CASE
-			WHEN canonical_segment_key <> 'l.__unknown__' AND priced_count > 0 AND trusted_cost_samples > 0
-			THEN trusted_cost_micros::text
-		END,
+		'known_cost_micros', known_cost_micros,
 		'pricing_card_role_breakdown', COALESCE((
 			SELECT JSONB_AGG(JSONB_BUILD_OBJECT(
 				'card_role', role_rows.pricing_card_role,
 				'request_count', role_rows.request_count,
 				'priced_request_count', role_rows.priced_request_count,
-				'known_cost_micros', CASE WHEN segment_groups.canonical_segment_key <> 'l.__unknown__' AND role_rows.priced_request_count > 0 AND role_rows.trusted_cost_samples > 0 THEN role_rows.trusted_cost_micros::text END
+				'known_cost_micros', role_rows.known_cost_micros
 			) ORDER BY role_rows.pricing_card_role)
 			FROM (
 				SELECT pricing_card_role,
 					COUNT(*)::int AS request_count,
 					COUNT(*) FILTER (WHERE pricing_status = 'priced')::int AS priced_request_count,
-					COALESCE(SUM(total_cost_user_currency_micros) FILTER (WHERE pricing_status = 'priced' AND pricing_evidence_trust = 'trusted'), 0) AS trusted_cost_micros,
-					COUNT(total_cost_user_currency_micros) FILTER (WHERE pricing_status = 'priced' AND pricing_evidence_trust = 'trusted')::int AS trusted_cost_samples
+					` + knownSegmentCostSQL + ` AS known_cost_micros
 				FROM classified AS role_events
 				WHERE role_events.canonical_segment_key = segment_groups.canonical_segment_key
 					AND role_events.pricing_selection_state = 'selected'

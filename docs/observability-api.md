@@ -15,7 +15,6 @@ Use the [route contract](../backend/internal/platform/http/management_route_cont
 - [Model Metrics (Batch)](observability-api/model-metrics.md)
 - [Get Connection Success Rates](observability-api/connection-success.md)
 - [Get Throughput Report](observability-api/throughput.md)
-- [Get Spending Reports](observability-api/spending.md)
 
 ## Observe
 

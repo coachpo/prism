@@ -293,11 +293,6 @@ func TestObserveUsageSummaryCanonicalCostSegments(t *testing.T) {
 		if len(reasons) != 4 || jsonInt(t, reasons["PRICING_DISABLED"]) != wantReasons[index][0] || jsonInt(t, reasons["MISSING_TOKEN_USAGE"]) != wantReasons[index][1] || jsonInt(t, reasons["STREAM_USAGE_UNAVAILABLE"]) != wantReasons[index][2] || jsonInt(t, reasons["MISSING_PRICE_DATA"]) != wantReasons[index][3] {
 			t.Fatalf("expected fixed four-reason counts for %s, got %+v", key, reasons)
 		}
-		if index > 0 {
-			if _, exists := segment["sparkline"]; exists {
-				t.Fatalf("expected only the first segment to own the full-window sparkline, got %+v", segments)
-			}
-		}
 	}
 	wantMetadata := [][4]any{{float64(10), "identified", "USD", "G$"}, {float64(2), "identified", "EUR", "€"}, {float64(1), "identified", "JPY", "¥"}, {nil, "legacy_unknown", "GBP", "£"}, {nil, "legacy_unknown", nil, nil}}
 	for index, expected := range wantMetadata {
@@ -320,9 +315,6 @@ func TestObserveUsageSummaryCanonicalCostSegments(t *testing.T) {
 	unknownSegment := asMap(t, segments[4])
 	if len(unknownSegment["observed_symbols"].([]any)) != 0 || jsonInt(t, unknownSegment["observed_symbol_count"]) != 0 || unknownSegment["observed_symbols_truncated"] != false {
 		t.Fatalf("expected unknown segment to keep null currency/symbol facts, got %+v", unknownSegment)
-	}
-	if sparkline := asMap(t, epoch10["sparkline"]); jsonInt(t, asMap(t, sparkline["points"].([]any)[0])["request_count"]) != 18 || asMap(t, sparkline["points"].([]any)[0])["known_cost_micros"] != "845" {
-		t.Fatalf("expected the existing full-window sparkline on the first segment, got %+v", sparkline)
 	}
 }
 

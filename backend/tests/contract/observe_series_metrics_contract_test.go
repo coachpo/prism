@@ -202,7 +202,7 @@ func TestObserveUsageSeriesCacheBasisStaysHonestWithoutComparableRows(t *testing
 	contextPayload := modelJSON[map[string]any](t, harness, profileID, http.MethodGet, "/api/stats/query-context?preset=24h", nil, http.StatusOK)
 	token := contextPayload["query_context"].(string)
 
-	for _, metric := range []string{"requests", "errors", "ttft", "output_rate", "tokens", "cache_read_share", "cost"} {
+	for _, metric := range []string{"requests", "errors", "ttft", "output_rate", "tokens", "cache_read_share"} {
 		point := seriesPointFields(t, harness, profileID, token, metric)
 		if got := jsonInt(t, point["cache_basis_request_count"]); got != 0 {
 			t.Fatalf("metric %s: expected 0 comparable rows, got %+v", metric, point)
@@ -215,6 +215,19 @@ func TestObserveUsageSeriesCacheBasisStaysHonestWithoutComparableRows(t *testing
 		}
 		if point["avg_output_rate_tps"] != nil {
 			t.Fatalf("metric %s: expected null average output rate without samples, got %+v", metric, point)
+		}
+	}
+}
+
+func TestObserveUsageSeriesRejectsCostForEveryScope(t *testing.T) {
+	harness := newS15ContractHarness(t)
+	profileID := modelLoadDefaultProfileID(t, harness)
+	for _, scope := range []string{"ingress", "final_execution", "route_attempt"} {
+		contextPayload := s15GET[map[string]any](t, harness, profileID, "/api/stats/query-context?preset=24h&scope="+scope, http.StatusOK)
+		path := "/api/stats/usage-series?query_context=" + contextPayload["query_context"].(string) + "&metric=cost"
+		payload := s15GET[map[string]any](t, harness, profileID, path, http.StatusUnprocessableEntity)
+		if payload["code"] != "metric_invalid" {
+			t.Fatalf("%s: expected metric_invalid, got %+v", scope, payload)
 		}
 	}
 }

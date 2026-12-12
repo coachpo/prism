@@ -8,8 +8,10 @@ import type {
   EndpointModelStatisticsParams,
   ModelMetricsBatchParams,
   ModelMetricsBatchResponse,
-  SpendingReportParams,
-  SpendingReportResponse,
+  PricingReconciliation,
+  ScopeCaliber,
+  ScopeMetricSamples,
+  StatsCoverageByDataset,
   StatsSummary,
   StatsSummaryParams,
   ThroughputStatsParams,
@@ -32,25 +34,18 @@ export interface TerminalTargetStatistic {
   p95_latency_ms: number | null;
   avg_output_rate_tps: number | null;
   total_tokens: number;
-  known_cost_micros: number | null;
   pricing_status_counts: {
     priced: number;
     unpriced: number;
     ineligible: number;
     unknown: number;
   };
-  unpriced_reason_counts: Record<string, number>;
+  unpriced_reason_counts: PricingReconciliation["unpriced_reason_counts"];
   coverage: QueryCoverage;
   ban_event_count: number;
   admission_rejection_count: number;
   event_coverage_complete: boolean;
-  samples: {
-    observation_count: number;
-    latency_sample_count: number;
-    latency_missing_count: number;
-    cost_sample_count: number;
-    cost_missing_count: number;
-  };
+  samples: ScopeMetricSamples;
 }
 
 export interface TerminalTargetStatisticsResponse {
@@ -61,11 +56,10 @@ export interface TerminalTargetStatisticsResponse {
   coverage: QueryCoverage;
   generated_at: string;
   scope: "final_execution" | "route_attempt";
-  caliber?: Record<string, unknown>;
-  dataset_coverage?: Record<string, unknown>;
+  caliber: ScopeCaliber;
+  dataset_coverage: StatsCoverageByDataset;
   /** Covers every Terminal Target of the endpoint in the window, not only this page. */
   summary: {
-    known_cost_micros: number | null;
     samples: TerminalTargetStatistic["samples"];
   };
 }
@@ -147,16 +141,6 @@ export const statistics = {
     );
     return request<ConnectionSuccessRate[]>(
       `/api/stats/connection-success-rates${query ? `?${query}` : ""}`,
-    );
-  },
-  spending: (params?: SpendingReportParams) => {
-    const query = buildQuery(
-      params as
-        | Record<string, string | number | boolean | null | undefined>
-        | undefined,
-    );
-    return request<SpendingReportResponse>(
-      `/api/stats/spending${query ? `?${query}` : ""}`,
     );
   },
   throughput: (params?: ThroughputStatsParams) => {

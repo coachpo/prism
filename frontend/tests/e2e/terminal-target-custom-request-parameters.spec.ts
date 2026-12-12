@@ -1,8 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import {
-  createEmptyIngressSpendingReport,
-  expectIngressSpendingRequest,
-} from "./spending-report-fixtures";
+import { emptyModelMetrics } from "./dashboard-aggregate-fixtures";
 import {
   createUnavailablePiModelRead,
   createUnboundModelsDevCatalog,
@@ -169,13 +166,7 @@ async function mockModelDetailRoutes(
       return fulfillJson([updatedConnection]);
     }
     if (pathname === "/api/stats/models/metrics") {
-      return fulfillJson({ items: [] });
-    }
-    if (pathname === "/api/stats/spending") {
-      expectIngressSpendingRequest(request, "router-model");
-      return fulfillJson(
-        createEmptyIngressSpendingReport({ currencyCode: "EUR", currencySymbol: "€" }),
-      );
+      return fulfillJson(emptyModelMetrics(request.postDataJSON().model_ids));
     }
     if (pathname === "/api/loadbalance/current-state") {
       return fulfillJson({ items: [] });

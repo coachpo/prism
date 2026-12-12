@@ -1018,7 +1018,7 @@ export const zhCNMessages = {
     // 报告货币与时区打的是同一个 PUT /api/settings/costing，因此合成一张卡。
     basisAndDisplay: "货币与时间",
     basisAndDisplayDescription:
-      "选择费用报表使用的货币和时间显示方式。这两项修改一起保存。",
+      "选择记录新请求费用的货币和时间显示方式。这两项修改一起保存。",
 
     // 页头统一保存：各卡不再各自持有保存按钮。
     saveChanges: "保存更改",
@@ -1499,8 +1499,7 @@ export const zhCNMessages = {
       "影响页面显示的时间和你填写的时间范围。「最近 24 小时」等时长不变；按天的统计仍以 UTC 日期计算。",
     timezonePreference: "时区偏好",
     timezoneAuto: (zone: MessageArg) => `自动（浏览器：${zone}）`,
-    usedForSpendingReports:
-      "用于用量和费用报表。历史请求保留当时的货币和价格，不会因换币重新计算。",
+    currencyHistory: "历史请求保留当时的货币和价格，不会因换币重新计算。",
     migrateCurrency: "更换报告货币",
     migrateCurrencyHint: "换币会更新所有正在使用的价格模板，历史费用保持原样。",
     migrationRequired:
@@ -1663,23 +1662,6 @@ export const zhCNMessages = {
       }
     },
 
-    // 成本区：四张 KPI 卡 + 窗口切换 + 未定价裁剪。
-    costWindowLabel: "成本时间窗",
-    costWindowToday: "今日",
-    costWindow7d: "近 7 天",
-    costWindowAll: "全部时间",
-    costWindowBasis: (window: MessageArg) =>
-      `口径：${window}内该模型的已知成本，未定价请求不计入金额。`,
-    kpiKnownCost: "已知成本",
-    kpiSuccessfulRequests: "成功请求",
-    kpiTotalTokens: "令牌总量",
-    kpiAvgCost: "每请求均价",
-    unpricedClipped: "含未定价请求",
-    unpricedClippedReason: (count: MessageArg) =>
-      `该窗口内有 ${count} 个成功请求未完成定价，金额不含这部分；这不是零成本。`,
-    costUnavailable: "成本数据读取失败",
-    costUnavailableReason:
-      "这次成本读取没有成功，因此不显示金额；这不代表该模型没有花费。",
     roleMetricsTitle: "模型角色指标",
     focusTargetNotFound: (id: MessageArg) =>
       `未找到服务连接 #${id}，它可能已被移除。`,
@@ -1697,23 +1679,14 @@ export const zhCNMessages = {
     roleMetricsCompletionRate: "最终完成率",
     roleMetricsEndToEndP95: "端到端 P95",
     roleMetricsFinalAttemptP95: "最终尝试 P95",
-    roleMetricsKnownCost: "已知成本",
     roleMetricsWindow24h: "口径：最近 24 小时",
-    roleMetricsWindow30d: "口径：最近 30 天",
-    roleMetricsWindow30dClipped: (from: MessageArg) =>
-      `口径：最近 30 天（自 ${from} 起）`,
-    roleMetricsCostClippedReason: (from: MessageArg) =>
-      `成本数据的保留期自 ${from} 起，这张卡只覆盖该时间之后的请求；更早的花费已被删除，不会用零值填补。`,
     roleMetricsNoDenominator: "窗口内没有已最终化请求，无法计算完成率。",
     roleMetricsNoLatencySample: "窗口内没有可用延迟样本。",
-    roleMetricsNoTrustedCost: "窗口内没有可信成本样本；这不代表零成本。",
     roleMetricsLoading: "指标仍在读取中。",
     // 「覆盖」只说路由目标是否齐全；样本采不全是另一件事，用词必须分开。
     roleMetricsPartial: "样本不全",
     roleMetricsLatencyPartial: (known: MessageArg, missing: MessageArg) =>
       `已有 ${known} 个延迟样本，另有 ${missing} 个观测缺少延迟。`,
-    roleMetricsCostPartial: (known: MessageArg, missing: MessageArg) =>
-      `已有 ${known} 个可信成本样本，另有 ${missing} 个观测缺少可信成本。`,
     roleMetricsUnavailable: "模型角色指标读取失败",
     roleMetricsUnavailableReason:
       "这次统计读取没有成功；模型和路由操作仍可继续使用。",
@@ -1726,7 +1699,6 @@ export const zhCNMessages = {
     addConnection: "添加服务连接",
     addConnectionToStartRouting: "新增一个服务连接以开始路由请求",
     addHeader: "新增请求头",
-    avgCostPerRequest: "平均每次请求成本",
     backToModels: "返回模型",
     // 读不到实体时页头退化用的标题；页面绝不因为一次失败就失去身份。
     modelFallbackTitle: (id: MessageArg) => `模型 #${id}`,
@@ -1767,7 +1739,6 @@ export const zhCNMessages = {
       `${minutes} 分 ${seconds} 秒`,
     cooldownSeconds: (seconds: MessageArg) => `${seconds} 秒`,
     copyModelIdAria: () => "复制客户端模型名称",
-    costOverview: "成本概览",
     createNew: "新建服务",
     created: "创建时间",
     currentStateBlocked: (
@@ -1849,7 +1820,6 @@ export const zhCNMessages = {
     noConnectionsConfigured: "还没有配置服务连接",
     noConnectionsMatchFilter: "没有服务连接匹配你的筛选条件",
     noCustomHeadersConfigured: "尚未配置自定义请求头。",
-    noCostDataAvailable: "暂无成本数据",
     noLoadbalanceStrategiesAvailable:
       "还没有可用的服务选择方式。可以创建默认策略，或到「路由策略」页面添加。",
     noEndpointsFound: "未找到可用服务。",
@@ -1901,7 +1871,6 @@ export const zhCNMessages = {
     setup: "设置",
     setupDescription:
       "选择此服务连接发送请求的服务，并决定 Prism 应如何标记它。",
-    spend24h: (currencyCode: MessageArg) => `支出（24 小时，${currencyCode}）`,
     summaryAndTest: "摘要",
     summaryAndTestDescription: "保存前查看当前生效的服务连接配置。",
     successfulRequests: (count: MessageArg) => `${count} 个成功请求`,
@@ -1945,7 +1914,6 @@ export const zhCNMessages = {
     settingReadFailed: "这些附加设置暂时无法显示。为保留原内容，请取消后重新打开连接；若仍无法显示，请先保留原配置。",
     customRequestParametersSummaryLabel: "自定义请求参数",
     targets: (count: MessageArg) => `${count} 个目标`,
-    totalCost: (currencyCode: MessageArg) => `总成本（${currencyCode}）`,
     totalTokens: (count: MessageArg) => `${count} 个令牌`,
     tryDifferentSearchTerm: "请尝试其他搜索词",
     unknownEndpoint: "未知服务",
@@ -2264,7 +2232,6 @@ export const zhCNMessages = {
         : scope === "final_execution"
           ? "承载请求"
           : "尝试数",
-    scopeSpendColumn: () => "已知成本",
     scopeSuccessBasis: (scope: string) =>
       scope === "route_attempt"
         ? "口径：最近 24 小时实际路由尝试中的成功尝试占比。"
@@ -2283,19 +2250,9 @@ export const zhCNMessages = {
         : scope === "final_execution"
           ? "口径：最近 24 小时该模型成为最终目标模型的请求数。"
           : "口径：最近 24 小时进入该模型的入口请求数；每个入口请求只计一次。",
-    scopeSpendBasis: (scope: string) =>
-      scope === "route_attempt"
-        ? "路由尝试口径不声明成本；失败尝试的上游计费事实未知。"
-        : scope === "final_execution"
-          ? "口径：最近 30 天归于该最终目标模型的已知成本；未定价请求不计入金额。"
-          : "口径：最近 30 天该客户端模型请求的已知成本合计；未定价请求不计入金额。",
-    routeAttemptCostUnavailable:
-      "路由尝试口径不声明成本；失败尝试是否产生上游费用未知。",
     metricsPartial: "样本不全",
     metricPartialSamples: (known: MessageArg, missing: MessageArg) =>
       `已有 ${known} 个延迟样本，另有 ${missing} 个观测缺少延迟。`,
-    metricPartialCost: (known: MessageArg, missing: MessageArg) =>
-      `已有 ${known} 个可信成本样本，另有 ${missing} 个观测缺少可信成本。`,
 
     // 工具条筛选（此前是硬编码英文字面量）。
     searchLabel: "搜索模型",
@@ -2354,21 +2311,16 @@ export const zhCNMessages = {
       `共 ${total} 条，已筛选出 ${shown} 条`,
     listStatusAnomalies: (needsTarget: MessageArg, disabled: MessageArg) =>
       `${needsTarget} 尚未连接服务 · ${disabled} 已停用`,
-    listBasis: "指标 24 小时 · 成本 30 天",
+    listBasis: "最近 24 小时",
     strategyFilterChip: (name: MessageArg) => `仅看服务选择方式：${name}`,
     strategyFilterClear: (name: MessageArg) => `解除「仅看服务选择方式：${name}」`,
     filtersToggle: (count: MessageArg) => `筛选（${count}）`,
     filtersToggleEmpty: "筛选",
-    spendWindowClipped: (from: MessageArg) => `近 30 天（自 ${from} 起）`,
-    spendWindowClippedReason: (from: MessageArg) =>
-      `成本数据的保留期自 ${from} 起，这一列只覆盖该时间之后的请求；更早的花费已被删除，不会用零值填补。`,
-    metricsReadFailedNotice:
-      "24 小时指标与 30 天成本读取失败，指标列不代表没有流量。",
+    metricsReadFailedNotice: "最近 24 小时的指标读取失败，不代表没有流量。",
     directRequestEnabled: "允许客户端直接请求",
     directRequestEnabledDescription:
       "关闭后，客户端无法直接选择此模型；其他模型仍可将请求转发给它。",
 
-    // 列头与口径。指标列必须写清时间窗，因为它们各不相同。
     columnModel: "模型",
     columnApiFamily: "接口类型",
     columnStatus: "状态",
@@ -2377,13 +2329,10 @@ export const zhCNMessages = {
     columnSuccess: "成功率",
     columnP95: "P95 延迟",
     columnRequests: "请求数",
-    columnSpend: "花费",
     window24h: "近 24 小时",
-    window30d: "近 30 天",
     successBasis: "口径：最近 24 小时内该模型的成功请求占比。",
     p95Basis: "口径：最近 24 小时内该模型的 P95 响应时长。",
     requestsBasis: "口径：最近 24 小时内该模型的请求条数。",
-    spendBasis: "口径：最近 30 天该模型的已知成本合计，未定价部分不计入。",
     metricsUnavailable: "指标读取失败",
     metricsUnavailableReason:
       "这次指标读取没有成功，因此不显示数字；这不代表该模型没有流量。",
@@ -3026,7 +2975,6 @@ export const zhCNMessages = {
       `${active}/${total} 活跃`,
     successLabel: "成功率",
     requestsShort: "请求",
-    spendShort: "支出",
     unknownVendor: "未知供应商",
     targetsFirst: (count: MessageArg, first: MessageArg) =>
       `${count} 个目标 · 首选 ${first}`,
@@ -3683,10 +3631,8 @@ export const zhCNMessages = {
     // 同一件事只用一个名字：令牌数与已知成本在两个视图里必须叫同一个词。
     chainColumnTokens: "令牌数",
     chainColumnCost: "已知成本",
-    // 请求只能按 created_at 排序（后端 chain_sort_unsupported），不写出来的话
-    // 「其它列点不动」会被读成界面坏了。
     chainSortBasis:
-      "请求视图只支持按时间排序；要按首令牌时间、令牌数或已知成本排序，请切换到「尝试」视图。",
+      "可按时间、请求耗时或已知成本排序。已知成本只在相同历史币种和币种版本内比较。按首令牌时间或令牌数排序，请切换到「尝试」视图。",
     chainToggleAria: (id: MessageArg) => `展开或收起请求 ${id} 的尝试链`,
     chainRowActions: "操作",
     chainOpenDetailAria: (id: MessageArg) => `打开请求 ${id} 的请求详情`,
@@ -4236,35 +4182,24 @@ export const zhCNMessages = {
     cachedRows: (count: MessageArg) => `${count} 条缓存行`,
     clearFilters: "清除筛选条件",
     connection: "连接",
-    costOverviewTitle: "成本概览",
-    costByBucket: "按时间桶统计费用",
-    costComponentsBy: (groupBy: MessageArg) => `按 ${groupBy} 查看费用构成`,
-    costEfficiencyScatter: "成本效率散点图",
-    costInsights: "费用洞察",
     currentRpm: "当前 RPM",
     debug: "调试",
     errors: "错误",
     fourxxRate: "4xx 比率",
     fivexxRate: "5xx 比率",
     filters: "筛选条件",
-    filtersApplyToAllSpending:
-      "这些筛选条件会作用于下方所有支出指标和拆分结果。",
     from: "开始时间",
     group: "分组",
     groupBy: "分组方式",
     health: "健康状况",
     highestOneMinuteThroughput: "最高 1 分钟吞吐量",
-    highestSpend: "最高支出",
     input: "输入",
     inputOutputSpecial: "输入 + 输出 + 特殊令牌",
-    noSpendingDataFound: "未找到支出数据",
     loadingThroughputData: "正在加载吞吐量数据...",
     latencyDistribution: "延迟分布",
     latencyPercentiles: "延迟百分位数",
     mostRecentOneMinuteBucket: "最近的 1 分钟时间桶",
     mostFrequentErrorSignatures: "当前筛选条件下最常见的错误特征。",
-    noCostRecordsFound: "未找到费用记录。",
-    operationsDescription: "运营指标与支出分析",
     operationsTab: "运营",
     noDataPointsAvailable: "暂无可用数据点",
     noErrorSignaturesFound: "未找到错误特征。",
@@ -4280,7 +4215,6 @@ export const zhCNMessages = {
     vendorLabel: "供应商",
     refreshThroughputStatistics: "刷新吞吐量统计",
     refreshOperationsStatistics: "刷新运营统计",
-    refreshSpendingStatistics: "刷新支出统计",
     refreshUsageStatistics: "刷新用量统计",
     reset: "重置",
     customRange: "自定义范围",
@@ -4315,16 +4249,12 @@ export const zhCNMessages = {
     openPricingTemplates: "打开价格模板",
     overviewTitle: "总览",
     pricedRequests: (count: MessageArg) => `${count} 个已定价请求`,
-    pricingDataMissingDescription:
-      "为终端目标绑定价格模板后，即可在仪表盘分析中解锁成本覆盖情况。",
-    pricingDataMissingTitle: "当前时间范围内缺少定价数据",
     proxyApiKey: "代理 API 密钥",
     proxyApiKeyStatisticsTitle: "代理 API 密钥统计",
     avgTokenRate: "平均输出速率",
     removeLine: (label: MessageArg) => `移除线路 ${label}`,
     previousPage: "上一页",
     nextPage: "下一页",
-    requestBasedSpend: "基于请求的支出",
     requestTrendsTitle: "请求趋势",
     latencyTrendsTitle: "延迟趋势",
     latencyOverTime: "P50 和 P95 延迟随时间变化",
@@ -4339,18 +4269,10 @@ export const zhCNMessages = {
     selectModelLinePlaceholder: "选择模型线路",
     slow: "缓慢",
     slowestRequests: "当前筛选条件下按延迟排序的最慢请求。",
-    spend: "支出",
-    spendingDescription: "运营指标与支出分析",
-    spendingTab: "支出",
-    spendingBreakdown: "支出拆分",
     specialTokenCoverageVisibleRows: "特殊令牌覆盖率（可见行）",
     cachedCaptured: "已捕获缓存读取",
     cachedPrefix: "缓存",
     connectionId: "连接 ID",
-    costly: "高成本",
-    currency: "货币",
-    dollarsPerMillionTokens: "每百万令牌成本",
-    dollarsPerRequest: "每次请求成本",
     modelId: "模型 ID",
     reasoningCaptured: "已捕获推理令牌",
     anySpecialCaptured: "已捕获任意特殊令牌",
@@ -4362,8 +4284,6 @@ export const zhCNMessages = {
     successOnly: "仅成功请求",
     successRate: "成功率",
     specialTokens: "特殊令牌",
-    statisticsDescription:
-      "基于最终请求的一体化用量快照，覆盖请求、令牌、成本、端点、模型和代理 API 密钥。",
     tokenTypeBreakdownTitle: "令牌类型拆分",
     tokenUsageTrendsTitle: "令牌用量趋势",
     topHttpErrors: "HTTP 错误 Top 列表",
@@ -4371,22 +4291,16 @@ export const zhCNMessages = {
     timeWindowTotal: (seconds: MessageArg) => `总计 ${seconds} 秒`,
     to: "结束时间",
     totalInput: "总输入",
-    totalSpend: "总支出",
     totalTokens: "总令牌数",
     throughputExplanation:
       "每个数据点都表示 1 分钟时间桶。RPM 对应该分钟内记录的请求数，而平均 RPM 会把所选窗口归一化为每分钟请求数。",
     throughputTab: "吞吐量",
     tokens: "令牌数",
     tokenThroughput: "令牌吞吐量",
-    topN: "前 N 项",
-    topEndpointsByCost: "按请求数排序的端点",
-    topModelsByCost: "按请求数排序的模型",
     totalRequests: (count: MessageArg) => `共 ${count} 个请求`,
     updated: "更新时间",
     unpriced: (count: MessageArg) => `${count} 个未定价请求`,
-    unpricedBreakdown: "未定价拆分",
     unknownProxyApiKey: "无代理 API 密钥",
-    usageAndCost: "用量与成本",
     usageStatisticsPagePlaceholder: "用量统计页面占位中",
     performance: "性能",
     requestOutcomeOverTime: "请求结果随时间变化",
@@ -4396,7 +4310,6 @@ export const zhCNMessages = {
       "当前不强制凭证；携带有效代理密钥的请求仍会归属，其他请求显示为无已识别代理密钥。",
     proxyKeyCreateCta: "创建代理密钥",
     proxyKeyAuthSettingsCta: "前往设置",
-    costHeader: "费用",
   },
   theme: {
     changeTheme: "切换主题",
@@ -4682,7 +4595,6 @@ export const zhCNMessages = {
         output_rate: "输出速率",
         tokens: "令牌",
         cache_read_share: "缓存读取",
-        cost: "花费",
       })[metric] ?? "未知指标",
     groupLabel: "分组",
     groupName: (group: string) =>
@@ -4708,7 +4620,6 @@ export const zhCNMessages = {
         output_rate: "tok/s",
         tokens: "token",
         cache_read_share: "%",
-        cost: "",
       })[metric] ?? "",
     // 桶宽就是基准：两张外观相同的 24h 曲线可能是 5 分钟桶和 1 小时桶，
     // 尖峰高度差一个量级。控件挨着它重新定基的图，标注取服务端实际生效值。
@@ -4732,7 +4643,7 @@ export const zhCNMessages = {
       if (scope === "route_attempt") {
         return metric === "ttft" || metric === "output_rate"
           ? "路由尝试口径没有逐次尝试的首字耗时与输出速率证据；请改用「尝试耗时」。"
-          : "路由尝试口径只统计上游尝试本身，不聚合令牌、缓存与成本。";
+          : "路由尝试口径只统计上游尝试本身，不聚合令牌和缓存。";
       }
       if (scope === "final_execution") {
         return metric === "ttft" || metric === "output_rate"
@@ -4849,7 +4760,7 @@ export const zhCNMessages = {
     terminalTargetScopeLabel: "模型服务统计方式",
     terminalTargetScopeBasis: (scope: string) =>
       scope === "route_attempt"
-        ? "每个实际上游尝试计一次；失败重试也计入，且不声明尝试成本。"
+        ? "每个实际上游尝试计一次；失败重试也计入。"
         : "按最终请求归属统计；不包含中间失败尝试。",
     finalRequestsShort: "最终请求",
     attemptsShort: "尝试",
@@ -4860,21 +4771,15 @@ export const zhCNMessages = {
     ttOpenRoutingHealth: "查看该目标的路由健康",
     finalFailedColumn: "最终失败",
     latencyP95Column: "耗时 P95",
-    pricingEvidenceColumn: "定价证据",
     ttEndpointSummary: (
       targets: MessageArg,
       label: MessageArg,
       count: MessageArg,
     ) => `${targets} 个模型服务 · ${label} ${count}`,
-    routeAttemptCostUnavailable:
-      "路由尝试口径不声明成本；失败尝试是否产生上游费用未知。",
     noTrustedCostSample: "没有可信成本样本；这不代表零成本。",
     partialSamples: "样本不完整",
-    partialCost: "成本不完整",
     terminalTargetLatencyPartial: (known: MessageArg, missing: MessageArg) =>
       `已有 ${known} 个耗时样本，另有 ${missing} 个观测缺少耗时。`,
-    terminalTargetCostPartial: (known: MessageArg, missing: MessageArg) =>
-      `已有 ${known} 个可信成本样本，另有 ${missing} 个观测缺少可信成本。`,
     time: "时间",
     requestedModel: "请求模型",
     result: "结果",

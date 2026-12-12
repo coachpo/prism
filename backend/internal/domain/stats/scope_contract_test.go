@@ -50,7 +50,7 @@ func TestScopeMetricMatrixDefaultsAndRejectsCrossScopeMetrics(t *testing.T) {
 		}
 	}
 	for _, item := range []struct{ scope, metric string }{
-		{ScopeIngress, MetricAttempts}, {ScopeFinal, MetricTTFT}, {ScopeRouteAttempt, MetricCost},
+		{ScopeIngress, MetricAttempts}, {ScopeFinal, MetricTTFT}, {ScopeRouteAttempt, MetricRequests},
 	} {
 		if _, err := NormalizeMetric(item.scope, item.metric); err == nil {
 			t.Fatalf("scope %q accepted cross-scope metric %q", item.scope, item.metric)
@@ -58,19 +58,15 @@ func TestScopeMetricMatrixDefaultsAndRejectsCrossScopeMetrics(t *testing.T) {
 	}
 }
 
-func TestTrustedZeroAndMissingCostRemainDistinct(t *testing.T) {
-	trustedZero := &modelMetricAccumulator{observations: 1, costSamples: 1, cost: 0}
-	block := metricBlockFromAccumulator(ScopeFinal, trustedZero)
-	if block.KnownCostMicros == nil || *block.KnownCostMicros != 0 || block.Samples.CostSampleCount != 1 {
-		t.Fatalf("trusted zero block = %#v", block)
-	}
-	missing := metricBlockFromAccumulator(ScopeFinal, &modelMetricAccumulator{observations: 1, costMissing: 1})
-	if missing.KnownCostMicros != nil || missing.Samples.CostMissingCount != 1 {
-		t.Fatalf("missing cost block = %#v", missing)
-	}
-	attempt := metricBlockFromAccumulator(ScopeRouteAttempt, trustedZero)
-	if attempt.KnownCostMicros != nil || attempt.Caliber.CostBasis != "none" {
-		t.Fatalf("route_attempt claimed cost: %#v", attempt)
+func TestModelMetricsCountTrustedAndMissingCostSamples(t *testing.T) {
+	var acc modelMetricAccumulator
+	acc.countCostSamples(usageEventRecord{PricingStatus: "priced", PricingEvidenceTrust: "trusted", HasTotalCostUserCurrencyMicros: true}, 2)
+	acc.countCostSamples(usageEventRecord{PricingStatus: "unpriced", PricingEvidenceTrust: "trusted"}, 3)
+	acc.countCostSamples(usageEventRecord{PricingStatus: "priced", PricingEvidenceTrust: "legacy_untrusted", HasTotalCostUserCurrencyMicros: true}, 1)
+	acc.countCostSamples(usageEventRecord{PricingStatus: "ineligible"}, 1)
+	samples := metricBlockFromAccumulator(ScopeFinal, &acc).Samples
+	if samples.CostSampleCount != 2 || samples.CostMissingCount != 4 {
+		t.Fatalf("final execution samples = %#v", samples)
 	}
 }
 

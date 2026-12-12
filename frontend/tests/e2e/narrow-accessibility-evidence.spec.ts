@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
-import type { GlobalCurrentStateResponse, ModelMetricsBatchResponse } from "../../src/lib/types";
+import type { GlobalCurrentStateResponse } from "../../src/lib/types";
+import { emptyModelMetrics } from "./dashboard-aggregate-fixtures";
 import { mockPrismRoutes } from "./request-log-dedicated-audit-fixtures";
 import {
   createUnavailablePiModelRead,
@@ -98,7 +99,7 @@ async function installObserveRoutes(page: import("@playwright/test").Page) {
       gaps: [],
     };
     return fulfill(route, {
-      query_context: "narrow-observe-context",
+      query_context: `narrow-observe:${scope}`,
       scope,
       caliber: { scope },
       usage_bounds: {
@@ -178,16 +179,18 @@ async function installObserveRoutes(page: import("@playwright/test").Page) {
   );
   await page.route("**/api/stats/usage-series**", (route) => {
     const url = new URL(route.request().url());
+    const scope = url.searchParams.get("query_context")?.split(":")[1];
+    const isAttempt = scope === "route_attempt";
     return fulfill(route, {
       generated_at: "2026-08-09T00:00:00Z",
-      caliber: { scope: "ingress" },
+      caliber: { scope, cost_basis: isAttempt ? "none" : "served_final_trusted_cost" },
       dataset_coverage: {},
       samples: {
         observation_count: 3,
         latency_sample_count: 2,
         latency_missing_count: 1,
         cost_sample_count: 0,
-        cost_missing_count: 3,
+        cost_missing_count: isAttempt ? 0 : 3,
       },
       coverage: {
         requested_preset: "24h",
@@ -197,9 +200,9 @@ async function installObserveRoutes(page: import("@playwright/test").Page) {
         complete: true,
         gaps: [],
       },
-      metric: url.searchParams.get("metric") ?? "requests",
+      metric: url.searchParams.get("metric") ?? (isAttempt ? "attempts" : "requests"),
       group_by: url.searchParams.get("group_by") ?? "none",
-      selection_basis: "request_count",
+      selection_basis: isAttempt ? "attempt_count" : "request_count",
       interval: "1h",
       series_limit: 6,
       truncated: false,
@@ -221,27 +224,26 @@ async function installObserveRoutes(page: import("@playwright/test").Page) {
               ttft_sample_count: 2,
               p50_ttft_ms: 900,
               p95_ttft_ms: 1500,
-              total_tokens: 700,
-              known_cost_micros: null,
-              output_rate_sample_count: 2,
-              avg_output_rate_tps: 84.5,
-              cache_basis_request_count: 1,
-              cache_basis_input_tokens: 400,
-              cache_basis_cache_read_tokens: 100,
-              cache_basis_cache_creation_tokens: 0,
+              total_tokens: isAttempt ? null : 700,
+              output_rate_sample_count: isAttempt ? 0 : 2,
+              avg_output_rate_tps: isAttempt ? null : 84.5,
+              cache_basis_request_count: isAttempt ? 0 : 1,
+              cache_basis_input_tokens: isAttempt ? null : 400,
+              cache_basis_cache_read_tokens: isAttempt ? null : 100,
+              cache_basis_cache_creation_tokens: isAttempt ? null : 0,
               pricing_reconciliation: {
-                pricing_eligible_request_count: 3,
+                pricing_eligible_request_count: isAttempt ? 0 : 3,
                 pricing_ineligible_request_count: 0,
                 priced_request_count: 0,
                 unpriced_request_count: 0,
-                pricing_unknown_request_count: 3,
+                pricing_unknown_request_count: isAttempt ? 0 : 3,
                 unpriced_reason_counts: {
                   PRICING_DISABLED: 0,
                   MISSING_TOKEN_USAGE: 0,
                   STREAM_USAGE_UNAVAILABLE: 0,
                   MISSING_PRICE_DATA: 0,
                 },
-                pricing_coverage_state: "no_trusted_cost",
+                pricing_coverage_state: isAttempt ? "no_eligible" : "no_trusted_cost",
               },
             },
           ],
@@ -301,7 +303,7 @@ async function installObserveRoutes(page: import("@playwright/test").Page) {
       },
       requests_context: {
         view: "ingress_chains",
-        query_context: "narrow-observe-context",
+        query_context: new URL(route.request().url()).searchParams.get("query_context"),
         final_from_time: "2026-08-08T00:00:00Z",
         final_to_time: "2026-08-09T00:00:00Z",
         base_request_filters: {},
@@ -414,6 +416,10 @@ test("narrow 390x844 observe page has no horizontal overflow and all tabs reacha
   await page.keyboard.press("Space");
   await expect(analysisScopes.nth(1)).toBeChecked();
   await expect(page).toHaveURL(/scope=final_execution/);
+  const chart = page.getByTestId("observe-main-chart");
+  await chart.getByRole("radio", { name: "表", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(chart.getByRole("table")).toBeVisible();
 
   // Keyboard: every tab trigger is focusable and arrow-key navigable.
   const tabs = page.getByRole("tab");
@@ -441,23 +447,16 @@ test("narrow 390x844 observe page has no horizontal overflow and all tabs reacha
   await expect(terminalScopes.nth(1)).toBeChecked();
 });
 
-/**
- * Seven-metric main chart (output rate + cache read share): the metric
- * switcher keeps the fixed order, stays inside a labelled group that arrow keys
- * traverse, deep links accept both new metric values, and the chart/table
- * toggle is keyboard reachable — all at 390×844 without horizontal overflow.
- */
-const SEVEN_METRICS = [
+const INGRESS_METRICS = [
   "请求数",
   "错误",
   "首字耗时",
   "输出速率",
   "令牌",
   "缓存读取",
-  "花费",
 ];
 
-test("narrow 390x844 observe main chart exposes seven keyboard-operable metrics", async ({
+test("narrow 390x844 observe main chart exposes keyboard-operable ingress metrics", async ({
   page,
 }) => {
   await page.setViewportSize(NARROW_VIEWPORT);
@@ -472,15 +471,10 @@ test("narrow 390x844 observe main chart exposes seven keyboard-operable metrics"
   expect(noHorizontalOverflow).toBe(true);
   await expectScrollingTablesStayNavigable(page);
 
-  // Fixed ingress order: requests, errors, first-token latency, output rate,
-  // tokens, cache read, cost. The metrics this scope cannot serve stay in the
-  // strip, disabled and carrying their reason, so they are excluded by
-  // enabled-ness rather than by index.
+  // Other scopes' metrics stay visible but disabled.
   const metricGroup = chart.getByRole("radiogroup", { name: "指标" });
   const metrics = metricGroup.getByRole("radio", { disabled: false });
-  await expect(metrics).toHaveCount(7);
-  const labels = await metrics.allInnerTexts();
-  expect(labels).toEqual(SEVEN_METRICS);
+  await expect(metrics).toHaveText(INGRESS_METRICS);
   await expect(metrics.nth(0)).toBeChecked();
 
   // Roving tabindex moves focus with the arrow keys; selection follows with
@@ -782,10 +776,7 @@ test("connection dialog visual evidence at 1440x900 and 390x844", async ({
         next_cursor: null,
       } satisfies GlobalCurrentStateResponse);
     if (pathname === "/api/stats/models/metrics")
-      return fulfillJson({
-        items: [],
-        coverage: { quality: {}, spending: {} },
-      } satisfies ModelMetricsBatchResponse);
+      return fulfillJson(emptyModelMetrics(request.postDataJSON().model_ids));
     if (pathname === "/api/models/5/catalog" && request.method() === "GET")
       return fulfillJson(createUnboundModelsDevCatalog());
     if (pathname === "/api/models/5/pi" && request.method() === "GET")
@@ -979,7 +970,7 @@ test("narrow 390x844 entry-model list keeps scope switch keyboard operable and l
     if (pathname === "/api/loadbalance/strategies")
       return fulfillJson([strategy]);
     if (pathname === "/api/stats/models/metrics")
-      return fulfillJson({ items: [] });
+      return fulfillJson(emptyModelMetrics(request.postDataJSON().model_ids));
     return fulfillJson({});
   });
 

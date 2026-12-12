@@ -162,16 +162,6 @@ func TestRuntimeRequestLogPreservesUnpricedPricingPathways(t *testing.T) {
 				if pricing["fx_rate_used"] != "1" || pricing["fx_rate_source"] != "DEFAULT_1_TO_1" {
 					t.Fatalf("expected priced-zero request-log detail pricing fx provenance to stay explicit, got %+v", pricing)
 				}
-
-				spendingPayload := loadPayload(t, harness, profileID, "/api/stats/spending?preset=1h&group_by=none&limit=50&offset=0")
-				summary := asMapRuntime(t, spendingPayload["summary"])
-				if jsonInt(t, summary["successful_request_count"]) != 1 || jsonInt(t, summary["priced_request_count"]) != 1 || jsonInt(t, summary["unpriced_request_count"]) != 0 || jsonInt(t, summary["known_cost_micros"]) != 0 {
-					t.Fatalf("expected priced-zero spending summary to stay priced with zero cost, got %+v", summary)
-				}
-				unpricedBreakdown := asMapRuntime(t, spendingPayload["unpriced_breakdown"])
-				if len(unpricedBreakdown) != 0 {
-					t.Fatalf("expected priced-zero spending breakdown to stay empty, got %+v", unpricedBreakdown)
-				}
 			},
 		},
 		{
@@ -358,8 +348,8 @@ func TestRuntimeRequestLogPreservesUnpricedPricingPathways(t *testing.T) {
 
 				usageSnapshotPayload := loadPayload(t, harness, profileID, "/api/stats/usage-snapshot?preset=1h")
 				overview := asMapRuntime(t, usageSnapshotPayload["overview"])
-				if jsonInt(t, overview["success_requests"]) != 1 || jsonInt(t, overview["reasoning_tokens"]) != 3 || jsonInt(t, overview["total_cost_micros"]) != 0 {
-					t.Fatalf("expected degraded usage snapshot overview to keep reasoning tokens but zero cost, got %+v", overview)
+				if jsonInt(t, overview["success_requests"]) != 1 || jsonInt(t, overview["reasoning_tokens"]) != 3 {
+					t.Fatalf("expected degraded usage snapshot overview to keep reasoning tokens, got %+v", overview)
 				}
 				costOverview := asMapRuntime(t, usageSnapshotPayload["cost_overview"])
 				if jsonInt(t, costOverview["priced_request_count"]) != 0 || jsonInt(t, costOverview["unpriced_request_count"]) != 1 {
@@ -370,18 +360,8 @@ func TestRuntimeRequestLogPreservesUnpricedPricingPathways(t *testing.T) {
 					t.Fatalf("expected one degraded usage snapshot model row, got %+v", usageSnapshotPayload)
 				}
 				modelRow := asMapRuntime(t, modelStatistics[0])
-				if jsonInt(t, modelRow["priced_request_count"]) != 0 || jsonInt(t, modelRow["unpriced_request_count"]) != 1 || jsonInt(t, modelRow["total_cost_micros"]) != 0 {
+				if jsonInt(t, modelRow["priced_request_count"]) != 0 || jsonInt(t, modelRow["unpriced_request_count"]) != 1 {
 					t.Fatalf("expected degraded usage snapshot model statistics to preserve unpriced counts, got %+v", modelRow)
-				}
-
-				spendingPayload := loadPayload(t, harness, profileID, "/api/stats/spending?preset=1h&group_by=none&limit=50&offset=0")
-				summary := asMapRuntime(t, spendingPayload["summary"])
-				if jsonInt(t, summary["successful_request_count"]) != 1 || jsonInt(t, summary["priced_request_count"]) != 0 || jsonInt(t, summary["unpriced_request_count"]) != 1 || jsonInt(t, summary["total_reasoning_tokens"]) != 3 || summary["known_cost_micros"] != nil {
-					t.Fatalf("expected degraded spending summary to stay unpriced with zero cost, got %+v", summary)
-				}
-				unpricedBreakdown := asMapRuntime(t, spendingPayload["unpriced_breakdown"])
-				if jsonInt(t, unpricedBreakdown["MISSING_PRICE_DATA"]) != 1 {
-					t.Fatalf("expected degraded spending breakdown to count MISSING_PRICE_DATA, got %+v", unpricedBreakdown)
 				}
 			},
 		},

@@ -21,7 +21,6 @@ func (s *Service) MountManagementRoutes(api chi.Router) {
 		router.Post("/models/metrics", s.handleModelMetrics)
 		router.Get("/connection-success-rates", s.handleConnectionSuccessRates)
 		router.Get("/throughput", s.handleThroughput)
-		router.Get("/spending", s.handleSpending)
 		router.Get("/usage-snapshot", s.handleUsageSnapshot)
 		router.Get("/query-context", s.handleQueryContext)
 		router.Get("/usage-summary", s.handleUsageSummary)

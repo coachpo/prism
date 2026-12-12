@@ -6,5 +6,5 @@
 - Use server recursive counts and summaries rather than counting direct connections.
 - Use direct-entry qualification for the URL inventory with server counts and warnings, not to exclude enabled non-entry target options.
 - Follow the entry name only until first upstream edit; reuse `../model-detail/upstreamModelIdField.ts` for validation and field errors.
-- Load the [three scopes](../../../../docs/statistics.md#three-scope-observability) in one batch apart from CRUD, select locally by URL and explain absent attempt cost.
+- Load the [three scopes](../../../../docs/statistics.md#three-scope-observability) in one batch apart from CRUD. Select the local scope block by URL; show observation count, completion or success rate, and P95 latency.
 - Keep dialog session fencing when strategy defaults refresh or a modal closes; an old dialog result must not update the current form.

@@ -18,7 +18,7 @@ const response: UsageSeriesResponse = {
   },
   metric: "attempts",
   group_by: "none",
-  selection_basis: "request_count",
+  selection_basis: "attempt_count",
   interval: "1h",
   series_limit: 6,
   truncated: false,
@@ -37,7 +37,7 @@ const response: UsageSeriesResponse = {
     latency_sample_count: 0,
     latency_missing_count: 3,
     cost_sample_count: 0,
-    cost_missing_count: 3,
+    cost_missing_count: 0,
   },
   series: [
     {
@@ -58,7 +58,6 @@ const response: UsageSeriesResponse = {
           p50_ttft_ms: null,
           p95_ttft_ms: null,
           total_tokens: null,
-          known_cost_micros: null,
           output_rate_sample_count: 0,
           avg_output_rate_tps: null,
           cache_basis_request_count: 0,
@@ -67,7 +66,7 @@ const response: UsageSeriesResponse = {
           cache_basis_cache_creation_tokens: null,
           pricing_reconciliation: {
             pricing_eligible_request_count: 0,
-            pricing_ineligible_request_count: 3,
+            pricing_ineligible_request_count: 0,
             priced_request_count: 0,
             unpriced_request_count: 0,
             pricing_unknown_request_count: 0,

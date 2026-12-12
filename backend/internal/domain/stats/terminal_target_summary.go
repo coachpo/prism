@@ -4,8 +4,7 @@ package stats
 // the window, not only the returned page, so a client can state the endpoint's
 // totals without adding up a page that may be truncated.
 type TerminalTargetEndpointSummary struct {
-	KnownCostMicros *int64            `json:"known_cost_micros"`
-	Samples         ScopeSampleCounts `json:"samples"`
+	Samples ScopeSampleCounts `json:"samples"`
 }
 
 func summarizeTerminalTargets(items []TerminalTargetStatistic) TerminalTargetEndpointSummary {
@@ -16,13 +15,6 @@ func summarizeTerminalTargets(items []TerminalTargetStatistic) TerminalTargetEnd
 		summary.Samples.LatencyMissingCount += item.Samples.LatencyMissingCount
 		summary.Samples.CostSampleCount += item.Samples.CostSampleCount
 		summary.Samples.CostMissingCount += item.Samples.CostMissingCount
-		if item.KnownCostMicros != nil {
-			total := *item.KnownCostMicros
-			if summary.KnownCostMicros != nil {
-				total += *summary.KnownCostMicros
-			}
-			summary.KnownCostMicros = &total
-		}
 	}
 	return summary
 }

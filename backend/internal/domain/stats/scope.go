@@ -33,15 +33,14 @@ const (
 	MetricOutputRate          = "output_rate"
 	MetricTokens              = "tokens"
 	MetricCacheReadShare      = "cache_read_share"
-	MetricCost                = "cost"
 	MetricAttempts            = "attempts"
 	MetricFinalAttemptLatency = "final_attempt_latency"
 	MetricAttemptLatency      = "attempt_latency"
 )
 
 var scopeMetricsOrdered = map[string][]string{
-	ScopeIngress:      {MetricRequests, MetricErrors, MetricTTFT, MetricOutputRate, MetricTokens, MetricCacheReadShare, MetricCost},
-	ScopeFinal:        {MetricRequests, MetricErrors, MetricFinalAttemptLatency, MetricTokens, MetricCacheReadShare, MetricCost},
+	ScopeIngress:      {MetricRequests, MetricErrors, MetricTTFT, MetricOutputRate, MetricTokens, MetricCacheReadShare},
+	ScopeFinal:        {MetricRequests, MetricErrors, MetricFinalAttemptLatency, MetricTokens, MetricCacheReadShare},
 	ScopeRouteAttempt: {MetricAttempts, MetricErrors, MetricAttemptLatency},
 }
 
@@ -186,7 +185,7 @@ func ValidateGroupBy(scope, groupBy string) (string, error) {
 
 func validateScopeFilter(scope string, filterKey string) error {
 	common := map[string]struct{}{
-		"scope": {}, "group_by": {}, "query_context": {}, "from_time": {}, "to_time": {}, "preset": {}, "limit": {}, "offset": {}, "top_n": {}, "interval": {}, "series_limit": {}, "metric": {}, "api_family": {},
+		"scope": {}, "group_by": {}, "query_context": {}, "from_time": {}, "to_time": {}, "preset": {}, "interval": {}, "series_limit": {}, "metric": {}, "api_family": {},
 	}
 	if _, ok := common[filterKey]; ok {
 		return nil

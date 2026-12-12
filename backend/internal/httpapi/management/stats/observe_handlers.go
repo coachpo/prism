@@ -186,11 +186,7 @@ func (s *Service) handleUsageSummary(w http.ResponseWriter, r *http.Request) {
 			return statsdomain.UsageSummaryResult{}, &statsdomain.HTTPError{StatusCode: 422, Detail: "query_context scope mismatch"}
 		}
 		if token.Scope == statsdomain.ScopeIngress {
-			reportCurrencyCode, reportCurrencySymbol, err := statsdomain.LoadReportCurrencyPreferences(r.Context(), tx, profile.ID)
-			if err != nil {
-				return statsdomain.UsageSummaryResult{}, err
-			}
-			return statsdomain.LoadUsageSummary(r.Context(), tx, profile.ID, usageBounds, usageCoverage, s.nowUTC(), reportCurrencyCode, reportCurrencySymbol)
+			return statsdomain.LoadUsageSummary(r.Context(), tx, profile.ID, usageBounds, usageCoverage, s.nowUTC())
 		}
 		return statsdomain.LoadScopedUsageSummary(r.Context(), tx, profile.ID, token.Scope, usageBounds, requestBounds, usageCoverage, requestCoverage, s.nowUTC())
 	})
@@ -301,14 +297,7 @@ func (s *Service) handleUsageSeries(w http.ResponseWriter, r *http.Request) {
 		if profile.ID != token.ProfileID {
 			return statsdomain.UsageSeriesResult{}, &statsdomain.HTTPError{StatusCode: 422, Detail: "query_context scope mismatch"}
 		}
-		var reportCurrencyCode, reportCurrencySymbol string
-		if token.Scope != statsdomain.ScopeRouteAttempt {
-			reportCurrencyCode, reportCurrencySymbol, err = statsdomain.LoadReportCurrencyPreferences(r.Context(), tx, profile.ID)
-			if err != nil {
-				return statsdomain.UsageSeriesResult{}, err
-			}
-		}
-		return statsdomain.LoadUsageSeries(r.Context(), tx, profile.ID, token.Scope, bounds, usageCoverage, requestCoverage, metric, groupBy, interval, seriesLimit, s.nowUTC(), reportCurrencyCode, reportCurrencySymbol)
+		return statsdomain.LoadUsageSeries(r.Context(), tx, profile.ID, token.Scope, bounds, usageCoverage, requestCoverage, metric, groupBy, interval, seriesLimit, s.nowUTC())
 	})
 	if err != nil {
 		writeDomainError(w, r, s.corsSnapshot(), err)

@@ -36,6 +36,8 @@ Keep Models before Services in [shell navigation](../src/components/layout/app-l
 
 The rolling Now strip is independent of the analysis preset. Window KPIs use one finalized-ingress context, not the selected chart scope. Count completed outcomes, not HTTP successes. Show token and price coverage alongside known values. Follow the [statistics definitions](../../docs/statistics.md) for measured output rates, cache-read share and sample counts: absent, inapplicable, failed and partially measured data are not zeros. Preserve gaps in lines and distinguish requests from attempts in charts and exports.
 
+Window KPI amounts and their selected-card breakdown come from the first currency segment; pricing counts cover the window.
+
 Trend, Errors, Activity and Terminal Targets share the selected window. Trend and Errors use the same [scope-specific metric catalog](../src/features/observe/observeSearch.ts); withdraw stale data on cohort changes, not silently alias metrics. Carry the signed error cohort into Requests. Activity opens finalized ingress chains; Terminal Targets belongs to the selected endpoint and distinguishes final execution from route attempts. Open exact Activity chains without a new time preset or query context.
 
 Read on entry, URL changes, refresh and retry. Automatic refresh is opt-in. Pause in hidden tabs, prevent overlapping cycles and cancel work on exit or identity change. Keep fragment failures independent. Mark stale data; show a separate observation time for stale or differently timed fragments. Complete the current read cycle before a page refresh. Reissue signed contexts and keep an error selection only if the new response still owns it, refreshing its filters and context together.
@@ -44,7 +46,7 @@ Setup groups model access, cost reporting and client access. Only direct entries
 
 Routing Health is separate. Its process-local state is independent of the event window; page the retained timeline within its signed bounds and disclose coverage gaps.
 
-Use the server summary across all targets for endpoint totals and cost evidence, not a sum of the visible page.
+Use the server summary across all matching targets for the endpoint's observation count, not a sum of the visible page.
 
 ## Model Management, Model Detail, And Client Export
 

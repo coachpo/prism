@@ -25,8 +25,6 @@ import {
   OperatorValueBadge,
   OperatorStalenessBadge,
 } from "@/shared/design-system";
-import { useReportingCurrencyContext } from "@/context/ReportingCurrencyContext";
-import { formatMoneyMicros } from "@/lib/costing";
 
 /**
  * Bounded Terminal Target drill-down (OB-28..33): expanding an Endpoint row
@@ -225,13 +223,10 @@ function EndpointSummary({
   response: TerminalTargetStatisticsResponse;
   scope: TerminalTargetScope;
 }) {
-  const { currencyState } = useReportingCurrencyContext();
-  const { formatNumber, locale, messages } = useLocale();
+  const { formatNumber, messages } = useLocale();
   const copy = messages.observe;
   // 端点汇总由后端按全部终端目标给出；这里只有一页，不能把它加总成端点的数字。
-  const { known_cost_micros: knownCost, samples } = response.summary;
-  const costSamples = samples.cost_sample_count;
-  const costMissing = samples.cost_missing_count;
+  const { samples } = response.summary;
 
   return (
     <span className="flex shrink-0 items-center gap-1.5 text-xs font-normal text-muted-foreground">
@@ -244,29 +239,6 @@ function EndpointSummary({
           formatNumber(samples.observation_count),
         )}
       </span>
-      {scope === "final_execution" ? (
-        <span className="tabular-nums">
-          {` · ${copy.cost} `}
-          {knownCost === null ? (
-            <OperatorMissingValue reason={copy.noTrustedCostSample} />
-          ) : (
-            formatMoneyMicros(
-              knownCost,
-              currencyState.currency.symbol,
-              undefined,
-              2,
-              2,
-              locale,
-            )
-          )}
-        </span>
-      ) : null}
-      {scope === "final_execution" && costMissing > 0 ? (
-        <OperatorClippedBadge
-          label={copy.partialCost}
-          reason={copy.terminalTargetCostPartial(costSamples, costMissing)}
-        />
-      ) : null}
       {response.total > response.items.length ? (
         <OperatorClippedBadge
           label={copy.seriesTruncatedLabel}
@@ -301,8 +273,6 @@ function TerminalTargetTable({
   return (
     <div className="flex flex-col gap-1" data-testid="tt-table">
       {notice && <OperatorClippedBadge className="self-start" {...notice} />}
-      {/* 这个视图存在的理由就是横向比较；散文式的芯片行让同名字段的横坐标
-          相差 200px，比 P95 或成本时只能逐行找标签再在脑中对齐。 */}
       {/* sticky 表头只对最近的滚动祖先生效：横竖两轴都交给表格自己的容器。 */}
       <Table
         aria-label={copy.ttTableLabelFor(endpointLabel)}
@@ -331,17 +301,11 @@ function TerminalTargetTable({
             <TableHead className="text-right">
               {copy.latencyP95Column}
             </TableHead>
-            <TableHead className="text-right">{copy.cost}</TableHead>
-            <TableHead>{copy.pricingEvidenceColumn}</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {response.items.map((item) => (
-            <TerminalTargetRow
-              key={item.connection_id}
-              item={item}
-              scope={scope}
-            />
+            <TerminalTargetRow key={item.connection_id} item={item} />
           ))}
         </TableBody>
       </Table>
@@ -354,15 +318,8 @@ function TerminalTargetTable({
   );
 }
 
-function TerminalTargetRow({
-  item,
-  scope,
-}: {
-  item: TerminalTargetStatistic;
-  scope: TerminalTargetScope;
-}) {
-  const { currencyState } = useReportingCurrencyContext();
-  const { formatNumber, locale, messages } = useLocale();
+function TerminalTargetRow({ item }: { item: TerminalTargetStatistic }) {
+  const { formatNumber, messages } = useLocale();
   const copy = messages.observe;
   return (
     <TableRow data-testid={`tt-row-${item.connection_id}`}>
@@ -438,35 +395,6 @@ function TerminalTargetRow({
             />
           ) : null}
         </span>
-      </TableCell>
-      <TableCell className="text-right font-mono tabular-nums">
-        {scope === "route_attempt" ? (
-          <OperatorMissingValue reason={copy.routeAttemptCostUnavailable} />
-        ) : item.known_cost_micros === null ? (
-          <OperatorMissingValue reason={copy.noTrustedCostSample} />
-        ) : (
-          // 同屏比较用的数字必须同精度：符号已经带了币种，再传 code 会
-          // 把单位写两遍（`$19.18757 USD`）。
-          formatMoneyMicros(
-            item.known_cost_micros,
-            currencyState.currency.symbol,
-            undefined,
-            2,
-            2,
-            locale,
-          )
-        )}
-      </TableCell>
-      <TableCell>
-        {scope === "final_execution" && item.samples.cost_missing_count > 0 ? (
-          <OperatorClippedBadge
-            label={copy.partialCost}
-            reason={copy.terminalTargetCostPartial(
-              item.samples.cost_sample_count,
-              item.samples.cost_missing_count,
-            )}
-          />
-        ) : null}
       </TableCell>
     </TableRow>
   );

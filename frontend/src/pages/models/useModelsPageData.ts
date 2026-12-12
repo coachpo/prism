@@ -40,12 +40,6 @@ export function useModelsPageData(
       metrics.modelMetricsByScope[model.id]?.[scope],
     ]),
   );
-  const modelSpend30dMicros = Object.fromEntries(
-    collection.models.map((model) => [
-      model.id,
-      metrics.modelMetricsByScope[model.id]?.[scope]?.known_cost_micros ?? null,
-    ]),
-  );
 
   return {
     deleteTarget: deletion.deleteTarget,
@@ -67,7 +61,6 @@ export function useModelsPageData(
       strategyDefaults.loadbalanceStrategyDefaultsCreating,
     loading: collection.loading,
     loadError: collection.loadError,
-    metricsCoverage: metrics.coverage,
     metricsFailed: metrics.metricsFailed,
     metricsLastSuccessAt: metrics.lastSuccessAt,
     metricsLoading: metrics.metricsLoading,
@@ -75,7 +68,6 @@ export function useModelsPageData(
     refreshModels: collection.refreshModels,
     modelMetrics24h,
     modelMetricsByScope: metrics.modelMetricsByScope,
-    modelSpend30dMicros,
     models: collection.models,
     setDeleteTarget: deletion.setDeleteTarget,
     setModelEnabled: enablement.setModelEnabled,

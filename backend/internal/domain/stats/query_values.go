@@ -54,10 +54,3 @@ func intValue(value *int) int {
 	}
 	return *value
 }
-
-func int64Value(value *int64) int64 {
-	if value == nil {
-		return 0
-	}
-	return *value
-}

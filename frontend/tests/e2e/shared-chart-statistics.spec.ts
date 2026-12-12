@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { PricingReconciliation } from "../../src/lib/types";
 
 /**
  * Observe regression journey: three tabs sharing one URL preset, a Now strip
@@ -7,6 +8,23 @@ import { expect, test, type Page } from "@playwright/test";
  * the observe v2 read models; assertions target semantics and ARIA, not chart
  * library internals.
  */
+
+function pricingFixture(isAttempt = false): PricingReconciliation {
+  return {
+    pricing_eligible_request_count: isAttempt ? 0 : 1348,
+    pricing_ineligible_request_count: isAttempt ? 0 : 16,
+    priced_request_count: isAttempt ? 0 : 1300,
+    unpriced_request_count: isAttempt ? 0 : 48,
+    pricing_unknown_request_count: 0,
+    unpriced_reason_counts: {
+      PRICING_DISABLED: isAttempt ? 0 : 20,
+      MISSING_TOKEN_USAGE: isAttempt ? 0 : 10,
+      STREAM_USAGE_UNAVAILABLE: isAttempt ? 0 : 12,
+      MISSING_PRICE_DATA: isAttempt ? 0 : 6,
+    },
+    pricing_coverage_state: isAttempt ? "no_eligible" : "partial",
+  };
+}
 
 function summaryFixture() {
   const coverage = {
@@ -42,19 +60,9 @@ function summaryFixture() {
         observed_symbol_count: 1,
         observed_symbols_truncated: false,
         request_count: 1364,
-        pricing_eligible_request_count: 1348,
-        pricing_ineligible_request_count: 16,
-        priced_request_count: 1300,
-        unpriced_request_count: 48,
-        pricing_unknown_request_count: 0,
-        unpriced_reason_counts: {
-          PRICING_DISABLED: 20,
-          MISSING_TOKEN_USAGE: 10,
-          STREAM_USAGE_UNAVAILABLE: 12,
-          MISSING_PRICE_DATA: 6,
-        },
-        pricing_coverage_state: "partial",
+        ...pricingFixture(),
         known_cost_micros: "10470000",
+        pricing_card_role_breakdown: [],
       },
     ],
     request_count: 1364,
@@ -77,20 +85,7 @@ function summaryFixture() {
     cache_basis_input_tokens: 420000,
     cache_basis_cache_read_tokens: 1280000,
     cache_basis_cache_creation_tokens: 90000,
-    pricing_reconciliation: {
-      pricing_eligible_request_count: 1348,
-      pricing_ineligible_request_count: 16,
-      priced_request_count: 1300,
-      unpriced_request_count: 48,
-      pricing_unknown_request_count: 0,
-      unpriced_reason_counts: {
-        PRICING_DISABLED: 20,
-        MISSING_TOKEN_USAGE: 10,
-        STREAM_USAGE_UNAVAILABLE: 12,
-        MISSING_PRICE_DATA: 6,
-      },
-      pricing_coverage_state: "partial",
-    },
+    pricing_reconciliation: pricingFixture(),
     window_average_rpm: 0.95,
     window_average_tpm: null,
   };
@@ -101,6 +96,7 @@ function seriesFixture(
   scope = "ingress",
   groupBy = "none",
 ) {
+  const isAttempt = scope === "route_attempt";
   const coverage = {
     requested_preset: "24h",
     from_time: "2026-08-08T00:00:00Z",
@@ -114,22 +110,22 @@ function seriesFixture(
     coverage,
     metric,
     group_by: groupBy,
-    selection_basis:
-      scope === "route_attempt" ? "attempt_count" : "request_count",
+    selection_basis: isAttempt ? "attempt_count" : "request_count",
     interval: "1h",
     series_limit: 6,
     truncated: false,
-    caliber: { scope },
-    dataset_coverage:
-      scope === "route_attempt"
-        ? { request_logs: coverage }
+    caliber: { scope, cost_basis: isAttempt ? "none" : "served_final_trusted_cost" },
+    dataset_coverage: isAttempt
+      ? { request_logs: coverage }
+      : scope === "final_execution"
+        ? { usage_request_events: coverage, request_logs: coverage }
         : { usage_request_events: coverage },
     samples: {
       observation_count: 1364,
       latency_sample_count: 1302,
       latency_missing_count: 62,
-      cost_sample_count: 1300,
-      cost_missing_count: 48,
+      cost_sample_count: isAttempt ? 0 : 1300,
+      cost_missing_count: isAttempt ? 0 : 48,
     },
     series: [
       {
@@ -149,9 +145,8 @@ function seriesFixture(
             ttft_sample_count: 1302,
             p50_ttft_ms: 2900,
             p95_ttft_ms: 4900,
-            total_tokens: 350,
-            known_cost_micros: "10470000",
-            pricing_reconciliation: summaryFixture().pricing_reconciliation,
+            total_tokens: isAttempt ? null : 350,
+            pricing_reconciliation: pricingFixture(isAttempt),
           },
         ],
       },

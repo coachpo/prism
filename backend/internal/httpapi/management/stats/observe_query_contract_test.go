@@ -15,7 +15,6 @@ func TestAggregateEndpointCapabilitiesRejectAcceptedButIgnoredKeys(t *testing.T)
 	}{
 		{"summary", statsdomain.ScopeIngress, []string{"scope", "proxy_api_key_id"}},
 		{"throughput", statsdomain.ScopeIngress, []string{"scope", "group_by"}},
-		{"spending", statsdomain.ScopeIngress, []string{"scope", "metric"}},
 	} {
 		if err := validateAggregateEndpointQueryKeys(item.endpoint, item.scope, item.keys); err == nil {
 			t.Fatalf("%s/%s accepted unsupported keys %v", item.endpoint, item.scope, item.keys)

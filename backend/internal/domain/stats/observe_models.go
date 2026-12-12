@@ -39,12 +39,6 @@ func stringPointer(value string) *string {
 	return &resolved
 }
 
-// LoadReportCurrencyPreferences exposes the profile report currency read for
-// management handlers.
-func LoadReportCurrencyPreferences(ctx context.Context, exec queryExecutor, profileID int) (string, string, error) {
-	return loadReportCurrencyPreferences(ctx, exec, profileID)
-}
-
 // ---- Dashboard Now read model ----
 
 type DashboardNowResult struct {

@@ -17,10 +17,6 @@ vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => vi.fn(),
 }))
 
-vi.mock("@/context/ReportingCurrencyContext", () => ({
-  useReportingCurrencyContext: () => ({ currencyState: { currency: { symbol: "$" } } }),
-}))
-
 function renderModels(
   models: ManagedModelConfigListItem[],
   view: ComponentProps<typeof ModelsTable>["view"] = "model_targets",
@@ -29,7 +25,7 @@ function renderModels(
   const props: ComponentProps<typeof ModelsTable> = {
     scope: "ingress", filtered: models, hasActiveFilters: false,
     metricsFailed: false, metricsLoading: false,
-    modelMetrics24h: {}, modelSpend30dMicros: {}, page: 1,
+    modelMetrics24h: {}, page: 1,
     selectedIds: new Set(), sortBy: "name", sortOrder: "asc",
     togglingModelIds: new Set(), view,
     onClearFilters: noop, onCreate: noop, onEdit: noop,

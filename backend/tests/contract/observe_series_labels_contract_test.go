@@ -224,7 +224,7 @@ func TestObserveUsageSeriesFoldsUnattributedRequestsIntoOther(t *testing.T) {
 func seriesItems(t *testing.T, harness *contractHarness, profileID int, token string, groupBy string) []any {
 	t.Helper()
 	payload := modelJSON[map[string]any](t, harness, profileID, http.MethodGet,
-		"/api/stats/usage-series?query_context="+token+"&metric=cost&group_by="+groupBy+"&interval=auto", nil, http.StatusOK)
+		"/api/stats/usage-series?query_context="+token+"&metric=requests&group_by="+groupBy+"&interval=auto", nil, http.StatusOK)
 	items, ok := payload["series"].([]any)
 	if !ok || len(items) == 0 {
 		t.Fatalf("expected at least one %s series, got %+v", groupBy, payload)

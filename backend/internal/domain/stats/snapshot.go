@@ -59,7 +59,6 @@ type snapshotEvent struct {
 	OutputRateState          string
 	OutputDeliverySpanMS     *int
 	HasOutputTokens          bool
-	TotalCostMicros          int64
 	HasKnownCost             bool
 	TotalTokens              int
 }
@@ -77,15 +76,11 @@ func GetUsageSnapshot(ctx context.Context, exec queryExecutor, profileID int, pr
 	}
 	startAt := &bounds.UsageFrom
 	normalizedEndAt := bounds.UsageTo
-	records, err := loadUsageEventRecords(ctx, exec, profileID, startAt, &normalizedEndAt, nil, nil, nil, nil)
+	records, err := loadUsageEventRecords(ctx, exec, profileID, bounds, nil, nil, nil, nil)
 	if err != nil {
 		return UsageSnapshotResponse{}, err
 	}
 	events := buildSnapshotEvents(records)
-	currencyCode, currencySymbol, err := loadReportCurrencyPreferences(ctx, exec, profileID)
-	if err != nil {
-		return UsageSnapshotResponse{}, err
-	}
 	totalRequests := len(events)
 	successRequests := 0
 	totalTokens := 0
@@ -93,17 +88,21 @@ func GetUsageSnapshot(ctx context.Context, exec queryExecutor, profileID int, pr
 	outputTokens := 0
 	cachedTokens := 0
 	reasoningTokens := 0
-	var totalCostMicros int64
+	var pricingCounts UsagePricingCounts
 	for _, event := range events {
 		if event.SuccessFlag {
 			successRequests++
+			if event.priced() {
+				pricingCounts.PricedRequestCount++
+			} else {
+				pricingCounts.UnpricedRequestCount++
+			}
 		}
 		totalTokens += event.TotalTokens
 		inputTokens += event.InputTokens
 		outputTokens += event.OutputTokens
 		cachedTokens += cachedTokensForSnapshotEvent(event)
 		reasoningTokens += event.ReasoningTokens
-		totalCostMicros += event.TotalCostMicros
 	}
 	failedRequests := totalRequests - successRequests
 	effectiveStart := effectiveWindowStart(startAt, normalizedEndAt, events)
@@ -136,17 +135,12 @@ func GetUsageSnapshot(ctx context.Context, exec queryExecutor, profileID int, pr
 		Hourly: buildTokenTypeBreakdown(events, startAt, normalizedEndAt, "hour"),
 		Daily:  buildTokenTypeBreakdown(events, startAt, normalizedEndAt, "day"),
 	}
-	costOverview := buildCostOverview(events, startAt, normalizedEndAt)
 	response := UsageSnapshotResponse{
 		GeneratedAt: generatedAt,
 		TimeRange: UsageSnapshotTimeRange{
 			Preset:  preset,
 			StartAt: startAt,
 			EndAt:   normalizedEndAt,
-		},
-		Currency: UsageSnapshotCurrency{
-			Code:   currencyCode,
-			Symbol: currencySymbol,
 		},
 		Overview: UsageSnapshotOverview{
 			TotalRequests:        totalRequests,
@@ -162,7 +156,6 @@ func GetUsageSnapshot(ctx context.Context, exec queryExecutor, profileID int, pr
 			UncategorizedTokens:  usageSnapshotUncategorizedTokens(totalTokens, inputTokens, outputTokens, cachedTokens, reasoningTokens),
 			AverageRPM:           dividePerMinute(totalRequests, windowMinutes),
 			AverageTPM:           dividePerMinute(totalTokens, windowMinutes),
-			TotalCostMicros:      totalCostMicros,
 			RollingWindowMinutes: rollingWindowMinutes,
 			RollingRequestCount:  rollingRequestCount,
 			RollingTokenCount:    rollingTokenCount,
@@ -173,7 +166,7 @@ func GetUsageSnapshot(ctx context.Context, exec queryExecutor, profileID int, pr
 		LatencyTrends:         latencyTrends,
 		TokenUsageTrends:      tokenUsageTrends,
 		TokenTypeBreakdown:    tokenTypeBreakdown,
-		CostOverview:          costOverview,
+		CostOverview:          pricingCounts,
 		EndpointStatistics:    buildUsageEndpointStatistics(events),
 		ModelStatistics:       buildUsageModelStatistics(events),
 		ProxyAPIKeyStatistics: buildProxyAPIKeyStatistics(events),
@@ -191,10 +184,6 @@ func GetUsageSnapshot(ctx context.Context, exec queryExecutor, profileID int, pr
 		} else if event.PricingStatus != "ineligible" {
 			response.Samples.CostMissingCount++
 		}
-	}
-	if response.Samples.CostSampleCount > 0 {
-		cost := totalCostMicros
-		response.KnownCostMicros = &cost
 	}
 	return response, nil
 }
@@ -217,10 +206,6 @@ func buildSnapshotEvents(records []usageEventRecord) []snapshotEvent {
 		modelLabel := record.ModelID
 		if record.CurrentModelLabel != nil && *record.CurrentModelLabel != "" {
 			modelLabel = *record.CurrentModelLabel
-		}
-		totalCostMicros := int64(0)
-		if record.TrustedKnownCost() {
-			totalCostMicros = record.TotalCostUserCurrencyMicros
 		}
 		events = append(events, snapshotEvent{
 			APIFamily:                record.APIFamily,
@@ -253,8 +238,7 @@ func buildSnapshotEvents(records []usageEventRecord) []snapshotEvent {
 			OutputRateState:       record.OutputRateState,
 			OutputDeliverySpanMS:  record.OutputDeliverySpanMS,
 			HasOutputTokens:       record.HasOutputTokens,
-			TotalCostMicros:       totalCostMicros,
-			HasKnownCost:          record.TrustedKnownCost() && record.HasTotalCostUserCurrencyMicros,
+			HasKnownCost:          record.hasTrustedCost(),
 			TotalTokens:           record.TotalTokens,
 		})
 	}
@@ -520,36 +504,6 @@ func buildTokenTypeBreakdown(events []snapshotEvent, startAt *time.Time, endAt t
 	return points
 }
 
-func buildCostOverview(events []snapshotEvent, startAt *time.Time, endAt time.Time) UsageCostOverview {
-	pricedRequestCount := 0
-	unpricedRequestCount := 0
-	for _, event := range events {
-		if event.SuccessFlag && event.priced() {
-			pricedRequestCount++
-		} else if event.SuccessFlag && !event.priced() {
-			unpricedRequestCount++
-		}
-	}
-	buildPoints := func(granularity string) []UsageCostOverviewPoint {
-		buckets := bucketRange(startAt, endAt, timeSliceFromEvents(events), granularity)
-		totals := map[time.Time]int64{}
-		for _, event := range events {
-			bucket := bucketFloor(event.CreatedAt, granularity)
-			totals[bucket] += event.TotalCostMicros
-		}
-		items := make([]UsageCostOverviewPoint, 0, len(buckets))
-		for _, bucket := range buckets {
-			items = append(items, UsageCostOverviewPoint{BucketStart: bucket, TotalCostMicros: totals[bucket]})
-		}
-		return items
-	}
-	var totalCostMicros int64
-	for _, event := range events {
-		totalCostMicros += event.TotalCostMicros
-	}
-	return UsageCostOverview{TotalCostMicros: totalCostMicros, PricedRequestCount: pricedRequestCount, UnpricedRequestCount: unpricedRequestCount, Hourly: buildPoints("hour"), Daily: buildPoints("day")}
-}
-
 func buildUsageEndpointStatistics(events []snapshotEvent) []UsageEndpointStatistic {
 	type endpointAggregate struct {
 		endpointID          *int
@@ -561,7 +515,6 @@ func buildUsageEndpointStatistics(events []snapshotEvent) []UsageEndpointStatist
 		outputRateSum       float64
 		eligibleOutputRates int
 		totalTokens         int
-		totalCostMicros     int64
 	}
 	groups := map[string]*endpointAggregate{}
 	for _, event := range events {
@@ -585,11 +538,10 @@ func buildUsageEndpointStatistics(events []snapshotEvent) []UsageEndpointStatist
 			group.eligibleOutputRates++
 		}
 		group.totalTokens += event.TotalTokens
-		group.totalCostMicros += event.TotalCostMicros
 	}
 	items := make([]UsageEndpointStatistic, 0, len(groups))
 	for _, group := range groups {
-		items = append(items, UsageEndpointStatistic{EndpointID: group.endpointID, EndpointLabel: group.endpointLabel, RequestCount: group.requestCount, SuccessRate: successRate(group.successCount, group.requestCount), P50TTFTMS: percentileContInt(group.ttftValues, 0.5), P95TTFTMS: percentileContInt(group.ttftValues, 0.95), AvgOutputRateTPS: averageOutputRatePointer(group.outputRateSum, group.eligibleOutputRates), TotalTokens: group.totalTokens, TotalCostMicros: group.totalCostMicros})
+		items = append(items, UsageEndpointStatistic{EndpointID: group.endpointID, EndpointLabel: group.endpointLabel, RequestCount: group.requestCount, SuccessRate: successRate(group.successCount, group.requestCount), P50TTFTMS: percentileContInt(group.ttftValues, 0.5), P95TTFTMS: percentileContInt(group.ttftValues, 0.95), AvgOutputRateTPS: averageOutputRatePointer(group.outputRateSum, group.eligibleOutputRates), TotalTokens: group.totalTokens})
 	}
 	sort.Slice(items, func(i int, j int) bool {
 		if items[i].RequestCount != items[j].RequestCount {
@@ -620,7 +572,6 @@ func buildUsageModelStatistics(events []snapshotEvent) []UsageModelStatistic {
 		outputRateSum        float64
 		eligibleOutputRates  int
 		totalTokens          int
-		totalCostMicros      int64
 	}
 	groups := map[string]*modelAggregate{}
 	for _, event := range events {
@@ -652,11 +603,10 @@ func buildUsageModelStatistics(events []snapshotEvent) []UsageModelStatistic {
 		group.cachedTokens += cachedTokensForSnapshotEvent(event)
 		group.reasoningTokens += event.ReasoningTokens
 		group.totalTokens += event.TotalTokens
-		group.totalCostMicros += event.TotalCostMicros
 	}
 	items := make([]UsageModelStatistic, 0, len(groups))
 	for _, group := range groups {
-		items = append(items, UsageModelStatistic{ModelID: group.modelID, ModelLabel: group.modelLabel, RequestCount: group.requestCount, SuccessCount: intPtr(group.successCount), FailedCount: intPtr(group.failedCount), PricedRequestCount: intPtr(group.pricedRequestCount), UnpricedRequestCount: intPtr(group.unpricedRequestCount), SuccessRate: successRate(group.successCount, group.requestCount), P50TTFTMS: percentileContInt(group.ttftValues, 0.5), P95TTFTMS: percentileContInt(group.ttftValues, 0.95), InputTokens: intPtr(group.inputTokens), OutputTokens: intPtr(group.outputTokens), CachedTokens: intPtr(group.cachedTokens), ReasoningTokens: intPtr(group.reasoningTokens), TotalTokens: group.totalTokens, TotalCostMicros: group.totalCostMicros, AvgOutputRateTPS: averageOutputRatePointer(group.outputRateSum, group.eligibleOutputRates)})
+		items = append(items, UsageModelStatistic{ModelID: group.modelID, ModelLabel: group.modelLabel, RequestCount: group.requestCount, SuccessCount: intPtr(group.successCount), FailedCount: intPtr(group.failedCount), PricedRequestCount: intPtr(group.pricedRequestCount), UnpricedRequestCount: intPtr(group.unpricedRequestCount), SuccessRate: successRate(group.successCount, group.requestCount), P50TTFTMS: percentileContInt(group.ttftValues, 0.5), P95TTFTMS: percentileContInt(group.ttftValues, 0.95), InputTokens: intPtr(group.inputTokens), OutputTokens: intPtr(group.outputTokens), CachedTokens: intPtr(group.cachedTokens), ReasoningTokens: intPtr(group.reasoningTokens), TotalTokens: group.totalTokens, AvgOutputRateTPS: averageOutputRatePointer(group.outputRateSum, group.eligibleOutputRates)})
 	}
 	sort.Slice(items, func(i int, j int) bool {
 		if items[i].RequestCount != items[j].RequestCount {
@@ -678,7 +628,6 @@ func buildProxyAPIKeyStatistics(events []snapshotEvent) []UsageProxyAPIKeyStatis
 		successCount     int
 		failedCount      int
 		totalTokens      int
-		totalCostMicros  int64
 	}
 	groups := map[string]*proxyAggregate{}
 	for _, event := range events {
@@ -695,11 +644,10 @@ func buildProxyAPIKeyStatistics(events []snapshotEvent) []UsageProxyAPIKeyStatis
 			group.failedCount++
 		}
 		group.totalTokens += event.TotalTokens
-		group.totalCostMicros += event.TotalCostMicros
 	}
 	items := make([]UsageProxyAPIKeyStatistic, 0, len(groups))
 	for _, group := range groups {
-		items = append(items, UsageProxyAPIKeyStatistic{ProxyAPIKeyID: group.proxyAPIKeyID, ProxyAPIKeyLabel: group.proxyAPIKeyLabel, RequestCount: group.requestCount, SuccessRate: successRate(group.successCount, group.requestCount), TotalTokens: group.totalTokens, TotalCostMicros: group.totalCostMicros})
+		items = append(items, UsageProxyAPIKeyStatistic{ProxyAPIKeyID: group.proxyAPIKeyID, ProxyAPIKeyLabel: group.proxyAPIKeyLabel, RequestCount: group.requestCount, SuccessRate: successRate(group.successCount, group.requestCount), TotalTokens: group.totalTokens})
 	}
 	sort.Slice(items, func(i int, j int) bool {
 		if items[i].RequestCount != items[j].RequestCount {

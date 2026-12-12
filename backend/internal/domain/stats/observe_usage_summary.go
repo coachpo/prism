@@ -2,9 +2,7 @@ package stats
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -16,7 +14,6 @@ type UsageSummaryResult struct {
 	DatasetCoverage                    DatasetCoverage       `json:"dataset_coverage"`
 	Caliber                            ScopeCaliber          `json:"caliber"`
 	Samples                            ScopeSampleCounts     `json:"samples"`
-	KnownCostMicros                    *string               `json:"known_cost_micros"`
 	CostSegments                       []ObserveCostSegment  `json:"cost_segments"`
 	RequestCount                       int                   `json:"request_count"`
 	HTTPSuccessCount                   int                   `json:"http_success_count"`
@@ -76,26 +73,6 @@ type ObserveCostSegment struct {
 	PricingCoverageState          string                         `json:"pricing_coverage_state"`
 	KnownCostMicros               *string                        `json:"known_cost_micros"`
 	PricingCardRoleBreakdown      []PricingCardRoleCostBreakdown `json:"pricing_card_role_breakdown"`
-	Sparkline                     *CostSparkline                 `json:"sparkline,omitempty"`
-}
-
-type CostSparkline struct {
-	Interval string               `json:"interval"`
-	Points   []CostSparklinePoint `json:"points"`
-}
-
-type CostSparklinePoint struct {
-	BucketStart                   string                         `json:"bucket_start"`
-	RequestCount                  int                            `json:"request_count"`
-	PricingEligibleRequestCount   int                            `json:"pricing_eligible_request_count"`
-	PricingIneligibleRequestCount int                            `json:"pricing_ineligible_request_count"`
-	PricedRequestCount            int                            `json:"priced_request_count"`
-	UnpricedRequestCount          int                            `json:"unpriced_request_count"`
-	PricingUnknownRequestCount    int                            `json:"pricing_unknown_request_count"`
-	UnpricedReasonCounts          map[string]int                 `json:"unpriced_reason_counts"`
-	PricingCoverageState          string                         `json:"pricing_coverage_state"`
-	KnownCostMicros               *string                        `json:"known_cost_micros"`
-	PricingCardRoleBreakdown      []PricingCardRoleCostBreakdown `json:"pricing_card_role_breakdown"`
 }
 
 type PricingCardRoleCostBreakdown struct {
@@ -132,9 +109,8 @@ const cacheBasisEligibleSQL = `(
 	)
 )`
 
-// LoadUsageSummary executes the single-statement window aggregate including
-// the bounded cost sparkline.
-func LoadUsageSummary(ctx context.Context, exec queryExecutor, profileID int, bounds QueryBounds, coverage Coverage, referenceNow time.Time, reportCurrencyCode string, reportCurrencySymbol string) (UsageSummaryResult, error) {
+// LoadUsageSummary returns window metrics with amounts grouped by currency segment.
+func LoadUsageSummary(ctx context.Context, exec queryExecutor, profileID int, bounds QueryBounds, coverage Coverage, referenceNow time.Time) (UsageSummaryResult, error) {
 	spanMinutes := bounds.UsageTo.Sub(bounds.UsageFrom).Minutes()
 	result := UsageSummaryResult{
 		GeneratedAt: referenceNow.UTC(),
@@ -169,11 +145,6 @@ WITH classified AS (
 		`+canonicalCostSegmentKeySQL+` AS canonical_segment_key
 	FROM usage_request_events
 	WHERE `+usageWindowPredicate+`
-),
-bucketed AS (
-	SELECT date_bin(interval '1 hour', created_at, $2) AS bucket_start
-	FROM classified
-	GROUP BY 1
 )`+observeUsageSummarySegmentsCTEs+`
 SELECT
 	(SELECT COUNT(*) FROM classified)::int AS request_count,
@@ -220,11 +191,9 @@ SELECT
 	(SELECT SUM(cache_read_input_tokens) FROM classified WHERE cache_basis_eligible),
 	(SELECT SUM(COALESCE(cache_creation_input_tokens, 0)) FROM classified WHERE cache_basis_eligible),
 	(SELECT value FROM segments),
-	(SELECT COUNT(*) FROM classified WHERE pricing_selection_state = 'unresolved')::int,
-	(SELECT COALESCE(COUNT(DISTINCT bucket_start), 0) FROM bucketed)::int
+	(SELECT COUNT(*) FROM classified WHERE pricing_selection_state = 'unresolved')::int
 `, profileID, bounds.UsageFrom, bounds.UsageTo)
 	var requestCount, httpErrorCount, streamErrorCount, clientDisconnectedCount, completedCount int
-	var bucketCount int
 	if err := row.Scan(
 		&requestCount,
 		&httpErrorCount,
@@ -267,7 +236,6 @@ SELECT
 		&result.CacheBasisCacheCreationTokens,
 		&segmentsJSON,
 		&result.PricingSelectorUnresolvedCount,
-		&bucketCount,
 	); err != nil {
 		return result, fmt.Errorf("load usage summary for profile %d: %w", profileID, err)
 	}
@@ -321,13 +289,6 @@ SELECT
 	if err != nil {
 		return result, err
 	}
-	if bucketCount > 0 && len(segments) > 0 {
-		sparkline, err := loadCostSparkline(ctx, exec, profileID, bounds, reportCurrencyCode, reportCurrencySymbol)
-		if err != nil {
-			return result, err
-		}
-		segments[0].Sparkline = &sparkline
-	}
 	result.CostSegments = segments
 	result.Caliber = CaliberForScope(ScopeIngress)
 	result.DatasetCoverage = DatasetCoverage{UsageRequestEvents: &coverage}
@@ -335,22 +296,6 @@ SELECT
 		ObservationCount: requestCount, LatencySampleCount: result.TTFTSampleCount,
 		LatencyMissingCount: requestCount - result.TTFTSampleCount,
 		CostSampleCount:     trustedCostSamples, CostMissingCount: priced + unpriced + unknown - trustedCostSamples,
-	}
-	var knownCost int64
-	known := false
-	for _, segment := range segments {
-		if segment.KnownCostMicros == nil {
-			continue
-		}
-		value, parseErr := strconv.ParseInt(*segment.KnownCostMicros, 10, 64)
-		if parseErr == nil {
-			knownCost += value
-			known = true
-		}
-	}
-	if known {
-		value := strconv.FormatInt(knownCost, 10)
-		result.KnownCostMicros = &value
 	}
 	return result, nil
 }
@@ -440,10 +385,8 @@ func LoadScopedUsageSummary(ctx context.Context, exec queryExecutor, profileID i
 		}
 	}
 	if scope == ScopeFinal {
-		var knownCost sql.NullInt64
 		var priced, unpriced, ineligible, unknown, costSamples int
 		err := exec.QueryRow(ctx, `SELECT
-			SUM(total_cost_user_currency_micros) FILTER (WHERE pricing_status = 'priced' AND pricing_evidence_trust = 'trusted'),
 			COUNT(total_cost_user_currency_micros) FILTER (WHERE pricing_status = 'priced' AND pricing_evidence_trust = 'trusted')::int,
 			COUNT(*) FILTER (WHERE pricing_status = 'priced')::int,
 			COUNT(*) FILTER (WHERE pricing_status = 'unpriced')::int,
@@ -451,9 +394,9 @@ func LoadScopedUsageSummary(ctx context.Context, exec queryExecutor, profileID i
 			COUNT(*) FILTER (WHERE pricing_status = 'unknown')::int
 			FROM usage_request_events
 			WHERE profile_id = $1 AND created_at >= $2 AND created_at < $3
-			  AND resolved_target_model_id IS NOT NULL AND final_attempt_number IS NOT NULL`, profileID, usageBounds.UsageFrom.UTC(), usageBounds.UsageTo.UTC()).Scan(&knownCost, &costSamples, &priced, &unpriced, &ineligible, &unknown)
+			  AND resolved_target_model_id IS NOT NULL AND final_attempt_number IS NOT NULL`, profileID, usageBounds.UsageFrom.UTC(), usageBounds.UsageTo.UTC()).Scan(&costSamples, &priced, &unpriced, &ineligible, &unknown)
 		if err != nil {
-			return UsageSummaryResult{}, fmt.Errorf("load final execution cost summary: %w", err)
+			return UsageSummaryResult{}, fmt.Errorf("load final execution pricing counts: %w", err)
 		}
 		result.Samples.CostSampleCount = costSamples
 		result.Samples.CostMissingCount = priced + unpriced + unknown - costSamples
@@ -463,10 +406,6 @@ func LoadScopedUsageSummary(ctx context.Context, exec queryExecutor, profileID i
 		result.PricingReconciliation.UnpricedRequestCount = unpriced
 		result.PricingReconciliation.UnknownRequestCount = unknown
 		FinalizePricingReconciliation(&result.PricingReconciliation)
-		if knownCost.Valid && costSamples > 0 {
-			value := strconv.FormatInt(knownCost.Int64, 10)
-			result.KnownCostMicros = &value
-		}
 	}
 	return result, nil
 }
@@ -561,75 +500,4 @@ func projectScopedUsageEvidence(result *UsageSummaryResult, observations []scope
 		result.CacheBasisCacheReadTokens = &cacheBasisCacheReadTokens
 		result.CacheBasisCacheCreationTokens = &cacheBasisCacheCreationTokens
 	}
-}
-
-// costSparklineMaxBuckets bounds the cost sparkline through its bucket width;
-// see resolveBoundedInterval.
-const costSparklineMaxBuckets = 120
-
-func loadCostSparkline(ctx context.Context, exec queryExecutor, profileID int, bounds QueryBounds, _ string, _ string) (CostSparkline, error) {
-	intervalName, bucketSize := resolveBoundedInterval(bounds.UsageFrom, bounds.UsageTo, costSparklineMaxBuckets)
-	sparkline := CostSparkline{Interval: intervalName, Points: []CostSparklinePoint{}}
-	rows, err := exec.Query(ctx, `
-WITH classified AS (
-	SELECT
-		date_bin(interval '`+bucketDurationLiteral(bucketSize)+`', created_at, $2) AS bucket_start,
-		pricing_status,
-		unpriced_reason,
-		CASE WHEN pricing_status = 'priced' AND pricing_evidence_trust = 'trusted' THEN total_cost_user_currency_micros END AS trusted_cost
-	FROM usage_request_events
-	WHERE `+usageWindowPredicate+`
-)
-SELECT
-	bucket_start,
-	COUNT(*)::int,
-	COUNT(*) FILTER (WHERE pricing_status = 'priced')::int,
-	COUNT(*) FILTER (WHERE pricing_status = 'unpriced')::int,
-	COUNT(*) FILTER (WHERE pricing_status = 'ineligible')::int,
-	COUNT(*) FILTER (WHERE pricing_status = 'unknown')::int,
-	COUNT(*) FILTER (WHERE pricing_status = 'unpriced' AND unpriced_reason = 'PRICING_DISABLED')::int,
-	COUNT(*) FILTER (WHERE pricing_status = 'unpriced' AND unpriced_reason = 'MISSING_TOKEN_USAGE')::int,
-	COUNT(*) FILTER (WHERE pricing_status = 'unpriced' AND unpriced_reason = 'STREAM_USAGE_UNAVAILABLE')::int,
-	COUNT(*) FILTER (WHERE pricing_status = 'unpriced' AND unpriced_reason = 'MISSING_PRICE_DATA')::int,
-	SUM(trusted_cost)
-FROM classified
-GROUP BY bucket_start
-ORDER BY bucket_start ASC`, profileID, bounds.UsageFrom, bounds.UsageTo)
-	if err != nil {
-		return sparkline, fmt.Errorf("load cost sparkline for profile %d: %w", profileID, err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var point CostSparklinePoint
-		var bucket time.Time
-		var priced, unpriced, ineligible, unknown int
-		var reasonDisabled, reasonMissingUsage, reasonStreamUsage, reasonMissingData int
-		var cost *int64
-		if err := rows.Scan(&bucket, &point.RequestCount, &priced, &unpriced, &ineligible, &unknown, &reasonDisabled, &reasonMissingUsage, &reasonStreamUsage, &reasonMissingData, &cost); err != nil {
-			return sparkline, err
-		}
-		point.BucketStart = bucket.UTC().Format(time.RFC3339)
-		point.PricingCardRoleBreakdown = []PricingCardRoleCostBreakdown{}
-		point.PricedRequestCount = priced
-		point.UnpricedRequestCount = unpriced
-		point.PricingIneligibleRequestCount = ineligible
-		point.PricingUnknownRequestCount = unknown
-		point.PricingEligibleRequestCount = priced + unpriced + unknown
-		point.UnpricedReasonCounts = map[string]int{
-			UnpricedReasonPricingDisabled:        reasonDisabled,
-			UnpricedReasonMissingTokenUsage:      reasonMissingUsage,
-			UnpricedReasonStreamUsageUnavailable: reasonStreamUsage,
-			UnpricedReasonMissingPriceData:       reasonMissingData,
-		}
-		point.PricingCoverageState = PricingCoverageState(point.PricingEligibleRequestCount, priced, unpriced, unknown)
-		if cost != nil {
-			value := fmt.Sprintf("%d", *cost)
-			point.KnownCostMicros = &value
-		}
-		sparkline.Points = append(sparkline.Points, point)
-	}
-	if err := rows.Err(); err != nil {
-		return sparkline, err
-	}
-	return sparkline, nil
 }

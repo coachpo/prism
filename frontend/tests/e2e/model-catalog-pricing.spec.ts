@@ -1,10 +1,7 @@
 // models.dev 目录集成 journey：绑定（唯一精确自动匹配）、元信息卡状态、
 // Terminal Target 的目录价格生成，以及价格页的模板导入。后端流量全部 mock。
 import { expect, test, type Page } from "@playwright/test";
-import {
-  createEmptyIngressSpendingReport,
-  expectIngressSpendingRequest,
-} from "./spending-report-fixtures";
+import { emptyModelMetrics } from "./dashboard-aggregate-fixtures";
 
 const timestamp = "2026-08-25T12:00:00Z";
 
@@ -373,9 +370,8 @@ async function mockCatalogRoutes(page: Page, options: CatalogMockOptions = {}) {
         summary: { enabled_targets: 1, total_targets: 1 },
       });
     }
-    if (pathname === "/api/stats/spending") {
-      expectIngressSpendingRequest(request, "detail-openai");
-      return fulfillJson(createEmptyIngressSpendingReport());
+    if (pathname === "/api/stats/models/metrics") {
+      return fulfillJson(emptyModelMetrics(request.postDataJSON().model_ids));
     }
     if (pathname === "/api/models" && request.method() === "GET") {
       return fulfillJson(state.models);

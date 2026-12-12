@@ -185,11 +185,6 @@ export function buildObserveChartRows(
         // zero-denominator; a genuine 0% remains a measured zero.
         const share = bucketCacheReadShare(point);
         row[key] = share.kind === "value" ? share.share * 100 : null;
-      } else if (metric === "cost") {
-        row[key] =
-          point.known_cost_micros === null
-            ? null
-            : Number(point.known_cost_micros) / 1_000_000;
       }
     }
   }

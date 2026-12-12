@@ -49,7 +49,6 @@ function point(
     p50_ttft_ms: 2900,
     p95_ttft_ms: 4900,
     total_tokens: 350,
-    known_cost_micros: "10470000",
     output_rate_sample_count: 480,
     avg_output_rate_tps: 96.4,
     cache_basis_request_count: 500,
@@ -71,6 +70,25 @@ const SERIES: UsageSeriesResponse["series"] = [
     points: [point(BUCKETS[0]), point(BUCKETS[1])],
   },
 ];
+
+const ATTEMPTS: UsageSeriesResponse["series"] = [{
+  ...SERIES[0],
+  points: BUCKETS.map((bucket) => point(bucket, {
+    total_tokens: null,
+    output_rate_sample_count: 0,
+    avg_output_rate_tps: null,
+    cache_basis_request_count: 0,
+    cache_basis_input_tokens: null,
+    cache_basis_cache_read_tokens: null,
+    cache_basis_cache_creation_tokens: null,
+    pricing_reconciliation: {
+      ...PRICING_RECONCILIATION,
+      pricing_eligible_request_count: 0,
+      priced_request_count: 0,
+      pricing_coverage_state: "no_eligible",
+    },
+  })),
+}];
 
 class ResizeObserverStub {
   observe() {}
@@ -130,7 +148,7 @@ function fragmentFor(
       },
       metric,
       group_by: "none",
-      selection_basis: "request_count",
+      selection_basis: scope === "route_attempt" ? "attempt_count" : "request_count",
       interval: "1h",
       series_limit: 6,
       truncated: false,
@@ -211,21 +229,14 @@ describe("ObserveMainChart series table", () => {
     );
   });
 
-  it("shows the window-total cost column and its trusted sums", async () => {
-    await renderTable("cost");
-    expect(
-      screen.getByRole("columnheader", { name: "所选时段合计 · 已知成本" }),
-    ).toBeInTheDocument();
-    // Two buckets × 10470000 micros, formatted with the active currency.
-    expect(screen.getByText("$20.94")).toBeInTheDocument();
-  });
-
   it("shows the window-total token column and its sums", async () => {
     await renderTable("tokens");
     expect(
       screen.getByRole("columnheader", { name: "所选时段合计 · 令牌数" }),
     ).toBeInTheDocument();
     expect(screen.getByText("700")).toBeInTheDocument();
+    expect(screen.getByText("所选时段合计 · 请求数")).toBeInTheDocument();
+    expect(screen.getByText("1,000")).toBeInTheDocument();
   });
 
   it("shows the window-total error column and its sums", async () => {
@@ -237,12 +248,6 @@ describe("ObserveMainChart series table", () => {
     expect(screen.getByText("2")).toBeInTheDocument();
   });
 
-  it("keeps the request-count window total next to the metric column", async () => {
-    await renderTable("cost");
-    expect(screen.getByText("所选时段合计 · 请求数")).toBeInTheDocument();
-    expect(screen.getByText("1,000")).toBeInTheDocument();
-  });
-
   it("leaves an all-null token window missing instead of claiming zero", async () => {
     const unmeasured = [
       point(BUCKETS[0], { total_tokens: null }),
@@ -250,19 +255,6 @@ describe("ObserveMainChart series table", () => {
     ];
     await renderTable("tokens", [{ ...SERIES[0], points: unmeasured }]);
     expect(screen.getByText("—")).toBeInTheDocument();
-  });
-
-  // Terminal targets without a pricing template never produce a cost, so a
-  // fully unpriced window is the steady state for that deployment rather than
-  // an error. Summing it to $0.00 would report an audited zero spend.
-  it("leaves a fully unpriced cost window missing instead of claiming zero spend", async () => {
-    const unpriced = [
-      point(BUCKETS[0], { known_cost_micros: null }),
-      point(BUCKETS[1], { known_cost_micros: null }),
-    ];
-    await renderTable("cost", [{ ...SERIES[0], points: unpriced }]);
-    expect(screen.getByText("—")).toBeInTheDocument();
-    expect(screen.queryByText("$0.00")).not.toBeInTheDocument();
   });
 
   it("keeps the last-bucket success/failed breakout for the requests metric", async () => {
@@ -387,13 +379,13 @@ describe("ObserveMainChart series table", () => {
 
 describe("ObserveMainChart honest chart states", () => {
   it.each([
-    ["ingress", "requests", ["请求数", "错误", "首字耗时", "输出速率", "令牌", "缓存读取", "花费"]],
-    ["final_execution", "requests", ["请求数", "错误", "最终尝试耗时", "令牌", "缓存读取", "花费"]],
+    ["ingress", "requests", ["请求数", "错误", "首字耗时", "输出速率", "令牌", "缓存读取"]],
+    ["final_execution", "requests", ["请求数", "错误", "最终尝试耗时", "令牌", "缓存读取"]],
     ["route_attempt", "attempts", ["尝试数", "错误", "尝试耗时"]],
   ] as const)(
     "keeps %s metrics selectable and disables the rest with a reason",
     (scope, metric, labels) => {
-      const view = renderChart(metric, SERIES, scope);
+      const view = renderChart(metric, scope === "route_attempt" ? ATTEMPTS : SERIES, scope);
       const items = within(
         screen.getByRole("radiogroup", { name: "指标" }),
       ).getAllByRole("radio") as HTMLButtonElement[];
@@ -428,7 +420,9 @@ describe("ObserveMainChart honest chart states", () => {
   ] as const)(
     "keeps %s grouping dimensions selectable and disables the rest with a reason",
     (scope, labels) => {
-      const view = renderChart("requests", SERIES, scope);
+      const view = scope === "route_attempt"
+        ? renderChart("attempts", ATTEMPTS, scope)
+        : renderChart("requests", SERIES, scope);
       const items = within(
         screen.getByRole("radiogroup", { name: "分组" }),
       ).getAllByRole("radio") as HTMLButtonElement[];

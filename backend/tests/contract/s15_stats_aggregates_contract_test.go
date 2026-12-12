@@ -27,7 +27,7 @@ func TestUsageSnapshot(t *testing.T) {
 	insertUsageEvent(t, harness, usageEventSeed{ID: 2, ProfileID: profileID, IngressRequestID: "snap-2", ModelID: "snapshot-model", EndpointID: &endpointID, ConnectionID: &connectionID, StatusCode: http.StatusInternalServerError, BillableFlag: boolPtr(false), PricedFlag: boolPtr(false), InputTokens: intPtr(15), OutputTokens: intPtr(25), TotalTokens: intPtr(40), ResponseTimeMS: intPtr(900), CreatedAt: fixedS15Now.Add(-5 * time.Minute)})
 
 	payload := s15GET[map[string]any](t, harness, profileID, "/api/stats/usage-snapshot?preset=1h", http.StatusOK)
-	for _, key := range []string{"generated_at", "time_range", "currency", "overview", "request_trends", "latency_trends", "token_usage_trends", "token_type_breakdown", "cost_overview", "endpoint_statistics", "model_statistics", "proxy_api_key_statistics"} {
+	for _, key := range []string{"generated_at", "time_range", "overview", "request_trends", "latency_trends", "token_usage_trends", "token_type_breakdown", "cost_overview", "endpoint_statistics", "model_statistics", "proxy_api_key_statistics"} {
 		if _, ok := payload[key]; !ok {
 			t.Fatalf("expected usage snapshot preset 1h to include %q, got %+v", key, payload)
 		}
@@ -39,17 +39,14 @@ func TestUsageSnapshot(t *testing.T) {
 	assertJSONIntFields(t, overview, map[string]int{"total_requests": 2, "success_requests": 1, "failed_requests": 1, "total_tokens": 78})
 	assertJSONIntFields(t, s15TokenTrendTotals(t, payload), map[string]int{"input_tokens": 25, "output_tokens": 45, "total_tokens": 78, "cached_tokens": 7, "reasoning_tokens": 1})
 	assertJSONIntFields(t, s15SumJSONInts(t, asMap(t, payload["token_type_breakdown"])["hourly"].([]any), "input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens"), map[string]int{"input_tokens": 25, "output_tokens": 45, "cached_tokens": 7, "reasoning_tokens": 1})
-	assertJSONIntFields(t, asMap(t, payload["cost_overview"]), map[string]int{"total_cost_micros": 2500, "priced_request_count": 1, "unpriced_request_count": 0})
+	assertJSONIntFields(t, asMap(t, payload["cost_overview"]), map[string]int{"priced_request_count": 1, "unpriced_request_count": 0})
 	if timeRange := asMap(t, payload["time_range"]); timeRange["preset"] != "1h" || timeRange["start_at"] != "2026-04-19T11:00:00Z" || timeRange["end_at"] != "2026-04-19T12:00:00Z" {
 		t.Fatalf("unexpected usage snapshot time range: %+v", timeRange)
 	}
-	if currency := asMap(t, payload["currency"]); currency["code"] != "USD" || currency["symbol"] != "$" {
-		t.Fatalf("unexpected usage snapshot currency: %+v", currency)
-	}
 	endpointRow := asMap(t, payload["endpoint_statistics"].([]any)[0])
 	modelRow := asMap(t, payload["model_statistics"].([]any)[0])
-	assertJSONIntFields(t, endpointRow, map[string]int{"request_count": 2, "total_tokens": 78, "total_cost_micros": 2500, "p50_ttft_ms": 100, "p95_ttft_ms": 100})
-	assertJSONIntFields(t, modelRow, map[string]int{"request_count": 2, "success_count": 1, "failed_count": 1, "input_tokens": 25, "output_tokens": 45, "total_tokens": 78, "cached_tokens": 7, "reasoning_tokens": 1, "priced_request_count": 1, "unpriced_request_count": 0, "total_cost_micros": 2500, "p50_ttft_ms": 100})
+	assertJSONIntFields(t, endpointRow, map[string]int{"request_count": 2, "total_tokens": 78, "p50_ttft_ms": 100, "p95_ttft_ms": 100})
+	assertJSONIntFields(t, modelRow, map[string]int{"request_count": 2, "success_count": 1, "failed_count": 1, "input_tokens": 25, "output_tokens": 45, "total_tokens": 78, "cached_tokens": 7, "reasoning_tokens": 1, "priced_request_count": 1, "unpriced_request_count": 0, "p50_ttft_ms": 100})
 	if endpointRow["endpoint_label"] != "Snapshot Endpoint" || modelRow["model_label"] != "Snapshot Model" {
 		t.Fatalf("unexpected usage snapshot labels: endpoint=%+v model=%+v", endpointRow, modelRow)
 	}
@@ -136,8 +133,9 @@ func TestManagementDashboardStatsSnapshotSections(t *testing.T) {
 	profileID := modelLoadDefaultProfileID(t, harness)
 	strategyID := modelInsertLoadbalanceStrategy(t, harness, profileID, "Dashboard Snapshot Strategy")
 	modelInsertModel(t, harness, profileID, nil, "openai", "dashboard-model", stringPtr("Dashboard Model"), "native", &strategyID, true)
-	insertUsageEvent(t, harness, usageEventSeed{ID: 30, ProfileID: profileID, IngressRequestID: "dashboard-spend-1", ModelID: "dashboard-model", InputTokens: intPtr(10), OutputTokens: intPtr(20), TotalTokens: intPtr(30), TotalCostUserCurrencyMicros: int64Ptr(2500), ResponseTimeMS: intPtr(100), CreatedAt: fixedS15Now.Add(-55 * time.Minute)})
+	insertUsageEvent(t, harness, usageEventSeed{ID: 30, ProfileID: profileID, IngressRequestID: "dashboard-priced-1", ModelID: "dashboard-model", InputTokens: intPtr(10), OutputTokens: intPtr(20), TotalTokens: intPtr(30), TotalCostUserCurrencyMicros: int64Ptr(2500), ResponseTimeMS: intPtr(100), CreatedAt: fixedS15Now.Add(-55 * time.Minute)})
 	insertUsageEvent(t, harness, usageEventSeed{ID: 31, ProfileID: profileID, IngressRequestID: "dashboard-error-1", ModelID: "dashboard-model", StatusCode: http.StatusInternalServerError, BillableFlag: boolPtr(false), PricedFlag: boolPtr(false), InputTokens: intPtr(5), OutputTokens: intPtr(10), TotalTokens: intPtr(15), ResponseTimeMS: intPtr(300), CreatedAt: fixedS15Now.Add(-50 * time.Minute)})
+	insertUsageEvent(t, harness, usageEventSeed{ID: 32, ProfileID: profileID, IngressRequestID: "older-unpriced", ModelID: "dashboard-model", UnpricedReason: stringPtr("MISSING_PRICE_DATA"), CreatedAt: fixedS15Now.Add(-48 * time.Hour)})
 	payload := s15GET[map[string]any](t, harness, profileID, "/api/stats/dashboard", http.StatusOK)
 	assertS15DashboardShape(t, payload)
 	for _, key := range []string{"coverage_24h", "coverage_30d"} {
@@ -146,12 +144,11 @@ func TestManagementDashboardStatsSnapshotSections(t *testing.T) {
 			t.Fatalf("expected %s coverage bounds, got %+v", key, coverage)
 		}
 	}
-	assertJSONIntFields(t, asMap(t, payload["metric_snapshot"]), map[string]int{"total_requests": 2, "total_models": 1, "active_models": 1, "avg_latency": 200, "p95_latency": 290, "success_rate": 50, "error_rate": 50, "priced_request_count": 1, "unpriced_request_count": 0, "total_cost": 2500})
+	assertJSONIntFields(t, asMap(t, payload["metric_snapshot"]), map[string]int{"total_requests": 2, "total_models": 1, "active_models": 1, "avg_latency": 200, "p95_latency": 290, "success_rate": 50, "error_rate": 50, "priced_request_count": 1, "unpriced_request_count": 1})
 	row := asMap(t, payload["api_family_rows"].([]any)[0])
-	topModel := asMap(t, payload["top_spending_models"].([]any)[0])
 	assertJSONIntFields(t, row, map[string]int{"total_requests": 2, "success_count": 1, "error_count": 1, "avg_response_time_ms": 200, "total_tokens": 45})
-	if row["key"] != "openai" || topModel["model_id"] != "unattributed" || jsonInt(t, topModel["known_cost_micros"]) != 2500 {
-		t.Fatalf("unexpected dashboard snapshot sections: rows=%+v top=%+v", row, topModel)
+	if row["key"] != "openai" {
+		t.Fatalf("unexpected dashboard API family: %+v", row)
 	}
 	assertS15EmptyRoutingHealthMap(t, payload)
 }
@@ -223,16 +220,27 @@ func TestModelMetrics(t *testing.T) {
 	insertRequestLogSummaryRow(t, harness, 200, profileID, "metrics-model", "openai", 12, 51, 200, 100, 0, 0, 0, fixedS15Now.Add(-2*time.Hour))
 	insertRequestLogSummaryRow(t, harness, 201, profileID, "metrics-model", "openai", 12, 51, 500, 300, 0, 0, 0, fixedS15Now.Add(-90*time.Minute))
 	insertUsageEvent(t, harness, usageEventSeed{ID: 20, ProfileID: profileID, IngressRequestID: "metrics-1", ModelID: "metrics-model", APIFamily: "openai", StatusCode: 200, SuccessFlag: true, BillableFlag: boolPtr(true), PricedFlag: boolPtr(true), TotalCostUserCurrencyMicros: int64Ptr(2500), AttemptCount: 1, RequestPath: "/v1/chat/completions", CreatedAt: fixedS15Now.Add(-24 * time.Hour)})
+	insertUsageEvent(t, harness, usageEventSeed{ID: 21, ProfileID: profileID, IngressRequestID: "older-metrics", ModelID: "metrics-model", TotalCostUserCurrencyMicros: int64Ptr(0), CreatedAt: fixedS15Now.Add(-48 * time.Hour)})
 
-	payload := s15JSON[map[string]any](t, harness, profileID, http.MethodPost, "/api/stats/models/metrics", map[string]any{"model_ids": []string{"metrics-model"}, "summary_window_hours": 24, "spending_preset": "last_30_days"}, http.StatusOK)
-	items := payload["items"].([]any)
-	if len(items) != 1 {
-		t.Fatalf("expected one model metrics item, got %+v", payload)
-	}
-	item := asMap(t, items[0])
-	ingress := asMap(t, item["ingress"])
-	if item["model_id"] != "metrics-model" || jsonInt(t, ingress["request_count"]) != 1 || jsonInt(t, ingress["known_cost_micros"]) != 2500 {
-		t.Fatalf("unexpected model metrics payload: %+v", item)
+	for _, tc := range []struct {
+		preset, window string
+		samples        int
+	}{{"last_30_days", "30d", 2}, {"24h", "24h", 1}, {"7d", "7d", 2}, {"", "30d", 2}} {
+		body := map[string]any{"model_ids": []string{"metrics-model"}, "summary_window_hours": 24}
+		if tc.preset != "" {
+			body["spending_preset"] = tc.preset
+		}
+		payload := s15JSON[map[string]any](t, harness, profileID, http.MethodPost, "/api/stats/models/metrics", body, http.StatusOK)
+		items := payload["items"].([]any)
+		if len(items) != 1 {
+			t.Fatalf("expected one model metrics item, got %+v", payload)
+		}
+		item := asMap(t, items[0])
+		ingress := asMap(t, item["ingress"])
+		coverage := asMap(t, asMap(t, payload["coverage"])["spending"])
+		if asMap(t, coverage["usage_request_events"])["requested_preset"] != tc.window || item["model_id"] != "metrics-model" || jsonInt(t, ingress["request_count"]) != 1 || jsonInt(t, asMap(t, ingress["samples"])["cost_sample_count"]) != tc.samples {
+			t.Fatalf("unexpected model metrics for preset %q: %+v", tc.preset, payload)
+		}
 	}
 }
 
@@ -297,38 +305,7 @@ func TestEndpointLabelSnapshotUsageSnapshotSurvivesEndpointRenameAndDelete(t *te
 	}
 }
 
-func TestEndpointLabelSnapshotSpendingSurvivesEndpointRenameAndDelete(t *testing.T) {
-	harness := newS15ContractHarness(t)
-	profileID := modelLoadDefaultProfileID(t, harness)
-	strategyID := modelInsertLoadbalanceStrategy(t, harness, profileID, "Endpoint Snapshot Spending Strategy")
-	modelInsertModel(t, harness, profileID, nil, "openai", "snapshot-spending-model", stringPtr("Snapshot Spending Model"), "native", &strategyID, true)
-	endpointRenamed := modelInsertEndpoint(t, harness, profileID, "Spend Current Before Rename")
-	endpointDeleted := modelInsertEndpoint(t, harness, profileID, "Spend Current Before Delete")
-	insertUsageEvent(t, harness, usageEventSeed{ID: 27, ProfileID: profileID, IngressRequestID: "snapshot-label-spend-renamed", ModelID: "snapshot-spending-model", APIFamily: "openai", EndpointID: &endpointRenamed, EndpointLabelSnapshot: stringPtr("Historical Spend Renamed"), StatusCode: 200, SuccessFlag: true, BillableFlag: boolPtr(true), PricedFlag: boolPtr(true), TotalTokens: intPtr(10), TotalCostUserCurrencyMicros: int64Ptr(5000), AttemptCount: 1, RequestPath: "/v1/chat/completions", CreatedAt: fixedS15Now.Add(-20 * time.Minute)})
-	insertUsageEvent(t, harness, usageEventSeed{ID: 28, ProfileID: profileID, IngressRequestID: "snapshot-label-spend-deleted", ModelID: "snapshot-spending-model", APIFamily: "openai", EndpointID: &endpointDeleted, EndpointLabelSnapshot: stringPtr("Historical Spend Deleted"), StatusCode: 200, SuccessFlag: true, BillableFlag: boolPtr(true), PricedFlag: boolPtr(true), TotalTokens: intPtr(12), TotalCostUserCurrencyMicros: int64Ptr(4000), AttemptCount: 1, RequestPath: "/v1/chat/completions", CreatedAt: fixedS15Now.Add(-10 * time.Minute)})
-	if _, err := harness.conn.Exec(context.Background(), `UPDATE endpoints SET name = 'Spend Current After Rename' WHERE id = $1`, endpointRenamed); err != nil {
-		t.Fatalf("rename endpoint %d: %v", endpointRenamed, err)
-	}
-	if _, err := harness.conn.Exec(context.Background(), `DELETE FROM endpoints WHERE id = $1`, endpointDeleted); err != nil {
-		t.Fatalf("delete endpoint %d: %v", endpointDeleted, err)
-	}
-
-	refreshS15ActualCoverage(t, harness, "usage_request_events")
-	payload := s15GET[map[string]any](t, harness, profileID, "/api/stats/spending?scope=final_execution&preset=all&group_by=endpoint&limit=50&offset=0&top_n=5", http.StatusOK)
-	groupLabels := map[string]bool{}
-	for _, raw := range payload["groups"].([]any) {
-		groupLabels[asMap(t, raw)["key"].(string)] = true
-	}
-	if !groupLabels["Historical Spend Renamed"] || !groupLabels["Historical Spend Deleted"] || groupLabels["Spend Current After Rename"] || groupLabels[fmt.Sprintf("Endpoint %d", endpointDeleted)] {
-		t.Fatalf("expected spending endpoint groups from stored snapshots after rename/delete, got %+v", payload["groups"])
-	}
-	topLabels := s15LabelsByID(t, payload["top_spending_endpoints"].([]any), "endpoint_id", "endpoint_label")
-	if topLabels[endpointRenamed] != "Historical Spend Renamed" || topLabels[endpointDeleted] != "Historical Spend Deleted" {
-		t.Fatalf("expected top spending endpoint labels from stored snapshots, got %+v", topLabels)
-	}
-}
-
-func TestEndpointLabelSnapshotTopEndpointDuplicateLabelsStayDistinct(t *testing.T) {
+func TestEndpointLabelSnapshotDuplicateLabelsStayDistinct(t *testing.T) {
 	harness := newS15ContractHarness(t)
 	profileID := modelLoadDefaultProfileID(t, harness)
 	strategyID := modelInsertLoadbalanceStrategy(t, harness, profileID, "Endpoint Snapshot Duplicate Strategy")
@@ -344,65 +321,6 @@ func TestEndpointLabelSnapshotTopEndpointDuplicateLabelsStayDistinct(t *testing.
 	if len(statsByID) != 2 || statsByID[endpointA] != "Shared Historical Label" || statsByID[endpointB] != "Shared Historical Label" {
 		t.Fatalf("expected duplicate snapshot labels to remain distinct by endpoint id in usage snapshot, got %+v", usagePayload["endpoint_statistics"])
 	}
-
-	spendingPayload := s15GET[map[string]any](t, harness, profileID, "/api/stats/spending?scope=final_execution&preset=all&group_by=endpoint&limit=50&offset=0&top_n=5", http.StatusOK)
-	topLabels := s15LabelsByID(t, spendingPayload["top_spending_endpoints"].([]any), "endpoint_id", "endpoint_label")
-	if len(topLabels) != 2 || topLabels[endpointA] != "Shared Historical Label" || topLabels[endpointB] != "Shared Historical Label" {
-		t.Fatalf("expected duplicate snapshot labels to remain distinct by endpoint id in top endpoints, got %+v", spendingPayload["top_spending_endpoints"])
-	}
-}
-
-func TestSpending(t *testing.T) {
-	harness := newS15ContractHarness(t)
-	profileID := modelLoadDefaultProfileID(t, harness)
-	legacyFilter := s15GET[map[string]any](t, harness, profileID, "/api/stats/spending?scope=ingress&preset=all&model_id=spend-model", http.StatusUnprocessableEntity)
-	if legacyFilter["code"] != "filter_invalid" {
-		t.Fatalf("retired spending model_id must fail with filter_invalid: %+v", legacyFilter)
-	}
-	strategyID := modelInsertLoadbalanceStrategy(t, harness, profileID, "Spend Strategy")
-	modelInsertModel(t, harness, profileID, nil, "openai", "spend-model", stringPtr("Spend Model"), "native", &strategyID, true)
-	endpointA := modelInsertEndpoint(t, harness, profileID, "Spend Endpoint A")
-	endpointB := modelInsertEndpoint(t, harness, profileID, "Spend Endpoint B")
-	insertUsageEvent(t, harness, usageEventSeed{ID: 30, ProfileID: profileID, IngressRequestID: "spend-1", ModelID: "spend-model", APIFamily: "openai", EndpointID: &endpointA, StatusCode: 200, SuccessFlag: true, BillableFlag: boolPtr(true), PricedFlag: boolPtr(true), InputTokens: intPtr(10), OutputTokens: intPtr(20), TotalTokens: intPtr(38), CacheReadInputTokens: intPtr(5), CacheCreationInputTokens: intPtr(2), ReasoningTokens: intPtr(1), TotalCostUserCurrencyMicros: int64Ptr(5000), AttemptCount: 1, RequestPath: "/v1/chat/completions", CreatedAt: fixedS15Now.Add(-4 * time.Hour)})
-	insertUsageEvent(t, harness, usageEventSeed{ID: 31, ProfileID: profileID, IngressRequestID: "spend-2", ModelID: "spend-model", APIFamily: "openai", EndpointID: &endpointB, StatusCode: 200, SuccessFlag: true, BillableFlag: boolPtr(true), PricedFlag: boolPtr(false), UnpricedReason: stringPtr("PRICING_DISABLED"), InputTokens: intPtr(3), OutputTokens: intPtr(4), TotalTokens: intPtr(12), CacheReadInputTokens: intPtr(2), CacheCreationInputTokens: intPtr(1), ReasoningTokens: intPtr(2), AttemptCount: 1, RequestPath: "/v1/chat/completions", CreatedAt: fixedS15Now.Add(-3 * time.Hour)})
-	refreshS15ActualCoverage(t, harness, "usage_request_events")
-
-	payload := s15GET[map[string]any](t, harness, profileID, "/api/stats/spending?scope=ingress&preset=all&group_by=ingress_model_endpoint&limit=50&offset=0", http.StatusOK)
-	summary := asMap(t, payload["summary"])
-	if jsonInt(t, summary["successful_request_count"]) != 2 || jsonInt(t, summary["priced_request_count"]) != 1 || jsonInt(t, summary["unpriced_request_count"]) != 1 || jsonInt(t, summary["known_cost_micros"]) != 5000 || jsonInt(t, payload["groups_total"]) != 2 {
-		t.Fatalf("unexpected spending summary payload: %+v", payload)
-	}
-	if jsonInt(t, summary["total_input_tokens"]) != 13 || jsonInt(t, summary["total_output_tokens"]) != 24 || jsonInt(t, summary["total_cache_read_input_tokens"]) != 7 || jsonInt(t, summary["total_cache_creation_input_tokens"]) != 3 || jsonInt(t, summary["total_reasoning_tokens"]) != 3 || jsonInt(t, summary["total_tokens"]) != 50 {
-		t.Fatalf("expected spending summary to preserve base and split token totals, got %+v", summary)
-	}
-	groups := payload["groups"].([]any)
-	if len(groups) != 2 || !strings.Contains(asMap(t, groups[0])["key"].(string), "spend-model#") {
-		t.Fatalf("expected grouped spending payload, got %+v", payload)
-	}
-	groupsByKey := make(map[string]map[string]any, len(groups))
-	for _, raw := range groups {
-		group := asMap(t, raw)
-		groupsByKey[group["key"].(string)] = group
-	}
-	unpricedGroup := groupsByKey[fmt.Sprintf("spend-model#%d", endpointB)]
-	if unpricedGroup == nil || unpricedGroup["known_cost_micros"] != nil || jsonInt(t, unpricedGroup["priced_requests"]) != 0 || jsonInt(t, unpricedGroup["unpriced_requests"]) != 1 {
-		t.Fatalf("expected unpriced spend group to stay zero-cost while preserving request counts, got %+v", groupsByKey)
-	}
-	topSpendingModels := payload["top_spending_models"].([]any)
-	if len(topSpendingModels) != 1 {
-		t.Fatalf("expected one top spending model row, got %+v", payload["top_spending_models"])
-	}
-	topSpendingModel := asMap(t, topSpendingModels[0])
-	if topSpendingModel["model_id"] != "spend-model" || topSpendingModel["model_label"] != "Spend Model" || jsonInt(t, topSpendingModel["known_cost_micros"]) != 5000 {
-		t.Fatalf("expected top spending models to preserve canonical labels, got %+v", payload["top_spending_models"])
-	}
-	topEndpoints := payload["top_spending_endpoints"].([]any)
-	if len(topEndpoints) == 0 || asMap(t, topEndpoints[0])["endpoint_label"] != "Spend Endpoint A" {
-		t.Fatalf("expected top spending endpoints to use current endpoint labels, got %+v", payload)
-	}
-	if jsonInt(t, asMap(t, payload["unpriced_breakdown"])["PRICING_DISABLED"]) != 1 {
-		t.Fatalf("expected canonical unpriced breakdown to count PRICING_DISABLED, got %+v", payload)
-	}
 }
 
 func TestObservabilityTreatsSuccessfulMissingCostRowsAsUnpriced(t *testing.T) {
@@ -413,25 +331,16 @@ func TestObservabilityTreatsSuccessfulMissingCostRowsAsUnpriced(t *testing.T) {
 	refreshS15ActualCoverage(t, harness, "usage_request_events")
 	usageSnapshotPayload := s15GET[map[string]any](t, harness, profileID, "/api/stats/usage-snapshot?preset=all", http.StatusOK)
 	costOverview := asMap(t, usageSnapshotPayload["cost_overview"])
-	if jsonInt(t, costOverview["priced_request_count"]) != 0 || jsonInt(t, costOverview["unpriced_request_count"]) != 1 || jsonInt(t, costOverview["total_cost_micros"]) != 0 {
-		t.Fatalf("expected missing-cost usage snapshot to stay unpriced with zero cost, got %+v", usageSnapshotPayload)
+	if jsonInt(t, costOverview["priced_request_count"]) != 0 || jsonInt(t, costOverview["unpriced_request_count"]) != 1 {
+		t.Fatalf("expected missing-cost usage snapshot to stay unpriced, got %+v", usageSnapshotPayload)
 	}
 	modelStatistics := usageSnapshotPayload["model_statistics"].([]any)
 	if len(modelStatistics) != 1 {
 		t.Fatalf("expected one missing-cost model statistic row, got %+v", usageSnapshotPayload)
 	}
 	modelRow := asMap(t, modelStatistics[0])
-	if jsonInt(t, modelRow["priced_request_count"]) != 0 || jsonInt(t, modelRow["unpriced_request_count"]) != 1 || jsonInt(t, modelRow["total_cost_micros"]) != 0 {
-		t.Fatalf("expected missing-cost model statistics to count one unpriced request without inventing spend, got %+v", modelRow)
-	}
-
-	spendingPayload := s15GET[map[string]any](t, harness, profileID, "/api/stats/spending?preset=all&group_by=none&limit=50&offset=0", http.StatusOK)
-	summary := asMap(t, spendingPayload["summary"])
-	if jsonInt(t, summary["successful_request_count"]) != 1 || jsonInt(t, summary["priced_request_count"]) != 0 || jsonInt(t, summary["unpriced_request_count"]) != 1 || summary["known_cost_micros"] != nil {
-		t.Fatalf("expected missing-cost spending summary to stay unpriced with zero cost, got %+v", summary)
-	}
-	if jsonInt(t, asMap(t, spendingPayload["unpriced_breakdown"])["MISSING_PRICE_DATA"]) != 1 {
-		t.Fatalf("expected missing-cost spending breakdown to count MISSING_PRICE_DATA, got %+v", spendingPayload)
+	if jsonInt(t, modelRow["priced_request_count"]) != 0 || jsonInt(t, modelRow["unpriced_request_count"]) != 1 {
+		t.Fatalf("expected missing-cost model statistics to count one unpriced request, got %+v", modelRow)
 	}
 }
 
@@ -566,7 +475,7 @@ func TestEndpointTerminalTargetStatisticsDrillDown(t *testing.T) {
 	// The endpoint summary covers every target, so a one-item page still reports both.
 	onePage := s15GET[map[string]any](t, harness, profileID, strings.Replace(terminalTargetURL, "&limit=50", "&limit=1", 1), http.StatusOK)
 	summary, summarySamples := asMap(t, onePage["summary"]), asMap(t, asMap(t, onePage["summary"])["samples"])
-	if len(onePage["items"].([]any)) != 1 || jsonInt(t, summary["known_cost_micros"]) != 1500 || jsonInt(t, summarySamples["observation_count"]) != 4 || jsonInt(t, summarySamples["cost_sample_count"]) != 2 || jsonInt(t, summarySamples["cost_missing_count"]) != 1 || fmt.Sprint(summary) != fmt.Sprint(payload["summary"]) {
+	if len(onePage["items"].([]any)) != 1 || jsonInt(t, summarySamples["observation_count"]) != 4 || jsonInt(t, summarySamples["cost_sample_count"]) != 2 || jsonInt(t, summarySamples["cost_missing_count"]) != 1 || fmt.Sprint(summary) != fmt.Sprint(payload["summary"]) {
 		t.Fatalf("expected the endpoint summary to cover every terminal target, got page=%+v full=%+v", onePage, payload["summary"])
 	}
 	epochPayload, legacyPayload := s15GET[map[string]any](t, harness, profileID, terminalTargetURL+"&cost_segment_key=e.1", http.StatusOK), s15GET[map[string]any](t, harness, profileID, terminalTargetURL+"&cost_segment_key=l.USD", http.StatusOK)

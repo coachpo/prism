@@ -1,9 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { zhCNMessages } from "../../src/i18n/messages/zh-CN";
-import {
-  createEmptyIngressSpendingReport,
-  expectIngressSpendingRequest,
-} from "./spending-report-fixtures";
+import { emptyModelMetrics } from "./dashboard-aggregate-fixtures";
 import {
   createUnavailablePiModelRead,
   createUnboundModelsDevCatalog,
@@ -202,7 +199,7 @@ export async function mockModelRoutes(
       return fulfillJson([]);
     }
     if (pathname === "/api/stats/models/metrics") {
-      return fulfillJson({ items: [] });
+      return fulfillJson(emptyModelMetrics(request.postDataJSON().model_ids));
     }
     if (pathname === "/api/models" && request.method() === "POST") {
       const payload = request.postDataJSON();
@@ -984,9 +981,8 @@ export async function mockModelDetailRoutes(page: Page) {
     if (pathname === "/api/pricing-templates") {
       return fulfillJson([]);
     }
-    if (pathname === "/api/stats/spending") {
-      expectIngressSpendingRequest(request, "detail-openai");
-      return fulfillJson(createEmptyIngressSpendingReport());
+    if (pathname === "/api/stats/models/metrics") {
+      return fulfillJson(emptyModelMetrics(request.postDataJSON().model_ids));
     }
     return fulfillJson({});
   });
@@ -1211,9 +1207,8 @@ async function mockLinkedModelPairRoutes(page: Page) {
     if (pathname === "/api/pricing-templates") {
       return fulfillJson([]);
     }
-    if (pathname === "/api/stats/spending") {
-      expectIngressSpendingRequest(request, ["detail-alpha", "detail-beta"]);
-      return fulfillJson(createEmptyIngressSpendingReport());
+    if (pathname === "/api/stats/models/metrics") {
+      return fulfillJson(emptyModelMetrics(request.postDataJSON().model_ids));
     }
     return fulfillJson({});
   });

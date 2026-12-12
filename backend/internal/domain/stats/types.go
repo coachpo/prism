@@ -361,12 +361,11 @@ type StatsSummaryResponse struct {
 }
 
 type ModelScopeMetricBlock struct {
-	RequestCount    int               `json:"request_count"`
-	SuccessRate     *float64          `json:"success_rate"`
-	P95LatencyMS    *int              `json:"p95_latency_ms"`
-	KnownCostMicros *int64            `json:"known_cost_micros"`
-	Caliber         ScopeCaliber      `json:"caliber"`
-	Samples         ScopeSampleCounts `json:"samples"`
+	RequestCount int               `json:"request_count"`
+	SuccessRate  *float64          `json:"success_rate"`
+	P95LatencyMS *int              `json:"p95_latency_ms"`
+	Caliber      ScopeCaliber      `json:"caliber"`
+	Samples      ScopeSampleCounts `json:"samples"`
 }
 
 type ModelMetricsBatchItem struct {
@@ -415,69 +414,10 @@ type ThroughputStatsResponse struct {
 	Samples           ScopeSampleCounts  `json:"samples"`
 }
 
-type SpendingSummary struct {
-	TotalCostMicros                   int64  `json:"-"`
-	KnownCostMicros                   *int64 `json:"known_cost_micros"`
-	CostSampleCount                   int    `json:"cost_sample_count"`
-	CostMissingCount                  int    `json:"cost_missing_count"`
-	SuccessfulRequestCount            int    `json:"successful_request_count"`
-	PricedRequestCount                int    `json:"priced_request_count"`
-	UnpricedRequestCount              int    `json:"unpriced_request_count"`
-	TotalInputTokens                  int    `json:"total_input_tokens"`
-	TotalOutputTokens                 int    `json:"total_output_tokens"`
-	TotalCacheReadInputTokens         int    `json:"total_cache_read_input_tokens"`
-	TotalCacheCreationInputTokens     int    `json:"total_cache_creation_input_tokens"`
-	TotalReasoningTokens              int    `json:"total_reasoning_tokens"`
-	TotalTokens                       int    `json:"total_tokens"`
-	AvgCostPerSuccessfulRequestMicros int64  `json:"avg_cost_per_successful_request_micros"`
-}
-
-type SpendingGroupRow struct {
-	Key              string `json:"key"`
-	TotalCostMicros  int64  `json:"-"`
-	KnownCostMicros  *int64 `json:"known_cost_micros"`
-	CostSampleCount  int    `json:"cost_sample_count"`
-	TotalRequests    int    `json:"total_requests"`
-	PricedRequests   int    `json:"priced_requests"`
-	UnpricedRequests int    `json:"unpriced_requests"`
-	TotalTokens      int    `json:"total_tokens"`
-}
-
-type SpendingTopModel struct {
-	ModelID         string `json:"model_id"`
-	ModelLabel      string `json:"model_label"`
-	KnownCostMicros *int64 `json:"known_cost_micros"`
-}
-
-type SpendingTopEndpoint struct {
-	EndpointID      *int   `json:"endpoint_id"`
-	EndpointLabel   string `json:"endpoint_label"`
-	KnownCostMicros *int64 `json:"known_cost_micros"`
-}
-
-type SpendingReportResponse struct {
-	Scope                string                `json:"scope"`
-	Caliber              ScopeCaliber          `json:"caliber"`
-	Coverage             DatasetCoverage       `json:"coverage"`
-	Summary              SpendingSummary       `json:"summary"`
-	Groups               []SpendingGroupRow    `json:"groups"`
-	GroupsTotal          int                   `json:"groups_total"`
-	TopSpendingModels    []SpendingTopModel    `json:"top_spending_models"`
-	TopSpendingEndpoints []SpendingTopEndpoint `json:"top_spending_endpoints"`
-	UnpricedBreakdown    map[string]int        `json:"unpriced_breakdown"`
-	ReportCurrencyCode   string                `json:"report_currency_code"`
-	ReportCurrencySymbol string                `json:"report_currency_symbol"`
-}
-
 type UsageSnapshotTimeRange struct {
 	Preset  string     `json:"preset"`
 	StartAt *time.Time `json:"start_at"`
 	EndAt   time.Time  `json:"end_at"`
-}
-
-type UsageSnapshotCurrency struct {
-	Code   string `json:"code"`
-	Symbol string `json:"symbol"`
 }
 
 type UsageSnapshotOverview struct {
@@ -502,7 +442,6 @@ type UsageSnapshotOverview struct {
 	UncategorizedTokens  int     `json:"uncategorized_tokens"`
 	AverageRPM           float64 `json:"average_rpm"`
 	AverageTPM           float64 `json:"average_tpm"`
-	TotalCostMicros      int64   `json:"total_cost_micros"`
 	RollingWindowMinutes int     `json:"rolling_window_minutes"`
 	RollingRequestCount  int     `json:"rolling_request_count"`
 	RollingTokenCount    int     `json:"rolling_token_count"`
@@ -584,17 +523,9 @@ type UsageTokenTypeBreakdown struct {
 	Daily  []UsageTokenTypeBreakdownPoint `json:"daily"`
 }
 
-type UsageCostOverviewPoint struct {
-	BucketStart     time.Time `json:"bucket_start"`
-	TotalCostMicros int64     `json:"total_cost_micros"`
-}
-
-type UsageCostOverview struct {
-	TotalCostMicros      int64                    `json:"total_cost_micros"`
-	PricedRequestCount   int                      `json:"priced_request_count"`
-	UnpricedRequestCount int                      `json:"unpriced_request_count"`
-	Hourly               []UsageCostOverviewPoint `json:"hourly"`
-	Daily                []UsageCostOverviewPoint `json:"daily"`
+type UsagePricingCounts struct {
+	PricedRequestCount   int `json:"priced_request_count"`
+	UnpricedRequestCount int `json:"unpriced_request_count"`
 }
 
 type UsageEndpointStatistic struct {
@@ -606,7 +537,6 @@ type UsageEndpointStatistic struct {
 	P95TTFTMS        *int     `json:"p95_ttft_ms"`
 	AvgOutputRateTPS *float64 `json:"avg_output_rate_tps"`
 	TotalTokens      int      `json:"total_tokens"`
-	TotalCostMicros  int64    `json:"total_cost_micros"`
 }
 
 type UsageModelStatistic struct {
@@ -626,7 +556,6 @@ type UsageModelStatistic struct {
 	CachedTokens     *int     `json:"cached_tokens"`
 	ReasoningTokens  *int     `json:"reasoning_tokens"`
 	TotalTokens      int      `json:"total_tokens"`
-	TotalCostMicros  int64    `json:"total_cost_micros"`
 	AvgOutputRateTPS *float64 `json:"avg_output_rate_tps"`
 }
 
@@ -636,26 +565,23 @@ type UsageProxyAPIKeyStatistic struct {
 	RequestCount     int     `json:"request_count"`
 	SuccessRate      float64 `json:"success_rate"`
 	TotalTokens      int     `json:"total_tokens"`
-	TotalCostMicros  int64   `json:"total_cost_micros"`
 }
 
 type UsageSnapshotResponse struct {
 	GeneratedAt           time.Time                   `json:"generated_at"`
 	TimeRange             UsageSnapshotTimeRange      `json:"time_range"`
-	Currency              UsageSnapshotCurrency       `json:"currency"`
 	Overview              UsageSnapshotOverview       `json:"overview"`
 	RequestTrends         UsageRequestTrends          `json:"request_trends"`
 	LatencyTrends         UsageLatencyTrends          `json:"latency_trends"`
 	TokenUsageTrends      UsageTokenUsageTrends       `json:"token_usage_trends"`
 	TokenTypeBreakdown    UsageTokenTypeBreakdown     `json:"token_type_breakdown"`
-	CostOverview          UsageCostOverview           `json:"cost_overview"`
+	CostOverview          UsagePricingCounts          `json:"cost_overview"`
 	EndpointStatistics    []UsageEndpointStatistic    `json:"endpoint_statistics"`
 	ModelStatistics       []UsageModelStatistic       `json:"model_statistics"`
 	ProxyAPIKeyStatistics []UsageProxyAPIKeyStatistic `json:"proxy_api_key_statistics"`
 	Caliber               ScopeCaliber                `json:"caliber"`
 	DatasetCoverage       DatasetCoverage             `json:"dataset_coverage"`
 	Samples               ScopeSampleCounts           `json:"samples"`
-	KnownCostMicros       *int64                      `json:"known_cost_micros"`
 }
 
 type EndpointModelStatistic struct {
@@ -670,8 +596,6 @@ type EndpointModelStatistic struct {
 	P50TTFTMS            *int              `json:"p50_ttft_ms"`
 	P95TTFTMS            *int              `json:"p95_ttft_ms"`
 	TotalTokens          int               `json:"total_tokens"`
-	TotalCostMicros      int64             `json:"total_cost_micros"`
-	KnownCostMicros      *int64            `json:"known_cost_micros"`
 	AvgOutputRateTPS     *float64          `json:"avg_output_rate_tps"`
 	Samples              ScopeSampleCounts `json:"samples"`
 }

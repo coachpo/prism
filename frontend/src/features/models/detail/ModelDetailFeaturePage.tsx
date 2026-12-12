@@ -58,10 +58,7 @@ import { summarizeRoutingDisposition } from "./routingDisposition";
 import { formatLatencyForDisplay } from "@/pages/model-detail/modelDetailMetricsAndPaths";
 import { isOwnedConnectionTarget } from "@/pages/model-detail/modelAccessTargetProjection";
 import { useModelDetailFeatureData } from "./useModelDetailFeatureData";
-import { readSpendingRetentionClip } from "@/features/models/metricsCoverage";
 import { useModelMetrics24h } from "@/pages/models/useModelMetrics24h";
-import { useReportingCurrencyContext } from "@/context/ReportingCurrencyContext";
-import { formatMoneyMicros } from "@/lib/costing";
 import type { ModelDerivedMetric } from "@/pages/models/modelTableContracts";
 
 type URLSearchParamsInit = ConstructorParameters<typeof URLSearchParams>[0];
@@ -268,15 +265,6 @@ export function ModelDetailFeaturePage({
     [data.model],
   );
   const roleMetrics = useModelMetrics24h(modelMetricRows);
-  // 后端说清了成本只覆盖到哪一天；成本卡与列表页必须说同一件事。
-  const spendRetentionClip = readSpendingRetentionClip(roleMetrics.coverage);
-  const spendRetentionFrom = spendRetentionClip?.retentionFrom
-    ? formatTime(spendRetentionClip.retentionFrom, {
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-      })
-    : null;
   const {
     deleteError,
     deleteTarget,
@@ -598,7 +586,6 @@ export function ModelDetailFeaturePage({
         failed={roleMetrics.metricsFailed}
         loading={roleMetrics.metricsLoading}
         metric={selectedRoleMetric}
-        spendRetentionFrom={spendRetentionFrom}
         onRetry={roleMetrics.refresh}
         onScopeChange={(nextScope) => {
           const next = new URLSearchParams(resolvedSearchParams);
@@ -771,7 +758,6 @@ function ModelRoleMetrics({
   onRetry,
   onScopeChange,
   scope,
-  spendRetentionFrom,
 }: {
   failed: boolean;
   loading: boolean;
@@ -779,17 +765,13 @@ function ModelRoleMetrics({
   onRetry: () => void;
   onScopeChange: (scope: DetailMetricsScope) => void;
   scope: DetailMetricsScope;
-  /** 成本窗口被保留期裁剪时的实际起点（已格式化）。 */
-  spendRetentionFrom: string | null;
 }) {
-  const { currencyState } = useReportingCurrencyContext();
-  const { formatNumber, locale, messages } = useLocale();
+  const { formatNumber, messages } = useLocale();
   const copy = messages.modelDetail;
-  // 加载中不是「没有值」：四张卡必须同时进入等待态，
+  // 加载中不是「没有值」：所有指标卡必须同时进入等待态，
   // 否则慢后端下会读到「窗口内没有延迟样本」这种假结论。
   const metricsPending = loading && metric === null;
   const latencyPartial = (metric?.samples?.latency_missing_count ?? 0) > 0;
-  const costPartial = (metric?.samples?.cost_missing_count ?? 0) > 0;
 
   return (
     <OperatorSectionCard
@@ -848,7 +830,7 @@ function ModelRoleMetrics({
             role="status"
             aria-live="polite"
             aria-busy={metricsPending}
-            className="grid gap-[var(--density-card-gap)] sm:grid-cols-2 xl:grid-cols-4 [&>[data-slot=kpi-card]]:bg-inset"
+            className="grid gap-[var(--density-card-gap)] sm:grid-cols-3 [&>[data-slot=kpi-card]]:bg-inset"
           >
             <OperatorKpiCard
               label={
@@ -910,65 +892,6 @@ function ModelRoleMetrics({
                     )}
                   />
                 ) : null
-              }
-            />
-            <OperatorKpiCard
-              label={copy.roleMetricsKnownCost}
-              value={
-                metricsPending ? (
-                  <Skeleton className="h-7 w-28" />
-                ) : metric?.known_cost_micros == null ? (
-                  <OperatorMissingValue
-                    reason={copy.roleMetricsNoTrustedCost}
-                  />
-                ) : (
-                  // 币种写在卡组口径里说一次；可变小数位会让同列的数字小数点错位。
-                  <span
-                    title={formatMoneyMicros(
-                      metric.known_cost_micros,
-                      currencyState.currency.symbol,
-                      currencyState.currency.code,
-                      2,
-                      6,
-                      locale,
-                    )}
-                  >
-                    {formatMoneyMicros(
-                      metric.known_cost_micros,
-                      currencyState.currency.symbol,
-                      undefined,
-                      2,
-                      2,
-                      locale,
-                    )}
-                  </span>
-                )
-              }
-              detail={
-                spendRetentionFrom
-                  ? copy.roleMetricsWindow30dClipped(spendRetentionFrom)
-                  : copy.roleMetricsWindow30d
-              }
-              badges={
-                <>
-                  {spendRetentionFrom ? (
-                    <OperatorClippedBadge
-                      label={messages.honesty.outsideRetention}
-                      reason={copy.roleMetricsCostClippedReason(
-                        spendRetentionFrom,
-                      )}
-                    />
-                  ) : null}
-                  {costPartial ? (
-                    <OperatorClippedBadge
-                      label={copy.roleMetricsPartial}
-                      reason={copy.roleMetricsCostPartial(
-                        metric?.samples?.cost_sample_count ?? 0,
-                        metric?.samples?.cost_missing_count ?? 0,
-                      )}
-                    />
-                  ) : null}
-                </>
               }
             />
           </div>

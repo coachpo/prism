@@ -64,9 +64,6 @@ export const observeSearchSchema = z.object({
       "terminal_targets",
     ])
     .catch("overview"),
-  // The metric tuple stays a single key so one URL always names exactly one
-  // main-chart view; output_rate and cache_read_share are first-class members,
-  // not modifiers of the five original metrics.
   metric: z.enum(OBSERVE_METRICS).catch("requests"),
   scope: z
     .enum(["ingress", "final_execution", "route_attempt"])
@@ -357,7 +354,6 @@ export const modelsListSearchSchema = z.object({
       "success",
       "p95",
       "requests",
-      "spend",
     ])
     .optional()
     .catch(undefined),

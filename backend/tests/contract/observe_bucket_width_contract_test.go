@@ -27,36 +27,18 @@ func TestObserveUsageErrorsTimelineKeepsNewestBuckets(t *testing.T) {
 			contextPayload := modelJSON[map[string]any](t, harness, profileID, http.MethodGet, "/api/stats/query-context?preset=30d&scope="+scope, nil, http.StatusOK)
 			payload := modelJSON[map[string]any](t, harness, profileID, http.MethodGet,
 				"/api/stats/usage-errors?query_context="+url.QueryEscape(contextPayload["query_context"].(string)), nil, http.StatusOK)
-			assertThirtyDayBucketsKeepNewest(t, payload["timeline"].([]any), "failed_count", hours, payload["timeline_interval"], newest)
+			assertThirtyDayBucketsKeepNewest(t, payload["timeline"].([]any), hours, payload["timeline_interval"], newest)
 		})
 	}
 }
 
-func TestObserveUsageSummaryCostSparklineKeepsNewestBuckets(t *testing.T) {
-	harness := newS15ContractHarness(t)
-	profileID := modelLoadDefaultProfileID(t, harness)
-	const hours = 150
-	newest := fixedS15Now.Add(-30 * time.Minute)
-	for hour := range hours {
-		createdAt := newest.Add(-time.Duration(hour) * time.Hour)
-		ensureContractTestLogPartitions(t, harness, contractTestLogPartitionFor("usage_request_events", createdAt))
-		seedObserveUsageRows(t, harness, profileID, []map[string]any{{"seq": hour, "created_at": createdAt}})
-	}
-
-	contextPayload := modelJSON[map[string]any](t, harness, profileID, http.MethodGet, "/api/stats/query-context?preset=30d", nil, http.StatusOK)
-	summary := modelJSON[map[string]any](t, harness, profileID, http.MethodGet,
-		"/api/stats/usage-summary?query_context="+url.QueryEscape(contextPayload["query_context"].(string)), nil, http.StatusOK)
-	sparkline := asMap(t, asMap(t, summary["cost_segments"].([]any)[0])["sparkline"])
-	assertThirtyDayBucketsKeepNewest(t, sparkline["points"].([]any), "request_count", hours, sparkline["interval"], newest)
-}
-
 // assertThirtyDayBucketsKeepNewest requires a 30-day projection to count every
 // seeded request, report 6-hour buckets and end with the bucket holding newest.
-func assertThirtyDayBucketsKeepNewest(t *testing.T, points []any, countField string, want int, interval any, newest time.Time) {
+func assertThirtyDayBucketsKeepNewest(t *testing.T, points []any, want int, interval any, newest time.Time) {
 	t.Helper()
 	total := 0
 	for _, raw := range points {
-		total += jsonInt(t, asMap(t, raw)[countField])
+		total += jsonInt(t, asMap(t, raw)["failed_count"])
 	}
 	if total != want {
 		t.Fatalf("%d buckets hold %d of %d requests", len(points), total, want)
