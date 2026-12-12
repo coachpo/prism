@@ -1,7 +1,7 @@
 # Prism Glossary
 
 - **API family**: native wire protocol supported at ingress and by a matching upstream. Catalog labels do not establish compatibility.
-- **Ban Policy**: routing policy that temporarily or until reset excludes a Terminal Target after qualifying failures, until the retry window opens or state is reset as configured. See [load balancing](load-balancing.md).
+- **Ban Policy**: routing policy applied to a Terminal Target after qualifying failures. Inside its retry window the target is not excluded; it is tried only after every candidate that is not waiting. Reaching the ban threshold excludes it until a `temporary` ban expires or an `until_reset` ban is reset. See [load balancing](load-balancing.md) and [routing failures](runtime-api.md#routing-failures).
 - **Default profile**: the fixed management namespace and independently frozen runtime namespace (id `1`), not a security tenant or caller-selected route.
 - **Direct entry**: a model clients may address by Prism model ID. A non-entry model can still be reached through a Model Target. Availability also depends on enablement and the requested operation.
 - **Endpoint**: reusable provider URL and credentials. It does not itself establish a model's route or upstream model identity.

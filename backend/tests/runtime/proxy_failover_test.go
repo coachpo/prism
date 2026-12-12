@@ -383,3 +383,46 @@ func TestRuntimeExpiredRetryWindowAllowsConcurrentAttempts(t *testing.T) {
 		t.Fatalf("expected successful retry-window attempts to clear retry state, got %+v", releasedState)
 	}
 }
+
+// A target still inside its retry delay is only deprioritized: it is tried
+// after every other candidate instead of the request being answered with a
+// gateway error that never reached an upstream.
+func TestRuntimeRetryWaitingTargetIsLastResort(t *testing.T) {
+	tests := []struct {
+		name             string
+		peerStatus       int // 0 seeds no available peer
+		wantID           string
+		wantWaitingCalls int
+		wantPeerCalls    int
+	}{
+		{name: "sole target still waiting", wantID: "chatcmpl-waiting", wantWaitingCalls: 1},
+		{name: "available peer goes first", peerStatus: http.StatusOK, wantID: "chatcmpl-peer", wantPeerCalls: 1},
+		{name: "waiting target follows a failed peer", peerStatus: http.StatusServiceUnavailable, wantID: "chatcmpl-waiting", wantWaitingCalls: 1, wantPeerCalls: 1},
+	}
+	harness := newRuntimeHarness(t)
+	profileID := harness.activeProfileID(t)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			waiting := newScriptedUpstream(t, http.StatusOK, map[string]any{"id": "chatcmpl-waiting"})
+			peer := newScriptedUpstream(t, test.peerStatus, map[string]any{"id": "chatcmpl-peer"})
+			endpoints := []selectorEndpointSeed{{label: "waiting", baseURL: waiting.baseURL("/retry-wait/waiting"), priority: 0}}
+			if test.peerStatus != 0 {
+				endpoints = append(endpoints, selectorEndpointSeed{label: "peer", baseURL: peer.baseURL("/retry-wait/peer"), priority: 1})
+			}
+			route := seedSelectorRoute(t, harness, selectorRouteSeed{profileID: profileID, prefix: "retry-wait", strategyType: "fill-first", endpoints: endpoints})
+			retryAt := time.Now().UTC().Add(time.Minute)
+			failureKind := "transient_http"
+			harness.seedRuntimeState(t, runtimeStateSeed{ProfileID: profileID, ConnectionID: route.connectionIDs[0], CycleRetryAttempts: 1, CumulativeRetryAttempts: 1, LastFailureKind: &failureKind, LastRetryDelayMS: 60000, NextRetryAt: &retryAt})
+
+			response := harness.requestJSON(t, http.MethodPost, "/v1/chat/completions", chatCompletionsBody(route.publicModelID, "retry wait last resort"), nil)
+			assertStatus(t, response, http.StatusOK)
+			assertResponseField(t, response, "id", test.wantID)
+			if got := len(waiting.requestsSnapshot()); got != test.wantWaitingCalls {
+				t.Fatalf("expected %d calls to the waiting target, got %d", test.wantWaitingCalls, got)
+			}
+			if got := len(peer.requestsSnapshot()); got != test.wantPeerCalls {
+				t.Fatalf("expected %d calls to the available peer, got %d", test.wantPeerCalls, got)
+			}
+		})
+	}
+}

@@ -783,7 +783,7 @@ export const zhCNMessages = {
     pageAtEnd: "已到末页",
     resetCooldownConfirmTitle: "允许此模型的服务重新尝试连接？",
     resetCooldownConfirmDescription: (target: MessageArg) =>
-      `将结束 ${target} 的重试等待或暂停限制，使其可以再次接收请求。这不会修复服务本身；如果问题仍在，后续请求可能再次失败并暂停。`,
+      `将结束 ${target} 的重试等待或暂停限制，使其恢复按正常顺序接收请求。这不会修复服务本身；如果问题仍在，后续请求可能再次失败并暂停。`,
     resetCooldownConfirmAction: "恢复请求",
     cancel: "取消",
     currentStateDescriptionDetails:

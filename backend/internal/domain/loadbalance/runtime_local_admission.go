@@ -1,7 +1,6 @@
 package loadbalance
 
 import (
-	"sort"
 	"strings"
 	"time"
 )
@@ -19,6 +18,10 @@ type RuntimeConnectionAttemptInput struct {
 	Policy        runtimeAdmissionPolicy
 	IsStreaming   bool
 	ObservedAt    time.Time
+	// AllowRetryWait admits a connection that is only waiting out a retry
+	// delay. The executor sets it on its last-resort pass, mirroring the
+	// planner fallback in FilterEligibleConnectionIDs; a ban still skips.
+	AllowRetryWait bool
 }
 
 type RuntimeConnectionAttemptHandle struct {
@@ -28,11 +31,14 @@ type RuntimeConnectionAttemptHandle struct {
 }
 
 type RuntimeConnectionAttemptDecision struct {
-	Handle          RuntimeConnectionAttemptHandle
-	Skipped         bool
-	AdmissionReason string
-	AdmissionState  *RuntimeConnectionState
-	UnbannedRecord  *RuntimeConnectionState
+	Handle  RuntimeConnectionAttemptHandle
+	Skipped bool
+	// DeferredForRetryWait marks a skip caused only by an active retry delay,
+	// so the executor may still try the connection as a last resort.
+	DeferredForRetryWait bool
+	AdmissionReason      string
+	AdmissionState       *RuntimeConnectionState
+	UnbannedRecord       *RuntimeConnectionState
 }
 
 func (s *LocalRuntimeStateStore) SnapshotConnectionStates(profileID int, refs []RuntimeConnectionRef) map[int]RuntimeConnectionState {
@@ -91,11 +97,9 @@ func (s *LocalRuntimeStateStore) SnapshotConnectionObservations(profileID int, r
 	nowAt := referenceNow.UTC()
 	for _, state := range states {
 		state.mu.Lock()
-		state.refreshAvailabilityLocked(nowAt)
-		snapshot := state.snapshotLocked()
-		observation := RuntimeConnectionObservation{State: snapshot, CreatedAt: state.createdAt.UTC(), UpdatedAt: state.updatedAt.UTC()}
+		refreshed := state.refreshedCopyLocked(nowAt)
 		state.mu.Unlock()
-		observations[snapshot.ConnectionID] = observation
+		observations[refreshed.state.ConnectionID] = RuntimeConnectionObservation{State: refreshed.state, CreatedAt: refreshed.createdAt.UTC(), UpdatedAt: refreshed.updatedAt.UTC()}
 	}
 	return observations
 }
@@ -116,70 +120,7 @@ func (s *LocalRuntimeStateStore) SnapshotConnectionState(profileID int, connecti
 	}
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	state.refreshAvailabilityLocked(time.Now().UTC())
-	return state.snapshotLocked(), true
-}
-
-func (s *LocalRuntimeStateStore) SnapshotCurrentState(profileID int, modelConfigID int, orderedConnectionIDs []int, referenceNow time.Time) []CurrentStateItem {
-	if s == nil || profileID <= 0 || modelConfigID <= 0 || len(orderedConnectionIDs) == 0 {
-		return []CurrentStateItem{}
-	}
-	profile, ok := s.lookupProfile(profileID)
-	if !ok {
-		return []CurrentStateItem{}
-	}
-	profile.mu.RLock()
-	states := make([]*localRuntimeConnectionState, 0, len(orderedConnectionIDs))
-	for _, connectionID := range orderedConnectionIDs {
-		if state := profile.connections[connectionID]; state != nil {
-			states = append(states, state)
-		}
-	}
-	profile.mu.RUnlock()
-
-	nowAt := referenceNow.UTC()
-	items := make([]CurrentStateItem, 0, len(states))
-	for _, state := range states {
-		state.mu.Lock()
-		state.refreshAvailabilityLocked(nowAt)
-		item := currentStateItemFromLocalStateLocked(state, nowAt)
-		state.mu.Unlock()
-		items = append(items, item)
-	}
-	return items
-}
-
-func (s *LocalRuntimeStateStore) SnapshotActiveBans(profileID int, referenceNow time.Time) []CurrentStateItem {
-	if s == nil || profileID <= 0 {
-		return []CurrentStateItem{}
-	}
-	profile, ok := s.lookupProfile(profileID)
-	if !ok {
-		return []CurrentStateItem{}
-	}
-	profile.mu.RLock()
-	states := make([]*localRuntimeConnectionState, 0, len(profile.connections))
-	for _, state := range profile.connections {
-		if state != nil {
-			states = append(states, state)
-		}
-	}
-	profile.mu.RUnlock()
-
-	nowAt := referenceNow.UTC()
-	items := make([]CurrentStateItem, 0, len(states))
-	for _, state := range states {
-		state.mu.Lock()
-		item := currentStateItemFromLocalStateLocked(state, nowAt)
-		state.mu.Unlock()
-		if (item.BannedUntilAt != nil && item.BannedUntilAt.After(nowAt)) || strings.EqualFold(strings.TrimSpace(item.BanMode), "until_reset") {
-			items = append(items, item)
-		}
-	}
-	sort.Slice(items, func(left, right int) bool {
-		return items[left].ConnectionID < items[right].ConnectionID
-	})
-	return items
+	return state.refreshedCopyLocked(time.Now().UTC()).state, true
 }
 
 func (s *LocalRuntimeStateStore) TryBeginConnectionAttempt(input RuntimeConnectionAttemptInput) RuntimeConnectionAttemptDecision {
@@ -199,8 +140,11 @@ func (s *LocalRuntimeStateStore) TryBeginConnectionAttempt(input RuntimeConnecti
 		}
 	}
 	snapshot := state.snapshotLocked()
-	if !snapshot.IsEligible(nowAt) {
+	if snapshot.isBanned(nowAt) {
 		return RuntimeConnectionAttemptDecision{Skipped: true}
+	}
+	if !input.AllowRetryWait && !snapshot.IsEligible(nowAt) {
+		return RuntimeConnectionAttemptDecision{Skipped: true, DeferredForRetryWait: true}
 	}
 	if reason := state.admissionRejectionReasonLocked(input.Admission, input.Policy, input.IsStreaming, nowAt); reason != "" {
 		admissionState := state.snapshotLocked()

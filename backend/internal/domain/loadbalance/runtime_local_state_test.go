@@ -184,29 +184,75 @@ func TestRuntimeLocalRetryCycleAndBanTransitions(t *testing.T) {
 	}
 }
 
-func TestSnapshotActiveBansDoesNotConsumeExpiredTemporaryBan(t *testing.T) {
-	store := NewLocalRuntimeStateStore()
+func TestSnapshotReadsDoNotConsumeExpiredTemporaryBan(t *testing.T) {
 	nowAt := time.Date(2026, time.April, 25, 12, 0, 0, 0, time.UTC)
 	bannedUntil := nowAt.Add(-time.Millisecond)
-	store.SeedConnectionState(1, 20, 200, RuntimeConnectionState{
-		ConnectionID:            200,
-		BanMode:                 "temporary",
-		BannedUntilAt:           &bannedUntil,
-		CycleRetryAttempts:      2,
-		CumulativeRetryAttempts: 5,
-		LastRetryDelayMS:        1000,
-		LastFailureKind:         stringPointer(runtimeFailureKindConnectError),
-	}, nowAt.Add(-time.Hour), nowAt.Add(-time.Minute))
+	expiredBan := RuntimeConnectionState{ConnectionID: 200, BanMode: "temporary", BannedUntilAt: &bannedUntil, CycleRetryAttempts: 2, CumulativeRetryAttempts: 5, LastRetryDelayMS: 1000, LastFailureKind: stringPointer(runtimeFailureKindConnectError)}
+	attempt := RuntimeConnectionAttemptInput{ProfileID: 1, ModelConfigID: 20, ConnectionID: 200, Policy: runtimeAdmissionPolicy{RespectQPSLimit: true, RespectInFlightLimits: true}, ObservedAt: nowAt}
+	tests := []struct {
+		name string
+		read func(store *LocalRuntimeStateStore) (lifted bool, got any)
+	}{
+		{name: "connection observations", read: func(store *LocalRuntimeStateStore) (bool, any) {
+			observed := store.SnapshotConnectionObservations(1, []RuntimeConnectionRef{{ModelConfigID: 20, ConnectionID: 200}}, nowAt)[200].State
+			return observed.BanMode == "off" && observed.BannedUntilAt == nil, observed
+		}},
+		{name: "model current state", read: func(store *LocalRuntimeStateStore) (bool, any) {
+			items := store.SnapshotCurrentState(1, 20, []int{200}, nowAt)
+			return len(items) == 1 && items[0].State == "available" && items[0].BanMode == "off" && items[0].BannedUntilAt == nil, items
+		}},
+		{name: "connection state", read: func(store *LocalRuntimeStateStore) (bool, any) {
+			state, _ := store.SnapshotConnectionState(1, 200)
+			return state.BanMode == "off" && state.BannedUntilAt == nil, state
+		}},
+		{name: "active bans", read: func(store *LocalRuntimeStateStore) (bool, any) {
+			bans := store.SnapshotActiveBans(1, nowAt)
+			return len(bans) == 0, bans
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			store := NewLocalRuntimeStateStore()
+			store.SeedConnectionState(1, 20, 200, expiredBan, nowAt.Add(-time.Hour), nowAt.Add(-time.Minute))
+			if lifted, got := test.read(store); !lifted {
+				t.Fatalf("expected the read to show the expired ban as lifted, got %+v", got)
+			}
+			first := store.TryBeginConnectionAttempt(attempt)
+			if first.UnbannedRecord == nil || first.UnbannedRecord.BanMode != "off" || first.UnbannedRecord.BannedUntilAt != nil {
+				t.Fatalf("expected the next attempt to report the ban lift, got %+v", first)
+			}
+			if second := store.TryBeginConnectionAttempt(attempt); second.UnbannedRecord != nil {
+				t.Fatalf("expected the ban lift to be reported once, got %+v", *second.UnbannedRecord)
+			}
+		})
+	}
+}
 
-	if activeBans := store.SnapshotActiveBans(1, nowAt); len(activeBans) != 0 {
-		t.Fatalf("expected expired temporary ban to be hidden from active incidents, got %+v", activeBans)
+func TestRuntimeAttemptAdmitsRetryWaitOnlyAsLastResort(t *testing.T) {
+	nowAt := time.Date(2026, time.April, 25, 12, 0, 0, 0, time.UTC)
+	retryAt := nowAt.Add(time.Minute)
+	retryWait := RuntimeConnectionState{ConnectionID: 200, BanMode: "off", NextRetryAt: &retryAt, CycleRetryAttempts: 1, CumulativeRetryAttempts: 1}
+	banned := RuntimeConnectionState{ConnectionID: 200, BanMode: "until_reset", NextRetryAt: &retryAt, CycleRetryAttempts: 2, CumulativeRetryAttempts: 2}
+	tests := []struct {
+		name           string
+		state          RuntimeConnectionState
+		allowRetryWait bool
+		wantSkipped    bool
+		wantDeferred   bool
+	}{
+		{name: "retry wait defers on the first pass", state: retryWait, wantSkipped: true, wantDeferred: true},
+		{name: "retry wait admits on the last-resort pass", state: retryWait, allowRetryWait: true},
+		{name: "ban skips even on the last-resort pass", state: banned, allowRetryWait: true, wantSkipped: true},
 	}
-	decision := store.TryBeginConnectionAttempt(RuntimeConnectionAttemptInput{ProfileID: 1, ModelConfigID: 20, ConnectionID: 200, Policy: runtimeAdmissionPolicy{RespectQPSLimit: true, RespectInFlightLimits: true}, ObservedAt: nowAt})
-	if decision.UnbannedRecord == nil {
-		t.Fatalf("expected next runtime attempt to emit unbanned record after snapshot, got %+v", decision)
-	}
-	if decision.UnbannedRecord.BanMode != "off" || decision.UnbannedRecord.BannedUntilAt != nil {
-		t.Fatalf("expected unbanned record to clear temporary ban, got %+v", *decision.UnbannedRecord)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			store := NewLocalRuntimeStateStore()
+			store.SeedConnectionState(1, 20, 200, test.state, nowAt.Add(-time.Hour), nowAt.Add(-time.Minute))
+			decision := store.TryBeginConnectionAttempt(RuntimeConnectionAttemptInput{ProfileID: 1, ModelConfigID: 20, ConnectionID: 200, Policy: runtimeAdmissionPolicy{RespectQPSLimit: true, RespectInFlightLimits: true}, ObservedAt: nowAt, AllowRetryWait: test.allowRetryWait})
+			if decision.Skipped != test.wantSkipped || decision.DeferredForRetryWait != test.wantDeferred || decision.AdmissionReason != "" {
+				t.Fatalf("expected skipped=%t deferred=%t, got %+v", test.wantSkipped, test.wantDeferred, decision)
+			}
+		})
 	}
 }
 

@@ -21,6 +21,7 @@ type executionOutcome struct {
 	Attempt                   executionAttempt
 	Launched                  bool
 	Skipped                   bool
+	RetryWaitDeferred         bool
 	Err                       error
 	AdmissionReason           string
 	AdmissionState            *loadbalance.RuntimeConnectionState
@@ -61,7 +62,7 @@ func (body *runtimeAttemptLeaseBody) releaseLease() {
 	body.releaseOnce.Do(body.release)
 }
 
-func (s *Service) executeSingleAttempt(ctx context.Context, method string, plan requestPlan, requestQuery string, terminalAttempt runtimeTerminalAttempt, bodySource *runtimeRequestBodySource, lifecycle runtimeAttemptLifecycle) executionOutcome {
+func (s *Service) executeSingleAttempt(ctx context.Context, method string, plan requestPlan, requestQuery string, terminalAttempt runtimeTerminalAttempt, bodySource *runtimeRequestBodySource, lifecycle runtimeAttemptLifecycle, allowRetryWait bool) executionOutcome {
 	connection := terminalAttempt.Connection
 	stripBodyDependentHeaders := connection.CustomRequestParameters != nil && !connection.CustomRequestParameters.IsEmpty()
 	headers, err := s.buildUpstreamHeaders(connection, plan.APIFamily, plan.ClientHeaders, plan.BlocklistRules, stripBodyDependentHeaders)
@@ -82,12 +83,13 @@ func (s *Service) executeSingleAttempt(ctx context.Context, method string, plan 
 			MaxInFlightNonStream: connection.MaxInFlightNonStream,
 			MaxInFlightStream:    connection.MaxInFlightStream,
 		},
-		Policy:      terminalAttempt.Strategy.AdmissionPolicy(),
-		IsStreaming: plan.IsStreamingRequest,
-		ObservedAt:  s.nowUTC(),
+		Policy:         terminalAttempt.Strategy.AdmissionPolicy(),
+		IsStreaming:    plan.IsStreamingRequest,
+		ObservedAt:     s.nowUTC(),
+		AllowRetryWait: allowRetryWait,
 	})
 	if decision.Skipped {
-		return executionOutcome{TerminalAttempt: terminalAttempt, Connection: connection, Skipped: true, UnbannedRecord: decision.UnbannedRecord}
+		return executionOutcome{TerminalAttempt: terminalAttempt, Connection: connection, Skipped: true, RetryWaitDeferred: decision.DeferredForRetryWait, UnbannedRecord: decision.UnbannedRecord}
 	}
 	if decision.AdmissionReason != "" {
 		return executionOutcome{TerminalAttempt: terminalAttempt, Connection: connection, AdmissionReason: decision.AdmissionReason, AdmissionState: decision.AdmissionState, UnbannedRecord: decision.UnbannedRecord}

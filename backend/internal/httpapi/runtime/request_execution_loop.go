@@ -8,12 +8,27 @@ import (
 	"github.com/coachpo/prism/backend/internal/domain/safediag"
 )
 
+// plannedLaunch is one pass over a terminal attempt. A target that is only
+// waiting out a retry delay is deferred behind every other candidate and then
+// tried as a last resort, the same rule the planner applies when it keeps such
+// targets (loadbalance.FilterEligibleConnectionIDs): a retry delay lowers a
+// target's priority, while a ban excludes it.
+type plannedLaunch struct {
+	index      int
+	lastResort bool
+}
+
 func (s *Service) executeRequest(ctx context.Context, method string, plan requestPlan, requestQuery string, bodySource *runtimeRequestBodySource) (executionResult, error) {
 	state := newRequestExecutionState(plan)
 	limits := requestExecutionLimitsForPlan(plan)
 	terminalAttempts := plan.orderedTerminalAttempts()
+	launches := make([]plannedLaunch, len(terminalAttempts), 2*len(terminalAttempts))
+	for index := range terminalAttempts {
+		launches[index] = plannedLaunch{index: index}
+	}
 
-	for index := 0; index < len(terminalAttempts); index++ {
+	for cursor := 0; cursor < len(launches); cursor++ {
+		index := launches[cursor].index
 		// Launch safety bound (Requests SPEC §4.6): at most 64 launched
 		// upstream attempts per ingress. The executor checks before the next
 		// launch and terminates with gateway 503 + typed
@@ -29,7 +44,7 @@ func (s *Service) executeRequest(ctx context.Context, method string, plan reques
 		if state.launchedAttempts >= MaxLaunchedUpstreamAttempts {
 			return state.attemptBudgetExhaustedResult(plan)
 		}
-		if limits.shouldHedge(plan, state, index) {
+		if !launches[cursor].lastResort && limits.shouldHedge(plan, state, index) {
 			hedged, err := s.executeHedgedRequest(ctx, method, plan, requestQuery, index, limits.HedgePolicy, bodySource, &state)
 			if err != nil {
 				return executionResult{}, err
@@ -38,13 +53,18 @@ func (s *Service) executeRequest(ctx context.Context, method string, plan reques
 			if hedged.Winner != nil {
 				return s.executionResultForHedgedWinner(ctx, plan, state, hedged.Winner), nil
 			}
-			index += hedged.ConsumedConnections - 1
+			cursor += hedged.ConsumedConnections - 1
 			continue
 		}
 
 		lifecycle := runtimeAttemptLifecycle{LaunchOrdinal: state.nextLaunchOrdinal, AttemptTrigger: state.nextLaunchTrigger(plan, index, terminalAttempts[index])}
-		outcome := s.executeSingleAttempt(ctx, method, plan, requestQuery, terminalAttempts[index], bodySource, lifecycle)
-		result, done, err := s.handleSingleExecutionOutcome(ctx, plan, &state, outcome, index, limits.MaxAttempts)
+		outcome := s.executeSingleAttempt(ctx, method, plan, requestQuery, terminalAttempts[index], bodySource, lifecycle, launches[cursor].lastResort)
+		if outcome.RetryWaitDeferred {
+			launches = append(launches, plannedLaunch{index: index, lastResort: true})
+			continue
+		}
+		hasLaterCandidate := cursor < len(launches)-1
+		result, done, err := s.handleSingleExecutionOutcome(ctx, plan, &state, outcome, hasLaterCandidate, limits.MaxAttempts)
 		if err != nil {
 			return executionResult{}, err
 		}
@@ -63,7 +83,7 @@ func (s *Service) executionResultForHedgedWinner(ctx context.Context, plan reque
 	return state.result(plan, *winner)
 }
 
-func (s *Service) handleSingleExecutionOutcome(ctx context.Context, plan requestPlan, state *requestExecutionState, outcome executionOutcome, index int, maxAttempts int) (executionResult, bool, error) {
+func (s *Service) handleSingleExecutionOutcome(ctx context.Context, plan requestPlan, state *requestExecutionState, outcome executionOutcome, hasLaterCandidate bool, maxAttempts int) (executionResult, bool, error) {
 	if outcome.FatalError != nil {
 		return executionResult{}, false, outcome.FatalError
 	}
@@ -83,7 +103,7 @@ func (s *Service) handleSingleExecutionOutcome(ctx context.Context, plan request
 	if outcome.Launched {
 		state.recordLaunchedAttempt(outcome)
 	}
-	hasNextCandidate := index < len(plan.orderedTerminalAttempts())-1 && state.launchedAttempts < maxAttempts
+	hasNextCandidate := hasLaterCandidate && state.launchedAttempts < maxAttempts
 	if outcome.Err != nil {
 		state.lastError = upstreamFailureClass(outcome.Err)
 		if outcome.Launched && !outcome.SuppressTransportFeedback {
@@ -172,7 +192,7 @@ func (s *Service) executeHedgedRequest(ctx context.Context, method string, plan 
 		inFlight++
 		launchedCandidates++
 		go func() {
-			results <- hedgedAttemptResult{Order: order, Outcome: s.executeSingleAttempt(attemptCtx, method, plan, requestQuery, terminalAttempt, bodySource, lifecycle)}
+			results <- hedgedAttemptResult{Order: order, Outcome: s.executeSingleAttempt(attemptCtx, method, plan, requestQuery, terminalAttempt, bodySource, lifecycle, false)}
 		}()
 	}
 	launchAttempt(0)

@@ -235,7 +235,7 @@ func describeEvent(eventType string, failureKind *string, cycleRetryAttempts int
 	delayLabel := formatDurationMS(lastRetryDelayMS)
 	switch eventType {
 	case "retry_scheduled":
-		return EventSummary{Event: "Retry was scheduled", Reason: fmt.Sprintf("The %s raised this retry cycle to %d attempts and the cumulative budget to %d attempts.", failureLabel, cycleRetryAttempts, cumulativeRetryAttempts), Operation: fmt.Sprintf("Prism paused this connection until the next retry window in %s.", delayLabel), Cooldown: delayLabel}
+		return EventSummary{Event: "Retry was scheduled", Reason: fmt.Sprintf("The %s raised this retry cycle to %d attempts and the cumulative budget to %d attempts.", failureLabel, cycleRetryAttempts, cumulativeRetryAttempts), Operation: fmt.Sprintf("Prism tries this connection only after every other candidate until its retry wait ends in %s.", delayLabel), Cooldown: delayLabel}
 	case "retry_exhausted":
 		return EventSummary{Event: "Retry cycle was exhausted", Reason: fmt.Sprintf("The %s exhausted the current retry cycle after %d attempts.", failureLabel, cycleRetryAttempts), Operation: fmt.Sprintf("Prism will wait %s before opening a new retry cycle for this connection.", delayLabel), Cooldown: delayLabel}
 	case "banned":
