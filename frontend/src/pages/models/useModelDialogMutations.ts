@@ -133,7 +133,7 @@ export function useModelDialogMutations({
       const validationError = validateModelFormData(formData);
 
       // 对话框开着的时候只在框内说话：toast 在框外，操作者要在三个地方
-      // 找同一条原因（DESIGN.md Status And Feedback）。
+      // 找同一条原因（docs/design.md Status And Feedback）。
       if (validationError === "api_family_required") {
         setFormError(messages.modelsData.selectApiFamily);
         return;

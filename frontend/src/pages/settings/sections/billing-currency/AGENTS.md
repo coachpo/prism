@@ -1,5 +1,5 @@
 # Currency display and migration dialogs
 
-- Delegate inventory/draft/preview/commit requests to `../../costing/currencyMigrationProtocol.ts` and post-commit refresh to `../../useCostingSettingsData.ts`. Keep server snapshot/CAS evidence intact; do not invent timestamps or send empty-string CAS values.
-- Migration displays complete role-keyed cards through `currencyMigrationCards.ts`, preserving explicit zero versus missing/pending prices. The protocol pages bounded inventory/templates; do not load an unbounded template array for the dialog.
-- Same-currency repair has an explicit repair-input step before preview. Archive is offered only when server inventory declares unused-FX cleanup available, and must not imply a currency cutover or FX authoring.
+- Use [costing protocol](../../costing/currencyMigrationProtocol.ts) and parent refresh; do not fabricate timestamps or send empty concurrency tokens.
+- Page through inventory and templates, rendering complete role cards with explicit zero, pending and missing values distinct.
+- Require repair input before same-currency preview; offer archive only on server eligibility and never present it as a cutover or FX editor.

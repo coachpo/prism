@@ -1,13 +1,13 @@
 # Management Jobs
 
-Keep profile-scoped `audit_delete` in `audit_delete.go`/`job_queries.go` separate from global `log_retention` work and the Settings job-center API in `retention_api.go`/`retention_dto.go`.
+Keep the requester profile of legacy `audit_delete` distinct from its instance-wide execution and the [global retention queue](../../../../docs/observability-api/jobs.md).
 
-- `retention_planning.go`, `retention_create.go`, and `retention_execute.go` own policy-bound claims, checkpoints, fenced physical reclaim through the retention store, and terminal publication. Handlers enqueue work; they do not delete retention rows or drop partitions inline.
-- Keep `log_retention` global (`profile_id = 0`). Automatic cutoffs are UTC-day aligned and claims bind separate policy/fence generations; automatic work waits behind manual reservations. Do not substitute `now - N*24h` or count dropped-partition rows as `rows_deleted`.
-- `retention_preflight.go` rechecks a Settings manual job's sealed `preflight_id` against the current semantic owner snapshot under dataset lock before entering the purge fence. Drift terminalizes as `preflight_stale_before_execution` without deletion/retry; recovery reuses its existing fence.
-- Freeze delete-all `purge_to_time` at the execution fence. Final publication alone advances the published visibility floor/revocation epoch; preserve checkpoint and cancel/error truth across lease expiry, restart, retry, and response loss.
-- Append-only coverage is separate from semantic policy/floor/epoch/fence/materializer state. Use `../../domain/stats/retention_source.go` for source/coverage publication and `../../domain/audit/retention_fence.go` for Audit reader/materializer fencing.
-- `retention_legacy.go` owns frozen contract-version-1 drain/supersede behavior. Keep persisted `contract_version`, `v2_exact`, `superseded_by_v2_planning`, and cursor domain separators unchanged during source refactors.
+- Queue work through handlers; execute fenced reclaim, checkpoints and publication only in the worker.
+- Use global UTC-day cutoffs with separate policy and fence generations; wait for manual reservations and exclude partition drops from row counts.
+- Revalidate sealed manual owner evidence under dataset lock before fencing; terminate drift without retry or deletion and reuse the fence on recovery.
+- Freeze delete-all at execution and publish revocation only at completion; preserve checkpoint, cancellation and error evidence across restart, retry and lost responses.
+- Separate append-only coverage from policy and fence changes using the stats retention owner and audit reader/materializer fence.
+- Preserve v1 drain and supersession, persisted `contract_version`, `v2_exact`, `superseded_by_v2_planning` and cursor domains during refactors.
 
 Run from `backend/` for local changes and the relevant PostgreSQL-backed boundary:
 

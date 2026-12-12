@@ -170,9 +170,7 @@ func (s *Service) handleLogout(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, r, s.corsSnapshot(), err)
 		return
 	}
-	// Idempotent strict 204: valid, missing, expired and revoked cookies all
-	// revoke nothing new, always send the canonical clear-cookie headers and
-	// never go through the management pre-handler.
+	// Clear cookies even when there was no refresh token left to revoke.
 	s.clearAuthCookies(w, authConfig)
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.WriteHeader(http.StatusNoContent)

@@ -1,8 +1,5 @@
 // Package modelsdev is the HTTP-neutral domain boundary for the fixed
-// official models.dev catalog. It owns the restricted catalog client
-// (HTTPS-only, same-origin redirects, bounded body, ETag/304 reuse,
-// single-flight), catalog schema validation, unique-exact offering matching,
-// and the fail-closed price-plan mapping into Prism pricing template shapes.
+// official models.dev catalog.
 //
 // Catalog data is USD per million tokens from https://models.dev/api.json and
 // stays management-only metadata: nothing in this package may participate in

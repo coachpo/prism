@@ -1,9 +1,9 @@
 # Audit Handler Guidance
 
-Job execution belongs to `../../../platform/managementjobs/`.
+Delegate job execution to [management jobs](../../../platform/managementjobs/AGENTS.md).
 
-- Keep list query parsing bounded and descending-only, rejecting unsupported filters. Resolve the SQL interval and coverage from the shared actual-coverage owner in the same repeatable-read transaction.
-- Preserve the request-time audit-capture check when a lookup is tied to a request log. Missing capture is distinct from an empty audit result.
-- Raw-body downloads serve the exact stored byte prefix with safe attachment and private/no-store headers; do not reinterpret or reconstruct the payload.
-- Global retention-job queries require `scope=global` and `type=log_retention` together. Keep their signed evidence paging distinct from ordinary profile job reads.
-- Job creation and retention policy changes stay in `../settings/`; cancellation here delegates to the platform job state machine.
+- Enforce [bounded descending audit reads](../../../../../docs/observability-api/audit-logs.md) and resolve coverage with rows in the same repeatable-read transaction.
+- Check request-time audit policy on linked lookups instead of treating disabled capture as an empty page.
+- Serve only the stored byte prefix as a protected, non-cacheable attachment without decoding it.
+- Require both [global retention qualifiers](../../../../../docs/observability-api/jobs.md), keeping signed evidence pages separate from profile jobs.
+- Leave policy and enqueueing to settings; delegate cancellation to the platform state machine.

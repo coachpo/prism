@@ -1,6 +1,6 @@
 # Contributing to the Dashboard
 
-Use the [shared rules](../CONTRIBUTING.md), [frontend architecture](ARCHITECTURE.md), and [design system](DESIGN.md).
+Use the [shared rules](../CONTRIBUTING.md), [frontend architecture](ARCHITECTURE.md), and [design system](docs/design.md).
 
 ## Local Run
 
@@ -16,7 +16,7 @@ Use the Node.js and pnpm versions in [package.json](package.json). From `fronten
 
 ## Tests, Checks, and Build
 
-Choose the owning layer using [frontend test rules](tests/AGENTS.md). CI runs the same tool entry points from `frontend/`:
+Choose the owning layer using [frontend test rules](tests/AGENTS.md). For [Requests acceptance](docs/requests-e2e.md), keep the browser on local fixtures. CI runs the same tool entry points from `frontend/`:
 
 ```bash
 pnpm exec vitest run
@@ -27,4 +27,4 @@ pnpm exec playwright install chromium --with-deps
 pnpm run test:e2e
 ```
 
-To type-check without bundling, run `pnpm exec tsc -b`; the root TypeScript config only contains project references, so `tsc --noEmit -p tsconfig.json` does not check the app. A Node seam is not a type check. The separate [closed-loop Playwright harness](tests/e2e/AGENTS.md) uses local fixtures and a pinned local image. It does not replace live client export checks.
+For a type check without bundling run `pnpm exec tsc -b`; a root-only `tsc --noEmit` does not follow all project references. Node seams do not replace type checks. Run `pnpm run test:lib` after changing documented color pairs or their CSS/TypeScript definitions. The separate [closed-loop runner](scripts/run-playwright-closed-loop.mjs) rejects the locked Vite version; use the standard local Playwright command above, not a bypass of the runner’s version or image checks.

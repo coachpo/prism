@@ -1,4 +1,4 @@
-// C5 regression: the retention job center is a static browser-side snapshot —
+// The retention job center presents a static snapshot:
 // no background polling, explicit refresh, and post-mutation calibration that
 // serially re-reads every loaded page with fresh cursors before swapping
 // atomically (all-or-nothing).

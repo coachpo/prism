@@ -1,4 +1,4 @@
-// C6 regression: per-key usage reads expose honest background-refresh states —
+// Per-key usage reads expose honest background-refresh states —
 // a first read has no cached value (Skeleton), while a re-read over a cached
 // value keeps the number and reports refreshing instead of blanking.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

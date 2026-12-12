@@ -1,4 +1,4 @@
-// Auth endpoint exemption matcher (SPEC §5.1): the listed paths are
+// Auth bootstrap and mutation paths are
 // permanently exempt from the generic 401 refresh interception and are
 // handled by their own auth bootstrap/mutation flows. The operation-status
 // entry is an exact method+path match, never a string prefix.

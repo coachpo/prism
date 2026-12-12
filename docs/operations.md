@@ -4,13 +4,15 @@
 >
 > **适用路径**：`start.sh`、`release.sh`、`Dockerfile`、`docker-compose.yml`、`docker/**`、`scripts/operations/**`
 
-Use the [README quick start](../README.md#quick-start) for first startup. [Deployed instances](#deployed-instances) contains dated deployment observations. The [data policy](../CONTRIBUTING.md#retained-data-and-compatibility-policy) governs retained PostgreSQL and bootstrap state.
+Use the [quick start](../README.md#quick-start) for a new installation. Apply the [retained-data policy](../CONTRIBUTING.md#retained-data-and-compatibility-policy) before changing an existing one.
 
 ## Local Tooling and Build Workflow
 
-Use [the root launcher](../start.sh) for development. Shell variables override the root `.env`. The launcher validates the selected bootstrap file before reclaiming ports, starts PostgreSQL on `15432` and Vite in full mode on `5173`, and follows the bootstrap backend port. Full mode routes browser calls, including health, through the same-origin Vite proxy.
+For development only, [start.sh](../start.sh) loads the root `.env` without overriding shell values. Use an isolated `PRISM_DATABASE_COMPOSE_PROJECT`: the launcher takes down its selected Compose project before starting PostgreSQL. Never select a retained installation.
 
-The [Dockerfile](../Dockerfile) packages one app image; [Compose](../docker-compose.yml) runs PostgreSQL separately. Keep the bootstrap directory writable by UID/GID `1000:1000` and private. If you change the bootstrap `server.port`, set Nginx's `PRISM_BACKEND_UPSTREAM_PORT` to match before starting the container; Nginx does not read the bootstrap file. Nginx passes the browser's `Host` header, port included, to the backend so dashboard writes pass the management same-origin check; a reverse proxy in front of the container must forward the original `Host` unchanged, or the dashboard origin must be added to `http.corsAllowedOrigins`. Nginx allows up to 24 hours between upstream reads on `/v1` and `/v1beta`, so long provider calls are not cut off; other proxied routes keep a 360-second read timeout. Stopping the container stops Nginx gracefully, so requests already in flight are not dropped at once and can finish while the backend drains them during its bounded shutdown. [Release conventions](../CONTRIBUTING.md#releases) cover the image name and tag behavior. Untagged image cleanup relies on the current single-platform manifest without provenance or SBOM manifests.
+The [app image](../Dockerfile) needs external PostgreSQL; [Compose](../docker-compose.yml) supplies a separate database. Keep the bootstrap directory private and writable by UID/GID `1000:1000`. Match `PRISM_BACKEND_UPSTREAM_PORT` to `server.port` before startup; Nginx does not read the bootstrap file. [Image cleanup](../.github/workflows/cleanup.yml) relies on a single-platform manifest without provenance or SBOM manifests.
+
+Forward the browser's original `Host`, including its port, through any reverse proxy or allow the dashboard origin in `http.corsAllowedOrigins`. Otherwise the management write guard can reject same-site actions. [Nginx](../docker/nginx.conf.template) permits longer idle intervals between runtime reads than management reads. A [graceful stop](../docker/entrypoint.sh) allows in-flight work to finish only within the available drain time.
 
 ## Startup Config File
 
@@ -18,34 +20,21 @@ The plaintext file selected by `PRISM_CONFIG_PATH` is the authoritative startup 
 
 Unknown fields and retired encrypted bootstrap shapes fail startup; `runtime.transport` receives a specific migration error. Startup only auto-reseeds a stale file rejected because of the retired `docsEnabled` field; this is **a file replacement**, not an in-place field deletion. For retained installations, inspect and correct stale configuration before starting and keep the verified original with the matching database backup. Legacy mail, exporter telemetry, state transfer and other accepted legacy options are parse-only; they do not reactivate retired services. The v1 encryption key is preserve-only, and safe bootstrap snapshots never return secret values.
 
-## Configuration Persistence
-
-PostgreSQL owns models, endpoints, policies, operator settings and retained history. Checked-in migrations run at startup. The independent bootstrap file owns process settings and must accompany the database backup.
-
 ## Deployment Inspection
 
-Run `docker compose ps` from the directory and Compose project used to start the instance. Check both `prism` and `postgres`, then request `/health` through the actual published app port (default `8080`). The app response reports liveness and completed startup. Check PostgreSQL separately through its Compose health check. The app health response does not exercise a provider or run a new database query. Check startup logs with `docker compose logs --tail 100 prism` when the service is unhealthy or a schema or config gate fails.
+Use `docker compose ps` with the target’s actual project and Compose file. Check the app and PostgreSQL separately, then request `/health` through the published app port. The response proves completed startup, not a fresh database query or provider availability. Inspect the app’s startup logs locally for schema or configuration rejection; redact sensitive output.
 
 Record the actual app image identity and the latest applied entry in `prism_schema_migrations` when comparing a target instance with its expected version. Keep credentials and plaintext bootstrap files out of diagnostic output. Start with the [priority and routing diagnosis](#diagnose-routing-and-observability) for routing availability, management overload, scheduler lag, or gaps in retained history.
 
 ## Deployed Instances
 
-Historical observations carried forward from the prior deployment record; the live state is not verified by this repository. Both instances were reported deployed and verified on 2026-09-25 at 00:57 UTC through the `capy` SSH adapter, selected Docker/Compose fields, PostgreSQL metadata, and the health, Requests, `/v1/models`, and loadbalance strategy list and preview APIs:
-
-| Instance | Dashboard | App / PostgreSQL health | App version | Latest migration |
-| --- | --- | --- | --- | --- |
-| `prism-a` | [Observe A](http://192.168.1.222:8087/observe?tab=overview&metric=requests&scope=ingress&group_by=none&interval=auto) | healthy / healthy | 1.1.21 | `000035_request_scoped_reroute` |
-| `prism-b` | [Observe B](http://192.168.1.222:8088/observe?tab=overview&metric=requests&scope=ingress&group_by=none&interval=auto) | healthy / healthy | 1.1.21 | `000035_request_scoped_reroute` |
-
-Both run PostgreSQL 16.15 and the same app image, `ghcr.io/coachpo/prism:v1.1.21@sha256:5a33dc570a0aad6b5b8711b5bf83fdd29de15159c3f2762c9be01a0114c7c6c8`, pinned in each instance's Compose env file, with independent databases and bind-mounted plaintext bootstrap files. Only the app containers were recreated; PostgreSQL kept running. Both app restart counters were zero at observation. Quiesced PostgreSQL and matching bootstrap backups were verified before each update; schema history, entity counts, and config hashes were preserved. Each instance passed a 300-second observation with 30 samples. No real-provider smoke was performed. Migration `000035_request_scoped_reroute` was applied by v1.1.18, deployed earlier that day and superseded by v1.1.20 and then v1.1.21; each upgrade kept the preceding schema history as a prefix. Tags `v1.1.16` and `v1.1.19` have no published image and were never deployed.
-
-The repository supports the root Compose app-plus-PostgreSQL bundle, the single app image with an external PostgreSQL, and the local `start.sh` launcher. The [README](../README.md#quick-start) owns ordinary startup; [Local Tooling and Build Workflow](#local-tooling-and-build-workflow) owns the packaging model.
+Treat `prism-a` and `prism-b` as retained production installations. Each has its own PostgreSQL database and persistent bootstrap storage. Verify the selected Compose project, mounts and published ports before acting; a package name is not a Compose project ID. The root Compose defaults do not identify the live database or image digest. See [deployment acceptance](deployment-e2e.md) for historical evidence.
 
 ## Back Up, Upgrade, and Recover
 
 Back up the database with `pg_dump` and copy the matching plaintext `config.json` from the selected `PRISM_CONFIG_PATH`. For retained instances, quiesce Prism while leaving PostgreSQL available so the pair represents the same state. Keep the config and dump private. Verify the backup by restoring the database to a disposable PostgreSQL instance and checking it with the matching bootstrap configuration, using an isolated database URL for the rehearsal. Keep the original config copy with the dump.
 
-Use the [release and image convention](../CONTRIBUTING.md#releases) to identify the versioned image. The [changelog](../CHANGELOG.md) records tags, including versions known to have no app image. For an existing instance, record the exact current image before replacing it, retain its volumes, and compare the expected migration sequence against the instance's state and the [startup migration boundaries](data-model.md#startup-migrations-and-retained-state). Check app and database health, migration history, and the affected behavior after replacement. The `000023_pricing_template_kind_cards` migration refuses retained legacy pricing or currency-migration rows. See the [retained-data policy](../CONTRIBUTING.md#retained-data-and-compatibility-policy) before any rebuild.
+Use the [release and image convention](../CONTRIBUTING.md#releases) to identify the versioned image. Verify its availability independently of the Git tag. Before replacement, record the exact current image, retain volumes and compare the migration history with [startup boundaries](data-model.md#startup-migrations-and-retained-state). Check both services, migration history and affected behavior afterwards. Follow the [retained-data policy](../CONTRIBUTING.md#retained-data-and-compatibility-policy) before any rebuild.
 
 An older image may reject a newer database schema. For recovery across an incompatible upgrade, rehearse the previous image against the verified backup pair before switching the instance back. The repository's current Compose and release helpers do not provide an automated backup, restore, or rollout command.
 
@@ -72,9 +61,6 @@ SQL SHA-256: d4afecb631dc70fa974d96cf0a877958ee3187c64675092260c6729b0fd396d0
 
 The canonical disposable acceptance test is
 `backend/tests/integration/direct_request_entry_reclassification_plan_test.go`.
-It requires this runbook, the SQL, and the Go test to be visible to
-`git ls-files`, verifies the SQL hash above, and requires `CONTRIBUTING.md` to
-describe the bundle as shipped rather than ignored or unshipped.
 
 ### Accepted identity set
 
@@ -142,7 +128,7 @@ dimensions, edge uniqueness and enabled state, dense affected-parent positions,
 prospective acyclicity, and the three enabled Flash logical/upstream identities.
 Any mismatch aborts the serializable transaction with zero persistent writes.
 
-The application’s HTTP middleware is normally the sole generation writer.
+The live management path normally advances route generations.
 Because this is a quiesced offline batch, the SQL performs the equivalent four
 planning-generation bumps and one route-witness-generation bump in the same
 transaction, but only when at least one model bit or edge actually changes.
@@ -167,8 +153,8 @@ unexpected row.
 
 ### Reclassification apply
 
-After the backup is verified and Prism is stopped, substitute the exact
-database name shown by `SELECT current_database()`:
+After verifying the backup and stopping Prism, set `EXPECTED_DATABASE` to
+the exact approved name, cross-checked against `SELECT current_database()`:
 
 ```bash
 psql "$DATABASE_URL" \
@@ -176,17 +162,14 @@ psql "$DATABASE_URL" \
   -v apply_token=APPLY_DIRECT_ENTRY_RECLASSIFICATION_V1 \
   -v backup_token=BACKUP_VERIFIED \
   -v quiesce_token=PRISM_STOPPED \
-  -v expected_database=prism \
+  -v "expected_database=${EXPECTED_DATABASE:?confirm the target database}" \
   -f scripts/operations/direct-request-entry-reclassification.sql
 ```
 
 The transaction updates only mismatched qualification bits and inserts only
 missing approved edges. It then proves `is_enabled` and every pre-existing
 target row stayed unchanged, proves the exact qualification/edge postcondition,
-bumps generations if and only if business rows changed, and commits. The final
-summary is instance-dependent: it reports one `model_qualification` row for
-each bit that actually changes and one `model_target_append` row for each
-missing edge. Use the preview for the target instance to establish which of the four edges already exist.
+bumps generations if and only if business rows changed, and commits.
 
 ### Reclassification post-commit verification
 
@@ -207,35 +190,19 @@ missing edge. Use the preview for the target instance to establish which of the 
    `deepseek/deepseek-v4-flash-0731`.
 7. Do not send a real provider request merely to validate this migration.
 
-Save preview/apply/no-op output and before/after inventory checks under
-the task's `.agent-work/<task-slug>/evidence/` directory. If any postcondition fails, leave Prism stopped and use
-the verified backup/restore procedure; do not improvise another SQL repair.
+Retain the preview, apply, no-op and before/after evidence without credentials.
+If any postcondition fails, keep Prism offline and use the authorized
+[backup and restore procedure](#back-up-upgrade-and-recover) instead of ad hoc SQL.
 
-### Disposable acceptance runner
-
-The canonical Go test executes these exact SQL bytes through `psql` against the
-integration suite's shared disposable PostgreSQL and real migrated template. It
-uses `psql` inside the harness container by default, falling back to the host
-client only for an explicitly external harness without a container name. It
-never reads the home-LAN database or opens port 8088. Its 19 table-driven
-scenarios verify source binding plus preview, existing-edge and missing-edge
-success, a true second-apply no-op, and every precondition, inventory,
-compatibility, edge-state, position, cycle, and DeepSeek-identity failure with
-byte-equivalent business and generation snapshots:
-
-```bash
-cd backend
-go test -timeout 30m ./tests/integration \
-  -run '^TestDirectRequestEntryReclassificationPlan$' -count=1
-```
-
-Retain acceptance output under the task's `.agent-work/<task-slug>/evidence/` directory when an execution record is needed. This Go test is acceptance support, not a production migration command.
+See [disposable reclassification acceptance](deployment-e2e.md#direct-entry-reclassification-acceptance) for the isolated runner and its evidence. This does not authorize applying the SQL to an instance.
 
 ## Client Configuration Export Quick Guide
 
 Open **模型与服务 → 模型 → 导出客户端配置**. Pi remains the default; choose **OpenCode** for OpenCode **1.18.27**. Enter the Prism gateway origin and a provider key (`prism`, or `prism-` followed by a lowercase letter or digit and then lowercase letters, digits, `_` or `-`). Select the eligible text entries and inspect **查看资料与来源** before generating `opencode-prism.json`.
 
-OpenCode requires valid positive context and output limits. Missing or invalid limits block that model; open **补全此模型的资料** in that row to bind or correct its saved values, then return to export after the source refreshes. Enter only limits supported by reliable model facts. Export never fetches a catalog or borrows Pi metadata. Prices are included only when every reachable target has the same complete standard USD price per million tokens and the reasoning rate equals the output rate. Tiered, peak/valley, missing or conflicting prices omit the whole cost group; OpenCode's possible zero estimate does not mean the model is free.
+Pi discovery requires a catalog matching its advertised digest and compatible with Prism’s pinned client. If a [catalog check](../backend/internal/domain/pidev/client.go) fails, do not rebind from stale results. A compatible frozen binding remains usable. Retry only after checking the failure category in the [export contract](management-api/client-export.md#client-readiness-and-repair).
+
+OpenCode requires valid positive context and output limits. Missing or invalid limits block that model; open **补全此模型的资料** in that row to bind or correct its saved values, then return to export after the source refreshes. Enter only limits supported by reliable model facts. OpenCode's possible zero estimate does not mean the model is free.
 
 **不嵌入密钥** writes `env: ["PRISM_API_KEY"]` and omits `apiKey`. With OpenCode **1.18.27** on `PATH`, run from the project directory whose OpenCode configuration you want to load. Replace the key placeholder when Prism requires a proxy key, and use the absolute path to the downloaded file.
 
@@ -244,25 +211,25 @@ export PRISM_API_KEY='replace-with-your-prism-proxy-key'
 OPENCODE_CONFIG=/absolute/path/opencode-prism.json opencode
 ```
 
-Alternatively, enter a final key in the export dialog; the downloaded file then carries it explicitly. In OpenCode select `prism/<complete Prism model ID>` (for example `prism/codex/gpt-x` when that exact entry exists). A custom provider key replaces only the initial `prism` segment. Chat Completions, Responses (including `dual_native`), Anthropic Messages and Gemini use model-specific SDKs and URLs inside the same provider.
+Alternatively, enter a final key in the export dialog; the downloaded file then carries it explicitly. In OpenCode select `prism/<complete Prism model ID>` (for example `prism/codex/gpt-x` when that exact entry exists). A custom provider key replaces only the initial `prism` segment.
 
 To merge into an existing `opencode.json`, choose **复制 provider 合并片段** and paste the fragment into the singular `provider` object, preserving other provider keys. Pi's corresponding fragment belongs under plural `providers`. In Pi, repair an unready row's binding first, then explicitly select it once backend readiness is confirmed. `OPENCODE_CONFIG` participates in OpenCode's normal configuration merge; it does not isolate existing user/project settings. Use a distinct provider key and check that existing settings do not override its models, credentials or URLs. Prism never edits client files or sets a default model automatically.
 
-The [OpenCode format example](../backend/internal/domain/modelexport/testdata/opencode_prism.golden.json) contains synthetic model metadata and no real key. Generate from your own Prism models for use. Gemini IDs that cannot survive its URL path grammar are explicitly unavailable for export; complete IDs containing `/` are retained for the body-based OpenAI and Anthropic protocols. Client inference defaults are not authored reasoning adaptations: custom variants, SDK options and interleaved reasoning are outside this export.
+The [OpenCode format example](../backend/internal/domain/modelexport/testdata/opencode_prism.golden.json) contains synthetic model metadata and no real key. Generate from your own Prism models for use. Gemini IDs that cannot survive its URL path grammar are explicitly unavailable for export; complete IDs containing `/` are retained for the body-based OpenAI and Anthropic protocols.
 
 ## Everyday Investigation and Maintenance
 
 In model detail, open **检查当前可用连接 → 检查连接** to inspect current published paths and exclusion reasons. The sample does not send a request and does not promise the next target. In **请求记录**, choose ingress duration or cost ordering, open the complete chain, and select two requests for metadata and explicitly loaded capture comparison. Cost groups remain separate; absent usage or price is never treated as free.
 
-The Models page offers bounded batch limit overrides, strategy assignment and target price-template assignment. Select objects, review every difference, explicitly confirm manual replacements, and apply. A conflict requires a new preview and leaves the whole batch unchanged.
+For [batch maintenance](management-api/batch-maintenance.md), review every difference and explicitly confirm manual replacements before applying. A conflict requires a new preview and leaves the batch unchanged.
 
 Save client export combinations or request views by name and use their JSON file import/export to move to another browser. Reconcile stale or instance-specific references before restoring. These files exclude credentials and request bodies; if browser storage fails, download the file to retain the preference.
 
-On a phone, start with the request summary and enter the full investigation. Observe's **近期活动** lists retained finalized ingress requests. Automatic refresh is off by default; choose 30 or 60 seconds when needed. Background tabs pause, outstanding reads prevent overlapping refreshes, and each fragment shows its own sampling time and stale state.
+Observe's **近期活动** lists retained finalized ingress requests. Automatic refresh is off by default; choose 30 or 60 seconds when needed.
 
 ## Diagnose Routing and Observability
 
-Open **连接状态** at `/observe/routing-health`. Its Current State shows the live process. The Events timeline uses its own retained time window and reports coverage gaps. Use [priority enforcement and failure modes](priority-enforcement.md) to interpret admission responses, lane pressure, worker lag, durable telemetry, best-effort feedback, and cache-generation failures. The [backend regression commands](../backend/CONTRIBUTING.md#tests-and-build) include the priority suites for local validation.
+Open **连接状态** at `/observe/routing-health`. Its Current State shows the live process. The Events timeline uses its own retained time window and reports coverage gaps. Use [priority enforcement and failure modes](priority-enforcement.md) to interpret admission responses, lane pressure, worker lag, durable telemetry, best-effort feedback, and cache-generation failures.
 
 ## Retained History Maintenance
 
@@ -311,4 +278,4 @@ If an operator performs manual bounded deletes against the cutoff-overlapping bo
 VACUUM (ANALYZE, PROCESS_TOAST TRUE) public.request_logs_pYYYYMMDD;
 ```
 
-Routine retention does not run parent-root bulk deletes. Operator-only shrink tools such as `VACUUM FULL`, `CLUSTER`, and `pg_repack` are manual or emergency database actions. They are not automatic retention steps, and `pg_repack` is not installed in the default local `postgres:16-alpine` image.
+Routine retention does not run parent-root bulk deletes. Operator-only shrink tools such as `VACUUM FULL`, `CLUSTER`, and `pg_repack` are manual or emergency database actions.

@@ -1,19 +1,3 @@
 # Responses
 
-[Back to runtime api](../runtime-api.md)
-
-```
-POST /v1/responses
-```
-
-Request (OpenAI Responses generation format):
-
-```json
-{
-  "model": "gpt-4o",
-  "input": "Hello!",
-  "stream": false
-}
-```
-
-Response: Native attempts are proxied from an upstream Responses-capable OpenAI endpoint. Canonical operation name: `openai.responses`.
+Use native Responses input and a body-bound model. A Chat-only route cannot serve it. Preserve reported usage from `response.completed`, `response.incomplete` or `response.failed`. An incomplete outcome may still carry final usage. See the [runtime contract](../runtime-api.md).

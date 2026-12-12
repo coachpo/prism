@@ -1,10 +1,5 @@
 # Raw Body Downloads
 
-[Back to observability api](../observability-api.md)
+[Raw download](../../backend/internal/httpapi/management/audit/service.go) returns the selected stored prefix byte for byte, including NUL, invalid UTF-8 and split code points. Treat it as a sandboxed, non-cacheable attachment, never inline content. Its media type does not establish the upstream type. Truncation, byte counts and capture-end evidence are conditional; do not infer zero when a header is absent.
 
-```
-GET /api/audit/logs/{log_id}/body/request
-GET /api/audit/logs/{log_id}/body/response
-```
-
-Returns the exact stored BYTEA prefix byte-for-byte with `Content-Length`, `Content-Disposition: attachment; filename=<safe-name>`, `Content-Type: application/octet-stream`, `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store`, `Content-Security-Policy: sandbox`, and the `X-Prism-Body-Truncated`/`X-Prism-Body-Bytes-Observed`/`X-Prism-Body-Bytes-Stored`/`X-Prism-Body-Capture-End-State` headers. Invalid UTF-8, NUL, and mid-codepoint truncation round-trip byte-for-byte. The current raw-body loader does not provide original content-type evidence. Missing rows return `404`; a retained row with no stored capture returns zero bytes, disabled request-time audit returns `409`, and revoked evidence returns `410 audit_evidence_revoked`.
+An enabled retained row without that capture may return zero bytes. Distinguish a missing row (404), disabled request-time audit (409) and [revoked evidence](../../backend/internal/domain/audit/raw_body.go) (410).

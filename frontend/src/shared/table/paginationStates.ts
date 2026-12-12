@@ -1,7 +1,6 @@
 /**
- * Shared honest-state contract for every truly async paged list (SPEC:
- * frontend/DESIGN.md Honesty Contract). One small vocabulary covers all four
- * read kinds so页面级、展开行和弹窗列表 render the same states site-wide:
+ * Apply the Honesty Contract in frontend/docs/design.md to paged reads
+ * in pages, expanded rows and dialogs:
  *
  * - `initial`  first read of a list; nothing on screen yet → full skeleton.
  * - `replace`  a page turn or deep-linked cursor; the rows on screen belong to

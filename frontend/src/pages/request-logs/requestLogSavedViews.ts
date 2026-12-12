@@ -1,8 +1,5 @@
 import { readPreference, serializePreferenceFile, writePreference } from "@/lib/preferences/storage";
-// Saved request-log views (Requests SPEC §10.5/R-P2-16): versioned
-// localStorage persistence of canonical query states. A saved view stores
-// the full canonical RequestLogPageState minus transient pagination and
-// selection anchors.
+// Save only reusable query state, excluding signed context, paging and selection.
 import {
   TOKEN_BOUND_REQUEST_FILTER_DEFAULTS,
   parsePageSearch, stateToSearch,

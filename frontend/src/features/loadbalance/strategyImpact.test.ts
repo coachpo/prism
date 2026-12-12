@@ -1,4 +1,4 @@
-// C4 regression: strategy impact appends dedupe by stable model identity, so
+// Deduplicate appended strategy-impact pages by model identity so
 // overlapping cursor pages never render the same attached model twice.
 import { describe, expect, it } from "vitest";
 

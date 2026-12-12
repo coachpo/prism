@@ -1,5 +1,5 @@
 // Shared pagination honest-state contract: the four read kinds must render
-// distinct, recoverable states (DESIGN.md Honesty Contract). These tests pin
+// distinct, recoverable states (docs/design.md Honesty Contract). These tests pin
 // the transition rules every paged list composes.
 import { describe, expect, it } from "vitest";
 

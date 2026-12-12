@@ -1,7 +1,3 @@
-/**
- * Shared runtime self-test types (Proxy Key SPEC §9).
- */
-
 export type SelfTestDirectState =
   | "succeeded"
   | "http_error"

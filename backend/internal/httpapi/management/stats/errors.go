@@ -1,8 +1,6 @@
 package stats
 
-// Query failures use the typed domain envelope; transport failures use the
-// shared management response writer. This boundary keeps status and code shape
-// stable across the retained-read handlers.
+// Keep typed query failures distinct from opaque transport failures.
 
 import (
 	"errors"

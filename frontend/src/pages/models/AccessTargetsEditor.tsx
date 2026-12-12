@@ -568,7 +568,7 @@ export function AccessTargetsEditor({
                   </TableHead>
                   <TableHead>{copy.targetColumnType}</TableHead>
                   <TableHead className="sticky left-16 z-20 bg-inset shadow-[inset_-1px_0_0_0_var(--color-border)]">{copy.targetColumnName}</TableHead>
-                  {/* DESIGN.md: a column whose values come from one basis says
+                  {/* docs/design.md: a column whose values come from one basis says
                       so in the header. This column reads what each target
                       declares, never what the routing analyzer resolved. */}
                   <TableHead>

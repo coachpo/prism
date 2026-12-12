@@ -1,4 +1,4 @@
-// C5 read-surface provenance: a source-linked template must show where its
+// A source-linked template must show where its
 // prices came from, on both the row and the append-only revision history, while
 // a manually authored template shows nothing rather than a placeholder.
 import { render, screen } from "@testing-library/react";

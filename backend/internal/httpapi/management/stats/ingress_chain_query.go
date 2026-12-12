@@ -8,8 +8,7 @@ import (
 	statsdomain "github.com/coachpo/prism/backend/internal/domain/stats"
 )
 
-// parseChainQueryParams parses the canonical ingress-chain query (Requests
-// SPEC §6.1). Chain view only accepts created_at sort; row-scoped filters
+// For ingress chains, row-scoped filters
 // select the ingress cohort server-side before pagination.
 func parseChainQueryParams(r *http.Request, profileID int) (statsdomain.ChainQueryParams, error) {
 	allowed := map[string]struct{}{

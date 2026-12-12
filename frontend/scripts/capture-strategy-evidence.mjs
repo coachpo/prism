@@ -1,6 +1,5 @@
-// Evidence capture for the routing-policy config surface.
-// Starts the Vite dev server, mocks the management API, and saves viewport
-// screenshots (1680 / 1200+sidebar / 390) into artifacts/evidence/.
+// Starts Vite and writes local screenshots with mocked management responses.
+// The auth mock predates the tagged status contract.
 import { chromium } from "@playwright/test";
 import { spawn } from "node:child_process";
 import fs from "node:fs";

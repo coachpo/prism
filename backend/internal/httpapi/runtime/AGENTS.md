@@ -1,16 +1,16 @@
 # Runtime HTTP Guidance
 
-Its route-witness projection is read-only input to management diagnostics. Keep provider differences in operation request/response/stream hooks and gateway adapters, sharing the executor in `ingress.go` and `request_execution_loop.go`.
+Share one executor and put protocol differences in operation hooks and provider adapters; expose a read-only route-witness projection to management.
 
-- Reject unregistered/wrong-method operations before body reads, runtime admission, transport, and durable side effects. `GET /v1/models` remains a local OpenAI list of enabled direct entries.
-- Resolve client model ids exactly through the direct-entry index while recursive Model Targets use the all-enabled graph. Runtime uses the published snapshot, never management profile headers or session state.
-- Apply `single|fill-first|round-robin` once to the mixed Model Target/Terminal Target sequence in authored `(position, id)` order. A recursive child remains one contiguous block; changes to the authored enabled target set/order must change the round-robin set hash.
-- OpenAI text attempts require strict equality between the model mode and target capability plus native support for the ingress operation (`operation_capability_gate.go`). Never translate Chat/Responses. Image gates independently require both sides to serve the requested image operation; text capability cannot satisfy an image gate.
-- Freeze one planning clock at ingress. Gemini probe/final planning, routing schedules, and pricing-card selection reuse it even when body reading separates phases; execution admission and Ban rechecks use live time.
-- Evaluate routing schedules through `DecideAt` after the Ban filter in `planning_access_resolution.go`. Unconfigured schedules remain unrestricted. Emit schedule-only planning codes only when deduplicated exclusion evidence proves that attribution; mixed causes retain ordinary failure behavior.
-- Owner-backed runtime targets require nonblank frozen `upstream_model_id`; invalid replacement snapshots fail and retain the last-good generation, while orphan connections stay excluded. Provider body/path rewriting uses that id; routing, pricing, and resolved-model attribution retain logical model identity.
-- Apply custom request parameters as a per-attempt shallow overlay after native rewrite, then extract generation evidence from that final body. Configured candidates force replayable bodies; Gemini's nil-body probe must not overlay or reject prematurely. Preserve object, encoding, size, and invalid-snapshot rejection boundaries.
-- Keep token-count and image operations on their own parsing/usage hooks. Image audit redaction runs before persistence. Failure evidence uses bounded `../../domain/safediag/` projections, not raw upstream diagnostics.
-- `stream_output_evidence.go` owns visible-delivery measurement. Persist one verdict on the final attempt and usage event; unknown historical evidence, bursts, and insufficient samples never become a fabricated measured rate.
-- Preserve typed pricing-card selection and frozen schedule evidence. NULL price components remain missing, and schedule-unresolved pricing is ordinary missing evidence, not a poison event.
-- Keep the telemetry outbox's metadata/artifact identity, idempotent convergence, durable handoff, and joint acknowledgment intact (`telemetry_outbox.go`, `response_write_handoff.go`). Use `feedback_pipeline.go` and `runtime_side_effects.go` for their worker handoffs, and `log_partitions.go` with platform retention for partition ownership.
+- Reject registry misses and wrong methods before body reads, Terminal Target admission, transport or durable handoff; keep model discovery local.
+- Use published direct entries for exact client lookup and all enabled models for recursion.
+- Order the [mixed sequence](../../../../docs/load-balancing.md#unified-model-access-routing) once, keeping child attempts contiguous and rotation identity sensitive to enabled set and order.
+- Check native text operation and exact mode separately from image support; never translate Chat and Responses.
+- Freeze one planning instant across Gemini probes, scheduling and pricing; use live time for admission and ban rechecks.
+- Apply `DecideAt` after ban filtering; reserve [schedule-only errors](../../../../docs/runtime-api.md#routing-failures) for deduplicated exclusive evidence.
+- Exclude orphans and reject blank upstream identity on active owner-backed targets; retain the last good snapshot and rewrite only provider-facing identity.
+- For configured [overlays](../../../../docs/runtime-routing.md#custom-request-parameter-overlay), require replayable bodies and validate after native rewrite, not during the empty Gemini probe; derive evidence per final body.
+- Preserve separate image and count hooks, redact image bodies before persistence and use bounded `safediag` failure evidence.
+- Persist one measured-delivery verdict on the final attempt and usage event without estimating missing samples.
+- Preserve price-card and frozen schedule evidence; missing prices and unresolved schedules are gaps, not poison.
+- Preserve idempotent outbox metadata/artifact identity and joint acknowledgement across [handoffs](../../../../docs/priority-enforcement.md#runtime-handoffs); coordinate partition ownership with platform retention.

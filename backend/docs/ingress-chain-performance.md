@@ -1,26 +1,26 @@
 # Ingress-chain read-path benchmark
 
-CI does not run the [benchmark harness](../tests/perf/bench.sh). The correctness suites work with a handful of
-rows, and every bottleneck this harness exists to measure only appears once a
-retention window holds a realistic number of rows *and* partitions: partition
-pruning, per-page recomputation, `work_mem` spills, and the JIT compilation
-cliff are all invisible at a few thousand rows.
+> **读取时机**：更改入口链读取路径或性能测量之前。
+>
+> **适用路径**：`backend/internal/domain/stats/request_logs_chain*.go`、`backend/internal/httpapi/management/stats/ingress_chain_query.go`、`backend/tests/perf/**`
 
-Run it by hand before and after any change to the ingress-chain read path and
+CI does not run the [benchmark harness](../tests/perf/bench.sh).
+
+Run the harness by hand before and after an ingress-chain read-path change and
 keep both sets of numbers.
 
 ## Running it
 
 ```bash
 cd backend/tests/perf
-./bench.sh up      # benchmark PostgreSQL + migrations (takes ~1 min)
-./bench.sh load    # generate and load the corpus (30d x 35k takes ~10 min)
+./bench.sh up      # benchmark PostgreSQL + migrations
+./bench.sh load    # generate and load the corpus
 ./bench.sh api     # end-to-end API timings
 ./bench.sh explain # auto_explain plans for the same statements
 ./bench.sh down    # tear everything down
 ```
 
-`./bench.sh all` chains them. Size and shape are environment knobs — see the
+`./bench.sh all` runs through API timings but does not run `down`. See the
 header of `bench.sh`. A quick smoke run:
 
 ```bash
@@ -32,7 +32,7 @@ For concurrent or independent runs, set `BENCH_CONTAINER`, `BENCH_WORK_DIR`,
 `up` replaces its named container and `down` removes its work directory; do not
 point these knobs at someone else’s resources.
 
-Requirements: `docker`, `go`, `python3`, `curl`.
+Requirements: Docker, Go, Python 3, curl and GNU-compatible `date -d` on `PATH` for [API timings](../tests/perf/api_suite.sh).
 
 ## Fixture Contract
 
@@ -50,7 +50,9 @@ construction.
 surface instead of a hand-copied SQL suite: a copy drifts from the Go query
 builders as soon as either changes, and a drifted plan is worse than none.
 
-## Reference numbers
+## Historical reference measurements
+
+The WSL2 results and interpretations below are historical. The repository does not include raw samples or attest to current timings.
 
 Measured on 30 days x 35k ingresses (1,075,260 `request_logs` rows across 45
 partitions, 1,050,000 usage events), stock `shared_buffers=128MB` /
@@ -70,8 +72,6 @@ thresholds — absolute numbers depend on the host.
 | 7d + final_result filter | 633 ms | 354 ms |
 | exact ingress, no window | 63 ms | 85 ms |
 | attempts view, 7d, limit 100 | 16 ms | 15 ms |
-
-What the numbers say:
 
 - Paging is now flat. Before, page 5 cost more than page 1 because the outer
   set was re-derived from a whole-window aggregate on every page; the keyset

@@ -1,9 +1,5 @@
 package settings
 
-// This file owns the bounded, resumable currency-migration draft protocol.
-// All live routes below consume the server-side draft contract from the
-// Pricing spec; no full-list preview/commit compatibility path is mounted.
-
 import (
 	"encoding/json"
 	"fmt"

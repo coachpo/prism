@@ -1,5 +1,4 @@
 // 本文件的快照在进程启动时从 config.Settings 投影一次,之后只读。
-// R2 移除了编辑该配置文件的管理 API,也没有 file watcher——
 // 改任何生效字段都需要重启进程。不要在这里加发布/替换路径。
 package platformhttp
 

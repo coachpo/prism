@@ -1,10 +1,4 @@
-// Pi-only wire types for the managed client model-config export surface
-// (GET /api/models/exports/pi/source, POST /api/models/exports/pi/render, the
-// single-model management read GET /api/models/{id}/pi) and the persisted
-// binding surface (POST .../pi/bind, POST .../pi/search,
-// POST .../pi/refresh/{preview,commit}, PUT|DELETE .../pi/override,
-// DELETE .../pi). These mirror backend
-// internal/httpapi/management/models/{export_pi_types,export_pi_binding_types,pi_catalog_types}.go.
+// Pi export and binding use a separate wire contract from models.dev.
 // Absence is undefined, never zero. models.dev types stay in
 // `lib/types/model-catalog.ts`; the two sources are never merged into one
 // weak union.

@@ -1,4 +1,4 @@
-// DESIGN.md《Tables · Header》：sticky 表头要生效，纵横两轴必须落在同一个
+// docs/design.md《Tables · Header》：sticky 表头要生效，纵横两轴必须落在同一个
 // 滚动容器上。Table 原语自带一层 overflow-x-auto，它就是包含块 —— 把高度上限
 // 加在外面那层不会让表头黏住，只有加在 data-slot="table-container" 上才行。
 // 这三条断言就是在盯这个静默失效：滚过一屏之后表头必须还在容器顶部。

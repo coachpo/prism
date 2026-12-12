@@ -25,7 +25,7 @@ const css = readFileSync(path.join(rootDir, "src/index.css"), "utf8");
 /**
  * Executable token guard. `src/index.css` ships the values and
  * `foundation.ts` states the contract; this fails when they drift or when a
- * color misses its contrast floor. DESIGN.md: "Never approve a color by eye."
+ * color misses its contrast floor. docs/design.md: "Never approve a color by eye."
  */
 
 function blockFor(selector) {
@@ -172,12 +172,12 @@ test("every runtime tier carries a distinct shape marker", () => {
 });
 
 /**
- * DESIGN.md prints the same hex values in its token tables. They drifted once
+ * docs/design.md prints the same hex values in its token tables. They drifted once
  * already — a contrast fix updated the measured table and left the token table
  * on the old values — so the document is checked against the contract too.
  */
-test("DESIGN.md token tables carry the contracted hex values", () => {
-  const design = readFileSync(path.join(rootDir, "DESIGN.md"), "utf8");
+test("docs/design.md token tables carry the contracted hex values", () => {
+  const design = readFileSync(path.join(rootDir, "docs", "design.md"), "utf8");
   const byName = new Map(operatorColorTokens.map((token) => [token.name, token]));
   const drift = [];
   for (const line of design.split("\n")) {
@@ -197,7 +197,7 @@ test("DESIGN.md token tables carry the contracted hex values", () => {
   // silently stop checking anything.
   assert.ok(
     design.includes("| `healthy` |") && design.includes("| `panel` |"),
-    "DESIGN.md no longer has the token tables this test reads",
+    "docs/design.md no longer has the token tables this test reads",
   );
 });
 

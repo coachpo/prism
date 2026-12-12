@@ -11,10 +11,7 @@ import { getTerminalTarget } from "@/lib/types/target-compatibility"
  * logical edges that resolve further. The projection never follows Model
  * Target rows and never infers an identity from the owning `model_id`.
  *
- * Ordering is the shared runtime order `(position, id)`; the backend already
- * returns rows sorted this way, but the projection sorts defensively because
- * the cell's first-two/remainder split is only honest when the order is the
- * order routing actually uses.
+ * Sort by position, then persisted ID, so a collapsed preview follows routing order.
  */
 export const EXIT_MAPPING_VISIBLE_ITEMS = 2
 
@@ -40,7 +37,7 @@ export interface ExitMappingItem {
 }
 
 export interface ExitMappingProjection {
-  /** First `EXIT_MAPPING_VISIBLE_ITEMS` rows in `(position, id)` order. */
+  /** Ordered direct rows, including a lone remainder rather than a count-only row. */
   visible: ExitMappingItem[]
   /** Direct rows beyond the visible window; the cell links them to detail. */
   remainingCount: number

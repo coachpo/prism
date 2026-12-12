@@ -1,7 +1,5 @@
 # Backend Architecture
 
-The [repository architecture](../ARCHITECTURE.md) describes the runtime and management planes as consumed by clients. This page owns backend package boundaries.
-
 | Owner | Boundary |
 | --- | --- |
 | [Entrypoint](cmd/prism-backend/main.go) and [platform](internal/platform) | Composition, bootstrap validation, migrations, admission, scheduler and shutdown. Feature or provider policy does not live here. |
@@ -19,3 +17,4 @@ A startup failure prevents serving, but migrations and upgrade steps performed b
 
 - [Backend contributor checks](CONTRIBUTING.md) select the regression surface and manage generated contracts.
 - [Ingress-chain performance](docs/ingress-chain-performance.md) describes the disposable benchmark and how to interpret it.
+- [Client export acceptance](docs/client-export-e2e.md) distinguishes Pi registration from OpenCode protocol round trips.

@@ -1,9 +1,5 @@
-// Payload view model (Requests SPEC §11.1–11.3): content-aware views.
-// - Streaming SSE: [ 消息 ] [ JSON 事件 ] [ 原始 SSE ] — the message view is
-//   an operation-aware reassembled transcript with tool cards; JSON events
-//   virtualize per-event parsed JSON; Raw SSE shows the byte-exact text.
-// - Non-stream valid JSON: [ 消息 ] [ JSON ].
-// - Invalid UTF-8 / binary / unknown text: no fabricated views.
+// Parser availability does not authorize exposing raw events or tool arguments in the UI.
+// Unsupported or binary captures must not become fabricated messages.
 import { frameSseEvents, isSseContent, type SseEvent } from "./sseFraming";
 import {
   accumulateSseEvent,

@@ -10,9 +10,7 @@ import (
 
 // advanceRouteWitnessGenerations advances the per-profile static route-witness
 // generation exactly once per route-affecting mutation transaction (the
-// invalidation middleware classifies which mutations are route-affecting). It
-// is the sole writer of route_witness_generations: no other path may bump the
-// generation, and no-op writes never advance it.
+// invalidation middleware classifies which management writes affect routes).
 func advanceRouteWitnessGenerations(ctx context.Context, tx pgx.Tx, profileIDs []int) error {
 	for _, profileID := range profileIDs {
 		if _, err := tx.Exec(

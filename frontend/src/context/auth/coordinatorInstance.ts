@@ -1,4 +1,4 @@
-// Process-local auth session coordinator singleton (SPEC §12.1): constructed
+// Construct the session coordinator
 // before the QueryClient, router and any protected client. The refresh probe
 // lives here so the coordinator never depends on the API client module.
 
@@ -66,7 +66,7 @@ function parseRetryAfterSeconds(value: string | null): number | undefined {
   return Math.max(0, Math.round((parsed.getTime() - Date.now()) / 1000));
 }
 
-// The disabled-access probe (SPEC §5.4): a fixed, queryless GET /api/models
+// The disabled-access probe: a fixed, queryless GET /api/models
 // that must pass through the same ordinary management auth middleware. A
 // legal 2xx with a strict Models list payload (even an empty list) confirms
 // open access; anything else exhausts the incident.

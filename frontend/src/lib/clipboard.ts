@@ -1,7 +1,5 @@
 // Keep the textarea + execCommand fallback for browsers that do not expose
-// navigator.clipboard.writeText. There is not a broadly supported text-only
-// fallback with meaningfully better compatibility today, so Prism keeps this
-// path to preserve copy behavior across supported environments.
+// navigator.clipboard.writeText or reject the write.
 function fallbackCopyText(text: string, container?: HTMLElement | null): boolean {
   if (typeof document === "undefined") return false;
 

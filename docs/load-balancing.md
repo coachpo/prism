@@ -1,67 +1,43 @@
 # Load Balancing and Failover
 
-Shipped behavior of unified model access routing, strategies, failover, request health, and routing schedules. Planning order and the runtime pipeline are in [runtime routing](runtime-routing.md); configuration of models and targets is in [model configuration](model-configuration.md).
+## Unified Model Access Routing
 
-## Product Behavior
+Apply each model's [strategy](management-api/load-balancing.md) once to its enabled, mixed Model and Terminal Target order. A Model Target occupies one peer slot. Resolve its child using that child's own strategy and cursor, keeping the resulting attempts contiguous **in the plan**. At execution [defer waiting targets](runtime-api.md#routing-failures) behind nonwaiting candidates, including later parent peers.
 
-### Unified Model Access Routing
+- `single` considers only the first enabled peer. A closed window on that peer can take the entire model offline.
+- `fill-first` follows authored order.
+- `round-robin` [rotates direct peers](../backend/internal/httpapi/runtime/proxy_selector_helpers.go) before eligibility checks. A changed enabled set or order starts a new cursor; an identical returning set can reuse one.
 
-- Model Target rows and Terminal Target rows are type-neutral peers of the same authored mixed order; `single`, `fill-first`, and `round-robin` run once over the enabled mixed rows, and no target type holds a hidden priority tier
-- Model-target entries must stay within the same `api_family`, cannot target themselves, and cannot introduce cycles
-- A Model Target row is an atomic parent peer: entering it recursively resolves the child model with the child's own strategy, and the child's attempts stay one contiguous block in the parent's planned sequence; at execution a Terminal Target inside its retry window is deferred behind every other candidate, including later parent peers (see [routing failures](runtime-api.md#routing-failures))
-- `model_configs.direct_request_enabled` is the only persisted client-entry qualification. It is `BOOLEAN NOT NULL DEFAULT TRUE`; it is not an `entry_only`/`outbound_only`/`both` state. A false row remains a valid enabled Model Target and may be reached recursively by a direct parent. Direct runtime requests for that ID return the existing model-not-configured `404` before side effects; `/v1/models` and client export omit it, setup readiness does not count it as a root, and proxy-key self-tests do not offer it.
-- A Terminal Target outside its routing window is skipped exactly like any other candidate-local miss: planning moves on to the next peer in effective order rather than failing the request
-- Each model owns its reusable load-balance strategy, so nested model targets evaluate strategy and Ban Policy at their own graph level
-- Model IDs are unique within frozen Default profile id `1`; retained profile attribution does not expose another selectable configuration namespace
-- Model create/edit labels this identity as “客户端模型名称”, separately from “服务提供的模型名称” for the upstream identity. When `direct_request_enabled=true` it is also the client-facing entry ID; otherwise it remains an internal logical identity. Renaming it never rewrites an existing Terminal Target's upstream identity
-- Gateway resolves the access graph before Terminal Target planning: incoming request for a public model -> final target model and Terminal Target -> upstream request
-- The upstream request's provider model identity is the selected Terminal Target's frozen, non-empty `upstream_model_id` (the entry model ID the client addressed stays the logical attribution, capability, routing and pricing identity). Runtime snapshots include only active Terminal Targets with an owner; an owner-backed active row whose identity is missing or blank rejects the replacement snapshot so hot refresh retains the last-good generation, while an orphan connection is excluded from planning
-- For Gemini API paths (for example `/v1beta/models/{model}:generateContent`), each attempt rewrites the model ID segment to that Terminal Target's frozen `upstream_model_id`
-- Gemini streaming is path-native: `/v1beta/models/{model}:streamGenerateContent` is treated as streaming even when the request body omits `stream: true`
-- Once one final target path is selected for an attempt, retries stay inside that target path's Terminal Target plan for that attempt.
+A closed or otherwise unavailable peer still occupies its rotation slot. With N peers and k consecutive closed slots, the next eligible peer gets (k+1)/N of first choices over complete rotations if availability otherwise stays fixed. Filtering first would restart rotation at window changes. For timed alternatives prefer fill-first or round-robin.
 
-### Load Balancing & Failover
+A launch is bound to the selected target path; the request can still move on to another candidate before downstream commitment.
 
-- For models with multiple reachable Terminal Targets:
-  - **Automatic failover** when an attempt returns a failover-triggering status (`401`, `403`, `408`, `422`, `429`, `500`, `502`, `503`, `504`, `529` by default) or raises connection/timeout errors
-  - **Request-scoped reroute** when an attempt returns one of the strategy's reroute status codes (`400` by default), which is how providers reject a request that one target cannot serve, such as an image sent to a text-only model. The same request moves to the next candidate. The rejecting target's retry window, retry counts, and ban state are untouched, so later requests still reach it in authored order. Reroute codes are 4xx only, never `429`, and never overlap the failure status codes; an empty set disables rerouting, and a strategy that already fails over on `400` keeps that behavior. When every candidate rejects, or no later candidate produces a response, the client receives the last rejecting upstream's original status and body rather than a gateway error. The attempt launched after a rejection records the `reroute` trigger, which the Requests chain shows apart from failover.
-  - Models attach one reusable explicit Ban Policy strategy using `single`, `fill-first`, or `round-robin` routing
-  - The three strategies act on the same enabled mixed access-target rows: `single` takes only the first enabled mixed peer, `fill-first` walks the authored mixed order, and `round-robin` rotates the direct mixed rows once per request while each child model keeps its own cursor
-  - Two consequences of combining a routing schedule with these strategies are worth stating outright. Under `round-robin`, an out-of-window row still occupies its cursor slot, so the first in-window row after a run of `k` out-of-window rows takes `(k+1)/N` of the first attempts while that run lasts; availability is unaffected because every in-window row is still tried on failure. Under `single`, only the first enabled row is ever considered, so scheduling that row takes the whole model offline outside its window — `single` and routing schedules are effectively incompatible, and a time-based configuration should use `fill-first` or `round-robin`
-  - Outbound provider requests carry no connection or timeout limits; `runtime.sideEffects.attemptTimeout` applies to scheduler-owned runtime activity handoff work, while Ban Policy owns retry windows, `cycle_retry_attempt_limit`, `ban_cumulative_retry_attempt_threshold`, `temporary` or `until_reset` bans, and failover status codes
-  - Ban Policy thresholds are inclusive: retry-cycle exhaustion uses `cycle_retry_attempts >= cycle_retry_attempt_limit`, and bans use `cumulative_retry_attempts >= ban_cumulative_retry_attempt_threshold`
-- A streaming attempt that returns `2xx` but whose first SSE event is a provider error is also rerouted to the next candidate, as long as one remains. This covers upstreams that reject a request in-band instead of with an HTTP status, such as an unsupported parameter value. Nothing reaches the client and the attempt is logged as a stream error. As with a reroute status, the target's retry window, retry counts, and ban state are untouched, and the next attempt records the `reroute` trigger. No error type is exempt, so a target that keeps answering with in-band errors, overload errors included, is still tried in authored order instead of cooling down. The last candidate's stream is passed through unchanged. See [the streaming runtime flow](runtime-routing.md#runtime-request-streaming).
-- Failover-worthy HTTP responses are governed by the attached strategy's configured failure status codes and retry-window settings
-  - Client errors outside the configured failure status set (for example `404`, or a rerouted `400` with default policies) do not force-clear existing Ban Policy state
-  - Each Terminal Target can optionally define `qps_limit`, `max_in_flight_non_stream`, and `max_in_flight_stream`; `null` means unlimited
-  - Runtime admission, Ban Policy, lease, and round-robin state is process-local and is intentionally ephemeral across process restarts; retained SQL hot-state tables are compatibility schema, not the production hot path
-- Proxy request forwarding may apply compatibility normalizations while preserving API-family-native response formats
-- Model-owned overflow replay and exact facade routing have been removed. After headers, flush, SSE, or any client-visible bytes commit downstream output, Prism does not switch upstreams for that stream.
-- Request-log materialization distinguishes actual upstream attempts from synthetic failures. Telemetry-eligible planning errors carrying `PlanningFailure` and terminal execution errors enter the scheduled activity handoff. All-transport `502` and the 64-launch safety bound preserve real launched attempts plus the finalized gateway result; zero-launch execution failures such as `admission_exhausted` produce a diagnostic row. Registry rejections, unknown/non-entry models, API-family mismatches, and malformed bodies rejected before an eligible planning/execution handoff do not create request history. Scheduled failure handoffs can be lost if their queue rejects or cannot drain; they do not have the synchronous success-response durability gate.
-- Request-log detail preserves requested public model identity, final target identity, selected Terminal Target, endpoint, operation names, and translation mode through flat fields.
-- Retry scheduling, retry exhaustion, bans, unbans, recovery, and admission-rejection transitions are persisted as `loadbalance_events` for audit and observability.
+## Load Balancing & Failover
+
+- Qualifying transport errors and configured failure statuses trigger failover and Ban Policy feedback.
+- [Reroute statuses](management-api/load-balancing.md) reject only this request on the current target. Continue without changing retry counts, bans or cooldown. If no later response supersedes it, return the last rejection with its original status and bounded body. Keep `reroute` distinct from `failover` in history.
+- Other client errors must not clear existing Ban Policy state.
+
+Qualifying HTTP failures and transport errors use the same retry-window policy on the private connection. Ban thresholds apply to cumulative retries. [Successful feedback](../backend/internal/domain/loadbalance/runtime_local_feedback.go) clears local retry and ban state.
+
+A [first SSE error](runtime-routing.md#runtime-request-streaming) can trigger request-scoped rerouting independently of HTTP status policy. Never switch upstreams after committing headers, a flush or bytes.
 
 ### Terminal Target Request Health
 
-- Manual Terminal Target test actions are removed from the management API and UI.
-- Backend request-derived stats can expose Terminal Target success-rate and routing-health read models for real runtime traffic. These are API/read-model capabilities, not a current per-target health-badge workflow.
-- Dashboard presentation of retained statistics is owned by the [frontend dashboard contract](../frontend/docs/dashboard.md). It is separate from the current-state verdict.
-- Model detail renders process-local Ban Policy runtime state for each Terminal Target: `state` (available / retry_wait / banned), next-retry or ban expiry, last success time, `last_success_response_headers_latency_ms` (latest successful attempt latency from request start to upstream response headers; a single sample, not a percentile and not TTFT), and in-flight stream/non-stream counts. An absent value is never one thing: the surface separates a failed read, a row observed only in part, a row outside the observation cohort because it does not participate in routing, a cohort cut short by paging, a target whose routing schedule has not been evaluated, and a target the process has genuinely never observed. The routing-window state is reported alongside these and is orthogonal to them: a target can be `available` by every ban measure and still be outside its window, so the two are never collapsed into one verdict. In-flight counters only advance while the matching limit is configured, so an unmetered gauge reads as absent rather than as a measured zero. These are Ban Policy observations, not probe health, success-rate or availability proof.
-- Cooldown reset (`POST /api/loadbalance/current-state/{connection_id}/reset`) clears only retry/ban cooldown fields (cycle/cumulative attempts, next-retry time, last retry delay, ban mode/expiry, last failure kind) and preserves QPS window, in-flight counts, last success facts, response-headers latency and round-robin cursors; the response returns the full post-reset state DTO and `cleared=false` when there is nothing to clear.
+Separate live Ban Policy observations, [retained success rates](observability-api/connection-success.md) and actual probes. A currently available target may be outside its routing window. The latest successful response-header latency is one sample, not TTFT or a percentile.
+
+Distinguish read failure, partial or paged evidence, nonparticipation, an unevaluated schedule and a genuinely unobserved target. An unmetered in-flight count is absent, not a measured zero.
+
+[Cooldown reset](management-api/load-balancing.md#current-state-and-reset) preserves QPS, in-flight counts, last success, header latency and rotation.
 
 ### Routing Schedule per Terminal Target
 
-- A Terminal Target may carry a routing schedule: a set of recurring weekly windows during which it is allowed to be selected. Outside every window it is not a routing candidate at all.
-- Having no schedule means no restriction. Existing Terminal Targets migrated with none, so their routing behaviour is unchanged down to the byte.
-- Each schedule carries its own IANA timezone. This is the target's routing clock and is unrelated to the reporting timezone preference in Settings, which only affects how timestamps are displayed and never changes which upstream serves traffic.
-- A window names the weekdays it opens on, a start time, and an end time. An end time earlier in the day than the start means the window continues into the next day; the weekday selection still refers to the day it opens.
-- Windows are half-open: a window ending at 18:00 does not include 18:00. Adjacent windows therefore join without overlapping and without a gap.
-- A target may carry up to 32 windows, and their union is what counts. A configuration whose windows together cover the whole week is refused: "always available" is expressed by having no schedule, not by describing one that never closes.
-- Eligibility is decided once per incoming request, at the instant planning starts, and that decision governs the whole request including every retry and failover attempt. A request already in flight is never interrupted because a window closed.
-- The window check runs after ban filtering, so a target skipped for its schedule is one that was otherwise usable, and the reopen time shown to an operator is not contradicted by a ban the operator cannot see.
-- See the [runtime planning error contract](runtime-api.md#routing-failures) for schedule-only outcomes and mixed exclusions. Unknown or invalid timezone evidence must not produce a claimed reopen time.
-- A target whose timezone cannot be resolved is excluded rather than allowed through. Routing is the act of releasing traffic, so a broken configuration must not release it at an unintended hour. The failure is confined to that one target and is reported as its own condition, distinct from being outside a window.
-- Daylight-saving transitions are handled by comparing local wall-clock time. A window loses an hour on a spring-forward day and gains one on a fall-back day, which matches what "every day from 09:00 to 18:00 local time" means to an operator.
-- Static routing diagnostics report the configured windows and whether they cover the week, never whether a window is open at this moment: diagnostics are a pure function of configuration so that one analysis generation always yields one answer. The live open/closed state is delivered separately, computed by the server, and never recomputed by the browser.
-- The model detail target list shows each target's current schedule state, and the state carries the boundary at which it stops being true so a page left open downgrades itself instead of asserting a stale verdict.
+[Weekly windows](../backend/internal/domain/terminaltarget/routing_schedule.go) use the target's IANA timezone, not display settings. Each half-open window starts on its selected weekday (Monday is bit zero). An end above 1440 continues into the next day; the mask still names the opening day. Adjacent windows meet without overlap. To allow all times omit the schedule, not an all-week union.
 
+Evaluate once at planning time after ban filtering. Skip closed targets; exclude an unresolved timezone rather than release traffic at an unintended time. Do not interrupt an in-flight request or recalculate windows during failover. See [schedule-only and mixed errors](runtime-api.md#routing-failures); unknown timezone evidence cannot establish a reopening time.
+
+Compare local wall time. Missing or repeated local minutes at clock changes affect windows that include those minutes.
+
+A window can open or close without a configuration change. Different server clocks or timezone databases can disagree at the boundary.
+
+Static diagnostics describe schedule coverage, not whether a window is open now. Use the server's live verdict only until the reported boundary. Downgrade stale evidence instead of recomputing it in the browser.

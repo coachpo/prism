@@ -1,5 +1,3 @@
-// Requests SPEC §4 default columns: pricing state is a first-class column;
-// the sheet is a wide-format (no fixed 640px) detail surface.
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, FileSearch } from "lucide-react";
 import type { ReactNode } from "react";
@@ -52,7 +50,7 @@ interface ResolvedColumn extends ColumnDef {
 
 const OVERSCAN = 10;
 
-// Column key -> backend sort_by key (Requests SPEC §9.3). Chain view
+// Column key -> backend sort_by key. Chain view
 // restricts sorting to created_at server-side; the UI only offers the
 // attempt-view sortable keys.
 const SORTABLE_COLUMN_KEYS: Record<string, string> = {

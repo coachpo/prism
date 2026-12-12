@@ -1,7 +1,6 @@
 # Frontend test ownership
 
-- `../vitest.config.ts` discovers `../src/**/*.test.{ts,tsx}` with jsdom and `../src/test/setup.ts`.
-- [lib](lib/AGENTS.md) contains Node seam contracts, discovered by `pnpm run test:lib` through `tests/lib/*.test.mjs`. Keep shared TS-loading utilities in `helpers/`.
-- [e2e](e2e/AGENTS.md) contains mocked Playwright journeys, discovered by `pnpm run test:e2e`. Browser flows must not duplicate pure API/parser/form tests or contact a real backend.
-- CI runs Vitest, Node seams, build, lint, and the Playwright journey glob. Place retained tests in those existing discovery boundaries instead of creating local-only runner roots.
-- Keep profile-header/typed-client contracts in Node seams, React lifecycle/last-good/candidate-pager behavior in Vitest, and complete navigation/mutation flows in Playwright.
+- Put React lifecycle, last-good and pager tests under [Vitest discovery](../vitest.config.ts) in `src/`.
+- Keep profile-header and typed-client contracts in [Node seams](lib/AGENTS.md) and shared loaders in `helpers/`.
+- Reserve [mocked browser journeys](e2e/AGENTS.md) for navigation and mutations, not parser duplicates or a real backend.
+- Use [CI-discovered runners](../CONTRIBUTING.md#tests-checks-and-build), not local-only test roots.

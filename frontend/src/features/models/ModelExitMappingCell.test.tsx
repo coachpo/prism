@@ -1,6 +1,6 @@
 // ModelExitMappingCell: the models-list exit-mapping cell rendering. The
 // projection logic lives in modelExitMapping.test.ts; this suite pins what the
-// operator actually sees per the DESIGN.md honesty contract: real endpoint +
+// operator actually sees per the docs/design.md honesty contract: real endpoint +
 // upstream identity for Terminal Targets, the logical id for Model Targets,
 // reasoned `—` for missing evidence, and a textual (never color-only) 未参与
 // state. Whether the upstream name matches the client name is not annotated.

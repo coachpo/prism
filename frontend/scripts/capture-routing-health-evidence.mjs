@@ -1,4 +1,4 @@
-// Evidence capture for the routing-health (Observe events tab) surface.
+// This capture follows the legacy events redirect and uses an untagged auth mock.
 import { chromium } from "@playwright/test";
 import { spawn } from "node:child_process";
 import fs from "node:fs";

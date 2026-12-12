@@ -1,5 +1,5 @@
 // Package openaimodecheck owns the read-only OpenAI text mode equality check
-// shared by the upgrade preflight entrypoint and the startup fail-fast step.
+// used by the startup gate.
 //
 // The check scans every persisted OpenAI relation in the default profile's
 // planning scope — model to model and model to Terminal Target (connections,

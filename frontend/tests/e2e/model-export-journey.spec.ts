@@ -1,5 +1,5 @@
 // Pi 绑定与 OpenCode 导出共用页面旅程；接口全部 mock。
-// 真客户端与受控上游往返由 backend/tests/runtime/opencode_* 负责。
+// See backend/docs/client-export-e2e.md for real Pi registration and OpenCode round trips.
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 

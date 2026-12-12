@@ -1,9 +1,6 @@
-// Cross-tab auth broadcast (SPEC §11): the payload carries event_id
-// (crypto.randomUUID(), never Date.now() as a unique id), origin_tab_id, a
-// per-origin increasing sequence, the non-secret session_generation_id and
-// the kind. It never carries username, token, secret or page data. Remote
-// events only execute local coordinator side effects and are never
-// re-broadcast.
+// Identify each broadcast by event, origin tab and increasing per-origin sequence.
+// Share only non-secret generations and event kind, never identity or session data.
+// Apply received events locally without rebroadcasting.
 
 import type { AuthClientEvent } from "./sessionCoordinator";
 
@@ -147,7 +144,7 @@ function randomSessionGenerationId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
 // The session generation is a non-secret random generation shared by all
-// tabs of the origin through localStorage (SPEC §11): login/bootstrap
+// tabs of the origin through localStorage: login/bootstrap
 // rotates it and every tab reads the same value, so cross-tab expiry
 // payloads can be matched against the current generation.
 const SESSION_GENERATION_STORAGE_KEY = "prism.authSessionGeneration";

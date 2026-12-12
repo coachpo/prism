@@ -1,10 +1,3 @@
 # Responses Input Tokens
 
-[Back to runtime api](../runtime-api.md)
-
-```
-POST /v1/responses/input_tokens
-```
-
-Request uses the OpenAI Responses input-token counting format, including body-bound `model` and `input`.
-Response: Proxied directly from the upstream OpenAI-compatible endpoint. Canonical operation name: `openai.responses.input_tokens`.
+Use a body-bound Responses model and input. This native adjunct needs Responses capability but does not generate a completion. Price its top-level input count without inventing output. See the [runtime contract](../runtime-api.md).

@@ -4,215 +4,72 @@
 >
 > **适用路径**：`frontend/src/pages/request-logs/**`
 
-This specification covers retained ingress and attempt investigation. Use the [Observability API](../../docs/observability-api.md) for wire fields and the [design system](../DESIGN.md) for UI patterns.
+This specification covers retained ingress and attempt investigation. Use the [Observability API](../../docs/observability-api.md) for wire fields and the [design system](design.md) for UI patterns.
 
-**Scope:** Frontend route `/observe/requests` and its request-investigation helper cluster
-
-## Overview
-
-The Requests page is Prism's dedicated request-browser and investigation surface for proxied traffic. It is mounted at `/observe/requests`. It provides a Default-profile-pinned view for browsing request history through server-backed filters, a retained-ingress chain view as the default investigation unit, and an overview detail sheet with a unified failure projection. Readable saved request/response content lives on a dedicated request-content page, with explicit capture and retention limits.
-
-The backend request-log and audit APIs remain the source of truth. The frontend route is responsible for presenting that data in an operator-friendly investigation workflow without changing runtime proxy semantics. Canonical browse identity uses `ingress_model_id` for the requested model and `attempt_target_model_id` for a retained attempt target; ambiguous model aliases are not restored. Ordinary URL state also carries endpoint, Terminal Target, caller client rule, status/error/pricing, triage, time, view, sort and pagination. Observe drill-down adds signed repeated `final_*`/attempt selectors, while exact single-request investigation uses a positive int64 decimal `request_id` without conversion to a JavaScript number.
-
-The request-log route uses split HTTP contracts: a slim v2 row payload for attempt browsing, a chain envelope for the default ingress-chain view, and a v2 detail payload for the sheet. The `priced` boolean alias is not accepted anywhere; pricing filtering uses the four-state `pricing_status` (`priced|unpriced|ineligible|unknown`) and the strict backend rejects unknown query keys with `422 unknown_query_key`.
+`/observe/requests` opens retained ingress chains for the Default profile. Keep the chain envelope, slim attempt rows and exact detail separate. Use `ingress_request_id` to investigate the attempts for one incoming request, `request_id` for one exact row and `selected_request_id` for a selection within a list. A request row ID is a positive decimal int64 string, never a JavaScript number. Saved content belongs on the dedicated audit page or in an explicit comparison.
 
 ## URL State Contract
 
-`useRequestLogPageState()` should own the complete search-parameter contract and update query state with `replace: true` semantics so frequent filter changes do not spam browser history.
+Use [page state](../src/pages/request-logs/useRequestLogPageState.ts) to replace, not append, history entries on filter changes. [URL normalization](../src/pages/request-logs/queryParams.ts) and the [wire projection](../src/pages/request-logs/requestLogQuery.ts) own supported parameters, view-specific sorting and defaults.
 
-Supported canonical query parameters:
-
-- Browse filters: `ingress_request_id`, `ingress_model_id`, `endpoint`, `terminal_target_id`, `client_rule_id`, `proxy_api_key_id`, `attempt_target_model_id`, `api_family`, `row_kind`, `status`, `status_code`, `stream_outcome`, `stream_error_kind`, `error_text`, `pricing_status`, `unpriced_reason`, `pricing_card_role`, `pricing_selection_state`, `ingress_final_result`, `confirmed_failover`, `time_range`, paired `from_time`/`to_time`; ingress chains additionally support `cost_segment_key`
-- Signed Observe filters: `query_context` plus repeated/comma-equivalent `final_result`, `outcome_detail`, `final_status_code`, `final_stream_outcome`, `final_stream_error_kind`, `final_target_model_id`, `final_endpoint_id`, `final_terminal_target_id`, `final_pricing_status`, `final_unpriced_reason`, `reporting_currency_epoch`, `attempt_trigger`, and `attempt_result`; server-generated Other links additionally use the bounded, typed `final_exclude` complement selector
-- View: `view` (`ingress_chains` default | `attempts`), `chain_cursor` for chain outer-page continuation
-- Sorting: `sort_by`, `sort_order` (accepted values depend on the view; see the [request query contract](../../docs/observability-api/request-logs.md#list-request-logs--ingress-chains))
-- Pagination: `limit`, `cursor` (attempt view)
-- Exact-investigation flow: `request_id`
-- Row selection without exact mode: `selected_request_id`
-
-Accepted URL aliases are canonicalized only where the route still owns them (`endpoint_id`, `status_family`, and attempt-page `offset`). `status=client_error` maps to backend `status_family=4xx`; `status=error` maps to backend `status_family=5xx`. Retired ambiguous model aliases and `priced=true|false` are rejected by the backend.
-
-Behavioral requirements:
-
-- Default values should be omitted from the URL.
-- Any filter mutation that changes the result set must reset attempt offset and both signed chain cursors to the first page. Cursors bind the normalized cohort/window as well as profile, sort, page size and retention generation, so a manually reused cursor fails closed.
-- `request_id` must switch the page into exact-request investigation mode.
-- `ingress_request_id` must support grouped investigation of all per-attempt rows created by one incoming runtime request.
-- Stale `detail_tab` parameters must be ignored and canonicalized away.
-- Chain continuation must never split an ingress identity across pages; the server returns a signed opaque chain cursor.
+Omit defaults, obsolete `detail_tab` and ambiguous model aliases. Normalize endpoint, status-family and attempt-offset aliases without changing the cohort. Use an offset for attempts, an opaque signed cursor for whole ingress chains. A new cohort must clear page anchors, not reuse them with another window, sort, page size, profile or retention generation. For exact ingress on the default range omit bounds; the server searches all retained history.
 
 ## Data And API Requirements
 
-### Request Log Fetch
+Keep the server's cohort intact: `ingress_model_id` names the requested model, `attempt_target_model_id` a retained attempt and signed `final_target_model_id` the finalized owner. Translate the route's endpoint, status and attempt cursor to their wire forms; client and server errors mean 4xx and 5xx respectively. Use `pricing_status`, never the boolean `priced`; send `unpriced_reason` only for unpriced rows.
 
-Primary APIs:
+Reject stale fetches. Download the [full server CSV](../../docs/observability-api/request-export.md), never the visible page or a partial file.
 
-- `api.stats.requests()` -> `/api/stats/requests` (attempt view)
-- `api.stats.chains()` -> `/api/stats/requests?view=ingress_chains` (default)
-- dedicated detail fetch -> `/api/stats/requests/{request_id}` (v2 detail with scoped statuses and failure projection)
-- full filtered export -> `/api/stats/requests/export` (server-side CSV)
+Use the current chain or attempt response for filter options, including empty sets; do not make a hidden attempt request. Offer only enabled client labels and IDs. A client rule matches the caller's User-Agent, not the upstream client's.
 
-Required behavior:
+Ordinary triage needs no token. Failure means the finalized ingress failed, confirmed failover requires a retained failover trigger, and unpriced excludes ineligible and unknown. Clear only the shortcut's conditions, preserving More Filters. Observe drilldowns retain their signed selectors and server-generated complements. A contradictory filter is a validation error, not a successful empty read.
 
-- Send the server-supported scope-specific identity, grouping, caller-client, status/error, pricing, triage and time filters without browser-side cohort refinement.
-- Keep `ingress_model_id` and `attempt_target_model_id` unchanged on the wire; translate only `endpoint` to `endpoint_id`, status aliases to `status_family`, and attempt `cursor` to `offset`.
-- Send `unpriced_reason` only when `pricing_status=unpriced`; other pricing states omit it from backend params.
-- Send `ingress_request_id` as an exact server-backed grouping filter when present.
-- Keep list browsing on the slim v2 row schema and fetch exact-request sheet data from the dedicated v2 detail endpoint.
-- Track fetch ordering so stale responses cannot overwrite newer state.
-- CSV export downloads the server-produced full filtered file; the frontend never assembles CSV from the current page.
-
-### Filter Option Bootstrap
-
-Both attempts and ingress-chain envelopes require non-null `filter_options.ingress_models`, `filter_options.endpoints`, `filter_options.clients`, and `filter_options.attempt_target_models`; empty sets are `[]`, never omitted. The default chain response therefore bootstraps filters without a hidden attempts request.
-
-Response-owned filter options should become ready when the current list response arrives. `filter_options.clients` entries use `{ client_rule_id, client_label }` and represent enabled User-Agent Client Rules. Selecting one sends `client_rule_id` back to the backend, where matching is caller-only against `caller_user_agent`.
-
-### Dedicated Audit Resolution
-
-The dedicated audit route at `/observe/requests/:requestId/audit` loads saved payloads on demand. The route is request-focused: it first loads `/api/stats/requests/{request_id}`. If that request detail is missing or invalid, the page stops and does not issue audit-list or audit-detail calls. The current UI therefore has no standalone orphan-audit browser even though backend audit rows can retain `request_log_missing` metadata after request-log deletion.
-
-Audit APIs:
-
-- request detail: `api.stats.requestDetail()` -> `/api/stats/requests/{request_id}`
-- request-scoped audit list: `api.audit.listForRequestLog()` -> `/api/audit/logs?request_log_id=...`
-- selected audit detail: `api.audit.get()` -> `/api/audit/logs/{id}`
-- The byte-exact raw-body download endpoints remain available to API clients; the request-content page does not invoke them.
-
-Required behavior:
-
-- Avoid audit fetches during normal table browsing and the overview sheet.
-- Skip the audit-list and audit-detail calls when request-time `audit_enabled_at_request` is `false`.
-- Treat `audit_capture_bodies_at_request` as the request-time provenance flag: enabled plus false means metadata-only; enabled plus true means full capture. Do not infer capture mode from whether a body happens to be present.
-- Derive `from` and `to` as a UTC window of 12 hours before through 12 hours after the request's `created_at`.
-- Request at most 20 audit rows per page. `audit_id` selects a row from the current page; when it is absent, the first returned row is selected. An unknown `audit_id` shows a missing-audit state without fetching a detail row.
-- Preserve `cursor` in the audit-page URL. Next uses `next_cursor`; Previous clears `cursor` and returns to the first page.
-- Keep audit loading isolated from the request-list and sheet detail-fetch lifecycle.
-
-## UX Workflow Requirements
-
-### Filter And Triage Workflow
-
-The page sends retained browse filters directly to the owning backend read model. Ordinary triage (`ingress_final_result`, `confirmed_failover`) is tokenless; Observe analysis links carry a signed context and explicit final/attempt selectors. The Client dropdown exposes only enabled rule identity and never regex, `client_scope`, or upstream matching language.
-
-Triage chips are canonical-query shortcuts only:
-
-- **全部**: clears `ingress_final_result`/`confirmed_failover`/`pricing_status` shortcut-owned conditions.
-- **最终失败**: writes `ingress_final_result=failed` (finalized ingress cohort).
-- **确认故障转移**: writes `confirmed_failover=true`, matched against persisted `attempt_trigger=failover` evidence only.
-- **未定价**: writes `pricing_status=unpriced`; `ineligible` and `unknown` never match this chip.
-
-Chip changes must not delete unrelated More Filters conditions. Contradictory conditions return typed `422`; a legal filter with no rows returns a true empty state.
-
-### Exact-Request Investigation Workflow
-
-When the route opens with `request_id`, it should stop behaving like a normal paginated browser.
-
-Required behavior:
-
-- Fetch only the targeted request.
-- Show `RequestFocusBanner` with an exit action.
-- Render a dedicated empty state with a return action when the request is missing.
-- Ignore stale `detail_tab` parameters and keep exact-request investigation on the overview-only sheet.
-
-Grouped request-tracking workflow:
-
-- `request_id` remains a one-row deep link for exact attempt investigation.
-- `ingress_request_id` groups multiple attempt rows from one incoming runtime request without changing `request_id` semantics.
-- Grouped rows show all attempts for one incoming runtime request together.
-- The overview sheet explains the requested and actual models, service, attempt sequence, and observed results. Internal grouping and provider-correlation identifiers remain available to the route/API contracts rather than becoming diagnostic fields in the product UI.
+In exact mode fetch only the target. Provide an exit in the focus banner and a return action even if the request no longer exists.
 
 ### Table Workflow
 
-`RequestLogsTable` should support dense browsing at high row counts.
+Virtualize large results without hiding focus or pagination. Keep headers sticky and let the body fill the remaining viewport as the only scroll container.
 
-Required behavior:
+Show non-priced states beside the amount in chains and Activity, without a separate pricing column. Never coalesce statuses across row kinds: upstream, planning/admission and legacy rows use upstream, gateway and legacy evidence respectively.
 
-- Virtualize large result sets without hiding pagination or focus.
-- Adaptive table height: the body fills the remaining shell viewport and is the single scroll container (no fixed component-owned pixel height).
-- Sticky headers in all views.
-- Default attempt columns: time, status, TTFT, output rate, requested model, attempt target model, Terminal Target, total tokens, known cost, and pricing state. Optional columns include latency, client, reasoning effort, API family, endpoint, stream, and the persisted upstream model ID; column visibility is configurable.
-- The ingress-chain view and the Observe Activity feed have no separate pricing-state column: a priced request shows only its known cost, and any other pricing state sits beside the amount.
-- Scoped row statuses: upstream rows show `upstream_status_code`, planning/admission rows show `gateway_status_code`, legacy rows show `legacy_status_code`. No COALESCE across scopes.
-- Page-size controls limited to `100`, `300`, and `500`, with `100` as the route default.
-- Footer controls for page size plus previous and next pagination (attempt view); chain view paginates by signed chain cursor.
-- Show `api_family`, requested model, final target model, endpoint, and caller/upstream client display fields without adding browser-side post-filtering.
-- Use the [server export contract](../../docs/observability-api/request-export.md) for CSV encoding, integrity, bounds and headers. A failed export is not a partial file.
-- The successful list response carries a non-null `coverage` projection (`known|legacy_unknown`) from the owning actual-coverage snapshot; Requests attempts/chains and CSV export resolve `time_range=1h|6h|24h|7d|30d|all|custom` on the server. When the requested window reaches before the retention floor or actual retained intersection, the page shows an explicit gap instead of pretending the result is complete, and `legacy_unknown` never enters true-empty. A page-size count is not coverage precision.
+Use the view-specific [page sizes](../src/pages/request-logs/queryParams.ts) and [column registry](../src/pages/request-logs/columns.tsx). Preserve distinct caller and upstream client, requested and resolved model, service and API-family attribution. Keep previous/next actions available.
+
+Resolve the selected window on the server. Show retention or actual coverage gaps; `legacy_unknown` cannot establish a true empty state. A page count does not establish coverage.
+
+Rank the same filtered ingress cohort across pages, detail and export. Put missing durations or costs last and show full-cohort ranked/unranked counts and reasons. Compare costs only within the same historical currency and epoch; count the trusted winner once. Missing evidence is not zero. On narrow screens retain result, model, measured duration and known cost, with access to full chains, attempts, audit and the desktop table. Collapsing filters must not change them.
 
 ### Detail Sheet Workflow
 
-`RequestLogDetailSheet` exposes an overview-only inspection sheet with request metadata, requested model vs final target model identity, a unified failure projection, token and cost breakdowns, and routing context.
-
-Every successfully loaded request detail provides a link to the dedicated full audit page. The sheet does not conditionally hide that entry and does not fetch audit payloads. The target page then renders one of three request-time states: disabled, metadata-only, or full capture.
+Explain requested versus actual model, service, attempt sequence and result without internal correlation IDs. Always link a loaded request to its content page; do not load audit data in the sheet.
 
 Failed rows lead with what is known from the scoped status and stream outcome, what remains uncertain, and an actionable next step. The shared recovery section links to the relevant model and service when those identities can be resolved; missing historical references fall back to an exact model-name search. Raw error text, failure codes, internal paths, and implementation-stage fields do not appear in the sheet or request-content page.
 
-Dense overview requirements:
+Summarize latency, tokens, cost and timestamp above request, routing, usage and cost groups. Show known cost with currency and components. Explain historical or untrusted amounts without promoting diagnostics to cost, showing raw pricing enums or exposing internal paths, operation names, translation mode or provider details.
 
-- Keep the same logical groups: `Request details`, `Routing context`, `Token usage`, and `Cost breakdown`.
-- Render a compact summary strip for latency, token, cost, and timestamp context above the grouped sections.
-- Pricing presents known cost and currency, its component breakdown, and plain-language reasons for missing or untrusted amounts. Historical limits remain explicit; raw pricing enums, currency-segment keys, and legacy diagnostic values are not displayed or promoted into canonical cost.
-- Operation names, translation mode, request paths, and provider diagnostics remain backend detail fields; the product sheet presents user-relevant model, service, outcome, and usage information.
-- Keep audit payload loading out of the sheet. The full audit page and the explicit comparison read own their own payload loading.
+### Dedicated Audit Resolution
+
+At `/observe/requests/:requestId/audit`, resolve request detail first. A missing request or invalid timestamp prevents linked audit reads even if orphaned audit records survive.
+
+- Use request-time capture settings, not body presence. Disabled means no audit call; metadata-only differs from missing or incomplete body capture.
+- Query ±12 hours UTC around request creation, 20 records per page, independently of the sheet and list. Select the first record by default; an unknown `audit_id` on that page is a missing selection, not permission to load another detail.
+- Keep the audit cursor in the URL. Next follows the returned cursor; Previous clears it to return to the first page.
 
 ### Payload Views And Copy
 
-The dedicated request-content page uses the existing audit detail API to read saved request and response bodies on demand. Stored bytes still arrive as Base64 with encoding, capture, and observed/stored-byte metadata; the wire and raw-download contracts remain in [Audit Log Detail](../../docs/observability-api/audit-detail.md#get-audit-log-detail).
+Use the [audit detail contract](../../docs/observability-api/audit-detail.md) for capture provenance and byte evidence. Raw downloads are API-only.
 
-- Recognized text formats render user, assistant, and system messages, with natural-language indications of tool activity. Tool arguments/results, headers, raw JSON, JSON events, and raw SSE are not product views or copy targets.
-- Streaming content is reassembled through the operation-aware parser. An incomplete or truncated capture keeps a visible limitation; missing or unsupported content never becomes an empty successful conversation.
-- Copy operates on the readable extracted text and role labels. It is unavailable when no readable text exists, and clipboard failure retains the existing local fallback.
-- Capture-disabled, metadata-only, missing-body, unsupported/binary, and truncated states remain distinct. The page reports the applicable stored-byte limits, ±12-hour query window, and retention gaps without exposing diagnostic payloads.
-- Returning to the request list restores the original filters, paging, and selected request through a validated local `return_to` target. Request comparison uses the same readable-content boundary and states that tool parameters, images, and attachments are outside the comparison.
+Show readable messages with roles and tool-activity notices. Never display or copy tool arguments/results, headers, raw JSON or SSE. Preserve incomplete streams, missing bodies, unsupported or binary data and truncation as distinct states, with byte limits, time bounds and retention gaps. Copy only readable text and role labels; disable copy without text and use the local fallback on clipboard failure.
 
 ### Request Comparison
 
-The Requests comparison feature reuses the existing request-detail and audit-list contracts for metadata and an explicit selected-audit-detail read for payloads. Ordinary list browsing does not fetch audit bodies. It retains the audit source/direction, capture byte ledger and completeness, then compares only readable conversation text extracted from supported retained formats, with a bounded positional display. Tool arguments, images, attachments, and raw protocol envelopes stay outside the comparison. It never invokes runtime execution or manufactures missing content.
+Allow two retained records across pages, resolving metadata independently. Read a selected audit detail only on explicit action; it contains both directions. Compare readable text for the chosen direction, preserving source, completeness and byte evidence. Exclude images, attachments, tool parameters and raw envelopes. Disclose the [positional display limits](../src/pages/request-logs/requestComparison.ts). Never reconstruct missing content, replay captured requests or execute tools.
 
-Requests/Audit list, detail, chain, and export responses preserve auth/profile-sensitive `Vary` and send `Cache-Control: private, no-store`. See the [observability API](../../docs/observability-api.md) for the wire headers and [portable personal preferences](dashboard.md#portable-personal-preferences) for saved-view file transfer.
+Preserve [private, non-cacheable reads](../../docs/observability-api.md) and [saved-view transfer boundaries](dashboard.md#portable-personal-preferences).
 
 ## Cross-Route Integrations
 
-- Dashboard overview and recent activity deep-link into `/observe/requests` with `request_id` or `ingress_request_id`.
-- The detail sheet links to `/observe/requests/:requestId/audit` with a validated `/observe/requests` return target that preserves the original list state.
-- Routing Health Events and Requests can cross-link with absolute ±15-minute windows and verified objects; neither direction claims a unique trigger relationship, and retention cropping is surfaced.
-- Pricing Templates / Model detail CTAs come only from the pricing action matrix; usage-only unpriced reasons never show a Pricing CTA.
+- Dashboard links must retain exact or grouped request identity. Validate `return_to` as a local Requests destination restoring filters, paging and selection.
+- Link Routing Health events and Requests using verified objects and absolute ±15-minute windows. Report retention cropping, not a unique causal relationship.
+- Use the pricing action matrix for model and template links. Missing usage alone does not justify a pricing action.
 
-## Required Contracts
-
-The Requests page must remain compatible with the following backend-facing and shared frontend contracts:
-
-- `RequestLogListItem` (v2 slim row: `request_log_id` string, `row_kind`, scoped statuses, attempt facts, failure preview) for the browse table
-- `ChainResponse`/`ChainIngressItem`/`FinalizedSummary` for the default chain view
-- `RequestLogDetail` for the detail sheet only
-- `api.stats.requests()`/`api.stats.chains()` for browsing and `/api/stats/requests/{request_id}` for exact detail
-- `api.stats.exportCsv()` for the server-side full filtered export
-- audit list/detail API client methods for explicit content reads; raw-body download helpers remain separate API-client capabilities
-- dashboard flows that consume request-derived backend responses
-- caller-client and attempt/final-target observability fields such as `client_rule_id`, `filter_options.clients`, `filter_options.attempt_target_models`, and retained `resolved_target_model_id` execution attribution
-
-## Acceptance Criteria
-
-1. Visiting `/observe/requests` loads the ingress-chain view plus filter-reference data for Default profile id `1`.
-2. Server-backed filter changes update URL state with `replace: true` semantics and reset pagination to the first page.
-3. Retained browse filters update URL state with `replace: true`, clear every incompatible pagination anchor, and drive refreshed list/CSV cohorts directly without browser-side search or triage refinement. `client_rule_id` filters caller user agents only, `ingress_model_id` selects the requested model, `attempt_target_model_id` selects retained attempt targets, and signed `final_target_model_id` selects the finalized owner. `pricing_status` is the only pricing-state filter; `priced` is never generated or accepted.
-4. Visiting `/observe/requests?request_id=<id>` opens exact-request investigation mode with the focus banner and detail-sheet support.
-5. Visiting `/observe/requests?ingress_request_id=<id>` filters the request list to all per-attempt rows for that incoming runtime request without breaking numeric `request_id` deep links.
-6. Opening the dedicated full audit page loads request detail first, then queries `/api/audit/logs` with `request_log_id`, ±12-hour bounds, `limit=20`, and optional `cursor`; disabled audit makes no audit API call.
-7. The table remains usable at large result counts through virtualization, sticky headers, adaptive height, and explicit pagination controls; the body is the single scroll container.
-8. The list view stays on the slim v2 row payload, the chain view on the chain envelope, and exact-request investigation uses the dedicated v2 detail payload without re-expanding the table schema.
-9. Dashboard overview and recent activity can emit deep links into `/observe/requests` without inventing route-local state outside the documented query contract.
-10. The overview sheet distinguishes requested model, actual model/service, attempt order, and results while keeping internal correlation identities out of its product presentation.
-11. The request-log table and detail sheet render requested model vs final target model separately, falling back to the requested model when `resolved_target_model_id` matches `model_id`.
-12. CSV export contains the full filtered result set as produced by the server (`/api/stats/requests/export`), not the currently loaded page.
-13. Failed rows open a plain-language explanation grounded in status and stream evidence, with uncertainty and model/service recovery actions; untrusted diagnostic text is never rendered.
-14. Route-shell, filter, empty-state, and detail-sheet labels follow the active frontend locale while timestamp rendering stays aligned to the selected timezone and locale-aware formatting helpers.
-15. TTFT is the primary latency with neutral coloring; total duration stays neutral and is never painted as an error state.
-16. The detail sheet renders each piece of primary information once and preserves pricing limitations in natural language; internal diagnostics do not reappear in disclosures or tooltips.
-17. A selected audit record shows a compact content summary, readable conversation, and capture limitations; header, protocol, and raw-download controls are absent.
-18. Request-log IDs stay decimal strings end-to-end (URL, JSON, TS); the frontend never converts BIGINT row IDs to JS numbers.
-19. The filter bar shows only search (request ID), time range, the triage chips, and a More Filters toggle at 1200px; the remaining filters collapse under More Filters.
-20. Operators can save, apply, and delete named views of the canonical query state (versioned localStorage); column visibility is adjustable through the table's Columns menu with a reset-to-defaults action.
-21. The detail sheet renders the server-owned retained ingress chain for the selected row: attempt order, triggers, winner/current markers, retained counts, and chain completeness.
-22. Streaming bodies display recognized readable messages and tool-activity notices. Unsupported, incomplete, and truncated content remains explicit; comparison and copy exclude raw protocol and tool arguments.
+See [Requests acceptance](requests-e2e.md) for scenario selection and evidence.

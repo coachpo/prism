@@ -1,10 +1,10 @@
 # Statistics Handler Guidance
 
-- Resolve Requests attempt, ingress-chain, and CSV `time_range` bounds through the same actual-coverage owner used by SQL. `all` uses the owner's earliest bound; a complete empty domain stays explicitly empty.
-- Preserve `known|legacy_unknown` coverage and explicit gaps for dirty/stale owner materialization. An append-only coverage change does not revoke an already sealed Observe predicate.
-- Scope is `ingress|final_execution|route_attempt`, with the domain's scope-specific group/filter grammar. Query contexts bind scope and frozen usage/request/event owners; fragment parameters cannot override token scope.
-- Reject present malformed timestamps, ids, limits, cursors, metrics, groups, or filters with typed errors. Defaults apply only to absent fields. Ordinary Requests triage is unsigned; true Observe final/attempt selectors consume `query_context` on list and export.
-- Preserve caliber, dataset coverage, and sample/missing counts in metric responses. Output-rate reads use persisted delivery evidence rather than deriving a rate from TTFT.
-- Dashboard aggregate snapshots apply only to matching default windows. Recent activity stays a separate bounded read; invalidation comes from the management side-effect seam, not a public stats mutation or inline snapshot rebuild.
+- Resolve attempts, chains and CSV over one owner-backed range, preserving empty evidence and the earliest retained bound for `all`.
+- Preserve legacy unknowns and dirty coverage gaps; append-only coverage changes must not revoke a sealed context.
+- Bind [query contexts](../../../../../docs/observability-api/query-context.md) to their scope and frozen domains without fragment overrides.
+- Reject malformed selectors instead of silently defaulting; distinguish unsigned triage from signed Observe filters on list and export.
+- Return scope, coverage, samples and gaps with measured output rates, never rates inferred from TTFT.
+- Reuse dashboard snapshots only for matching windows, with bounded recent activity separate and invalidation via management side effects.
 
-`request_log_query_test.go` and `observe_query_contract_test.go` cover local parsing; domain tests cover classifiers and predicates. Database-backed scope, query-context, and CSV behavior belong in [three-scope](../../../../tests/contract/three_scope_stats_contract_test.go), [Observe context](../../../../tests/contract/observe_query_context_test.go), and [export](../../../../tests/contract/request_logs_export_contract_test.go) contract tests. Coverage append handoff and retention fencing belong in [management integration tests](../../../../tests/integration/management_audit_stats_phase7_test.go).
+Keep parsers local and predicates in the domain; verify [scope](../../../../tests/contract/three_scope_stats_contract_test.go), [context](../../../../tests/contract/observe_query_context_test.go) and [CSV](../../../../tests/contract/request_logs_export_contract_test.go) through contract tests, [fences and append handoff](../../../../tests/integration/management_audit_stats_phase7_test.go) through integration.

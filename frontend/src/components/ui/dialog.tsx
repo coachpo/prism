@@ -48,7 +48,7 @@ function DialogOverlay({
 }
 
 /**
- * 对话框宽度档位。DESIGN.md Dialogs 只允许这三档，调用处不应再写 max-w-*。
+ * 对话框宽度档位。docs/design.md Dialogs 只允许这三档，调用处不应再写 max-w-*。
  */
 const dialogSizeClasses = {
   sm: "sm:max-w-[420px]",

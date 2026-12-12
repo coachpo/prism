@@ -2,9 +2,6 @@
 // Both the /route/pricing catalog import and the model-detail action render a
 // preview through these, so the two surfaces cannot drift on how a price, a
 // missing component, or a stable incompatibility reason reaches the screen.
-//
-// Every helper takes the active locale bundle explicitly; nothing here caches
-// messages, so a language switch can never render stale copy.
 
 import type { Messages } from "@/i18n/messages";
 import { getStaticMessages } from "@/i18n/staticMessages";

@@ -388,7 +388,7 @@
 
     /*
      * Focus ring: 2px primary with a 2px offset, on every interactive element.
-     * DESIGN.md forbids `outline: none`, so this is defined once here rather
+     * docs/design.md forbids `outline: none`, so this is defined once here rather
      * than re-declared per primitive.
      */
     :focus-visible {

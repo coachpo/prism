@@ -1,6 +1,6 @@
 # Provider Adapters
 
-- Unsupported operation shapes must return explicit errors or unsupported capability results. `DefaultAdapter` must not become a production passthrough fallback.
-- Keep native request paths, response usage, and provider classifications here. Runtime owns operation matching, transport, stream orchestration, audit capture, and final telemetry; routing owns attempt order.
-- Model-bound request DTOs name the selected Terminal Target wire identity `UpstreamModelID`. Never substitute requested/resolved Prism model identities.
+- Reject unsupported shapes explicitly instead of falling back to `DefaultAdapter` in production.
+- Leave matching, transport, stream orchestration and evidence to runtime and attempt order to routing; own only [native provider behavior](../../../../docs/runtime-api.md).
+- Use `UpstreamModelID` from the selected target, never a requested or resolved logical identity.
 - Update `adapter_conformance_test.go` when changing shared interfaces or declared hook behavior, plus the affected provider's native tests and runtime boundary coverage.

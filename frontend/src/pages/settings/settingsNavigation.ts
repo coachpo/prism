@@ -1,4 +1,4 @@
-// Settings canonical URL contract (Settings SPEC §7.2/§12.2): public scope is
+// The public URL scope is
 // exactly `global|instance`, sections are allowlisted per scope, and the
 // legacy `tab` parameter is invalid and dropped during canonicalization.
 
@@ -45,6 +45,6 @@ export const DEFAULT_SECTION_BY_SCOPE: Record<SettingsScope, string> = {
   instance: "authentication",
 };
 
-// Billing-currency section-owned Pricing parameters (SPEC §12.2): allowlisted
+// Billing-currency section-owned Pricing parameters: allowlisted
 // only under an explicit section=billing-currency.
 export const CURRENCY_COSTING_ACTIONS = new Set(["currency_cutover", "repair_same_currency", "archive_unused_fx"]);

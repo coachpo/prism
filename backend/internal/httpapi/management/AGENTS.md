@@ -1,8 +1,7 @@
 # Management API Guidance
 
-Mount package routes through `MountManagementRoutes` and `../../platform/http/management_branch.go`. That platform branch owns admission, authentication ordering, schema-transition guards, browser-write protection, and mutation-cache effects.
+Mount package routes through `MountManagementRoutes` to preserve platform admission, auth order, transition guards, browser checks and cache effects.
 
-- Resolve profile-scoped resources through `profiledomain.ResolveEffectiveProfile`. Preserve storage profile columns and predicates; instance-global resources remain global.
-- Reuse `responseutil/` for response envelopes, profile errors, and private/no-store headers. Preserve the owning route's typed error contract instead of cloning a new envelope.
-- Declare new route admission and runtime-cache effects in the platform route specifications. Catalog metadata writes must remain planning-neutral; routing mutations use the platform invalidation seam after successful writes.
-- Database settings belong in their owning management package.
+- Resolve scoped objects with `profiledomain.ResolveEffectiveProfile`, retaining storage predicates without scoping global resources.
+- Reuse `responseutil` for the owning [error envelope](../../../../docs/api-reference.md#error-responses), profile errors and private headers.
+- Declare route tiers and cache effects in the [platform registry](../../../CONTRIBUTING.md#contract-changes); invalidate routing only on success and keep catalog metadata planning-neutral.

@@ -1,6 +1,4 @@
 /**
- * Shared runtime self-test runner (Proxy Key SPEC §9.2–§9.4).
- *
  * The browser sends one direct fetch to the exact runtime operation URL:
  * no management proxy route, no target pin, no bypass query parameter. The
  * response header carries the server-generated ingress ID; telemetry

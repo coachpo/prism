@@ -1,20 +1,7 @@
 # Bounded Batch Maintenance
 
-[Back to management api](../management-api.md)
+[Batch actions](../../backend/internal/httpapi/management/models/batch_types.go) are private and non-cacheable. Select 1–20 unique positive IDs for one action only. Limits and strategy assignment take model IDs; pricing takes Terminal Target IDs. Use positive safe-integer limits with output no larger than context. Limits change models.dev overrides for OpenCode, not Pi bindings.
 
-```text
-POST /api/models/batch/model_limits/preview
-POST /api/models/batch/model_limits/apply
-POST /api/models/batch/model_strategy/preview
-POST /api/models/batch/model_strategy/apply
-POST /api/models/batch/target_pricing/preview
-POST /api/models/batch/target_pricing/apply
-```
+[Preview](../../backend/internal/httpapi/management/models/batch_routes.go) every item, including previous values and errors. Submit the same batch and token with explicit confirmation of manual replacements. Re-preview stale state on 409. Correct invalid or unconfirmed replacements on 422. Neither partially writes. Use the applied readback and refresh affected collections.
 
-All routes use Default profile `1`, management `M2`, and `private, no-store`. A request contains `items` (1–20 unique positive ids), `confirm_manual_overrides`, optional `preview_token` and action-specific inputs. `model_limits` uses model ids with explicit positive safe-integer `context_limit`/`output_limit` (`output <= context`); it accepts only omitted or `opencode` client and writes the existing models.dev overrides without changing Pi bindings. `model_strategy` uses model ids and a positive strategy `reference_id`. `target_pricing` uses Terminal Target ids and a positive pricing-template `reference_id`. Mixed-action fields reject.
-
-Responses contain `action`, `preview_token`, `can_apply`, `applied`, and per-item `id`, `label`, `before`, `after`, `manual_override`, optional `error`. Preview hashes the normalized input and locked authoring facts, including owner identity, binding/update tokens and referenced policy/template revision. Apply revalidates the whole batch under deterministic owner locks, checks the token and explicit replacement confirmation, then executes all writes in one transaction. A stale preview is `409`; an invalid matching preview or unconfirmed manual replacement is `422`; neither partially writes. The returned applied values are authoritative transaction readback, and consumers invalidate related collections before continuing.
-
-Pricing assignment shares the existing profile serialization lock before model/target locks, preserving the pricing writer lock order. It retains native text equality/image containment validation even for disabled targets, and increments pricing-reference generation in the same transaction. Strategy application invalidates planning and route-witness generations; pricing application invalidates planning; metadata-only limits are planning-neutral. No schema migration or history rewrite is involved.
-
----
+[Price assignment](../../backend/internal/httpapi/management/connections/batch_pricing.go) serializes profile before target changes and preserves native compatibility checks even on disabled targets. Strategy changes affect route witnesses and planning; pricing affects planning, metadata-only limits do not.

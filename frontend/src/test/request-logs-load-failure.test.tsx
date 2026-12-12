@@ -1,7 +1,4 @@
-// Honesty Contract, request-log list: a failed read owns the table area and a
-// genuinely empty result keeps the empty state. The two must never be rendered
-// as the same thing — the reported defect was a 422 that produced 「共 0 行」,
-// 「0 条结果」 and 「当前范围内没有匹配的请求日志」 next to the failure callout.
+// The error surface and a genuine empty table are mutually exclusive.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   Outlet,

@@ -40,13 +40,12 @@ Prism 的 LAN 实例保留 PostgreSQL 历史和配套明文 bootstrap 文件；�
 
 ## 生产标识
 
-Prism has no automated deployment: operators update the instances by hand, and a `v*` tag only publishes an image. The entries below come from the [2026-09-25 deployed-instances record](docs/operations.md#deployed-instances) and checked-in Compose and CI. The record's live settings and SSH adapter are not verified from repository configuration; the list is not exhaustive.
+以下生产标识并非穷尽。仓内发布工作流推送镜像，不证明[实例](docs/operations.md#deployed-instances)已部署或升级。
 
-- Retained instances `prism-a` (dashboard `http://192.168.1.222:8087`) and `prism-b` (`http://192.168.1.222:8088`): each has its own PostgreSQL 16 database (Compose service `postgres`, database name from `POSTGRES_DB`, default `prism`) and a bind-mounted plaintext bootstrap `config.json` at `/app/config/config.json`. They are treated as production because they hold the operator's retained operating history.
-- Instance access: the `capy` SSH adapter and each instance's Compose env file (names and paths not in the repository); the image pin `ghcr.io/coachpo/prism:v<version>@sha256:…` lives in that env file.
-- Credential variables and files: `DATABASE_URL`, `POSTGRES_PASSWORD`, the bootstrap file's `database.url` and `runtime.secretEncryptionKey`, stored provider endpoint keys, and issued proxy API keys.
+- 保留实例 `prism-a`、`prism-b` 及各自的 PostgreSQL（服务 `postgres`）和 `/app/config` 持久目录均按生产处理。
+- 以实际 Compose 项目、挂载和发布端口识别目标，不按包名操作。数据库实际名称、环境文件和运行中镜像摘要未核实。
+- 实例的 `DATABASE_URL`、`POSTGRES_PASSWORD`、`PGPASSWORD`、明文 `/app/config/config.json` 中的 `database.url` 和 `runtime.secretEncryptionKey`、存储的供应商密钥、已签发的代理密钥均是生产凭据。
 - Release trigger: a pushed `v*` tag runs `.github/workflows/docker-images.yml`, which publishes `ghcr.io/coachpo/prism` with the workflow `GITHUB_TOKEN`; `.github/workflows/cleanup.yml` prunes untagged versions of that package.
-- Local development and test databases (launcher PostgreSQL on `15432`, disposable test PostgreSQL) are non-production.
 
 ## 贡献指南
 
@@ -76,6 +75,6 @@ Prism has no automated deployment: operators update the instances by hand, and a
 
 ## 跨单元红线
 
-- 只注册和转发 [operation registry](backend/internal/httpapi/runtime/operations.go) 中的操作；`X-Profile-Id` 不选择代理流量。OpenAI 文本模式要求严格相等，图片能力另按包含关系判断：[原生操作契约](docs/runtime-api.md)。
-- 跨端契约同改：管理路由及后端生成的 route artifact 与前端 profile matcher；后端 auth 错误与前端 decoder、恢复及 locale；后端固定凭据 matcher 与浏览器 matcher；后端 DTO、契约测试与前端 wire types。不得用前端别名掩盖契约偏差。参见[前端贡献指南](frontend/CONTRIBUTING.md#dashboard-boundaries)及[后端契约入口](backend/CONTRIBUTING.md#contract-changes)。
-- 不绕开镜像的非 root 用户与持久 bootstrap 契约；launcher、Compose 和镜像改动同步[运维文档](docs/operations.md)与现有集成断言。镜像发布不等于部署实例。
+- 只转发[注册表](backend/internal/httpapi/runtime/operations.go)中的原生操作，不得按管理头切换流量或跨协议翻译；遵守[原生能力门槛](docs/runtime-api.md)。
+- 修改已发布契约或凭据脱敏规则时，按[跨端约束](CONTRIBUTING.md#cross-cutting-rules)同步服务端与浏览器，不用前端别名掩盖差异。
+- 不绕开镜像的非 root 用户与[持久 bootstrap 契约](docs/operations.md#startup-config-file)。

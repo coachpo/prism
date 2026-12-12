@@ -1,136 +1,17 @@
 # Model Configurations
 
-[Back to management api](../management-api.md)
+[Models](../../backend/internal/httpapi/management/models/types.go) distinguish enablement from direct client entry. A non-entry remains a valid Model Target; no incoming references warrants a configuration warning. Inspect both kinds of [target](targets.md) in one ordered list.
 
-Wire field definitions and route names are owned by [the backend source](../../backend/internal/httpapi/management/models).
+[Endpoint lookup](../../backend/internal/httpapi/management/models/endpoint_model_lookup.go) reports reachable models, individually or in batches. It does not establish that all [direct references](endpoints.md) have been removed.
 
-## List Models
+## Creation
 
-```
-GET /api/models
-```
+Without an explicit enabled flag, [creation](../../backend/internal/httpapi/management/models/composite_create.go) enables the model only when an initial Terminal Target is supplied. An enabled model needs an enabled target. Inline service, target and owner edge are atomic with the model. Omitted upstream identity freezes the new model name; invalid input rejects the entire write.
 
-Response `200`: Array of model objects. Each item includes required
-`direct_request_enabled`, `incoming_model_target_count`, and a non-persisted
-`configuration_warnings` array. A non-entry model with no incoming Model Target
-rows reports the explanatory `model_target_unreferenced` warning.
+Supply a profile-unique model name, native family and strategy. Updates cannot clear the strategy. Direct entry defaults to true on creation and is preserved on omission during update. Null and non-boolean values are invalid. Changing entry qualification invalidates routing; do not treat it as display metadata.
 
-## Get Model
+## Updates and deletion
 
-```
-GET /api/models/{id}
-```
+Model updates preserve access targets. Use owner-scoped target routes to change them. Reject self-reference and cycles. Enforce [native compatibility](../runtime-api.md) even on disabled edges. Resolve duplicate names and updates that would break existing relations before retrying a conflict. A family change returns 409 while private Terminal Targets or incoming Model Targets remain, even if disabled. Outbound targets must still resolve under the proposed family.
 
-Response `200`: Full model object with required `api_family` and
-`direct_request_enabled`, optional `loadbalance_strategy_id`, ordered
-`access_targets` (Model Target and Terminal Target rows share one global
-`position` order), `incoming_model_target_count`, and non-persisted
-`configuration_warnings`. Model create/update does not author access targets;
-use `/api/models/{id}/targets` for mixed access-target authoring and
-model-owned Terminal Target ownership edges. `direct_request_enabled=false`
-does not remove the node from the graph; it only removes the client-entry
-qualification.
-
-## Get Models by Endpoints (Batch)
-
-```
-POST /api/models/by-endpoints
-```
-
-Request:
-
-```json
-{
-  "endpoint_ids": [1, 2, 3]
-}
-```
-
-Response `200`: `items[]`, where each item contains an `endpoint_id` and the models that can reach that endpoint through Terminal Targets. Endpoints are reusable and may be referenced by Terminal Targets owned by different models.
-
-## Get Models by Endpoint
-
-```
-GET /api/models/by-endpoint/{endpoint_id}
-```
-
-Response `200`: Array of models that can reach the endpoint through Terminal Targets within the effective profile scope.
-
-## Create Model
-
-```
-POST /api/models
-```
-
-Request:
-
-```json
-{
-  "api_family": "openai",
-  "model_id": "gpt-4o-public",
-  "display_name": "GPT-4o Public",
-  "loadbalance_strategy_id": 7,
-  "direct_request_enabled": true,
-  "openai_accepted_format": "dual_native",
-  "is_enabled": false,
-  "initial_terminal_target": {
-    "endpoint_id": 1,
-    "name": "Primary production key",
-    "upstream_model_id": "provider/model-a",
-    "openai_text_capability": "dual_native"
-  }
-}
-```
-
-`initial_terminal_target` is optional. Omitting it creates only the model; when
-present, the model, endpoint if created inline, Terminal Target, and owner edge
-are written in one transaction and the response includes the created target
-summary with its non-empty `upstream_model_id`. Omitting only
-`initial_terminal_target.upstream_model_id` writes the new entry `model_id` as
-the concrete default. Explicit `null`, blank, or a value longer than 200
-Unicode characters rejects the whole composite create with `422` and no model,
-endpoint, connection, or owner-edge write.
-
-Response `201`: Created model object and, when requested, its initial Terminal
-Target summary.
-
-Validation rules:
-
-- `model_id` must be unique within the effective profile scope. A create request requires `loadbalance_strategy_id`; updates cannot explicitly clear it.
-- `api_family` is required on every model contract and remains the authoritative runtime compatibility field.
-- `direct_request_enabled` is optional on create (omitted defaults to `true`) and optional on update (omitted preserves the stored bit); explicit JSON `null` or a non-boolean is rejected with `422` before any write. It is the only persisted entry qualification—there is no three-state entry/outbound/both enum. A false model remains a valid recursive Model Target node and reports `model_target_unreferenced` when no incoming model-target row exists.
-- `is_enabled` defaults to `false` when omitted. Enabling a model still requires at least one enabled access target in the stored graph.
-- Create and update payloads reject `access_targets`, exact-facade fields, and retired model-owned context capability fields.
-- Ordered same-profile, same-`api_family`, same-`openai_accepted_format` model targets are managed through `/api/models/{id}/targets`. Cross-mode target authoring is rejected with `422 target_openai_mode_mismatch` (disabled targets included).
-- Model target self-reference and target cycles are rejected by the target management routes.
-- Deleting a model referenced by another model target returns `409` until the target rows are removed or updated. Deleting an owner model deletes its Terminal Targets with the owning target rows.
-
-## Update Model
-
-```
-PUT /api/models/{id}
-```
-
-Request (all fields optional):
-
-```json
-{
-  "api_family": "openai",
-  "model_id": "gpt-4o-public-updated",
-  "display_name": "GPT-4o Public (Updated)",
-  "loadbalance_strategy_id": 9,
-  "direct_request_enabled": false,
-  "is_enabled": true
-}
-```
-
-Update payloads use the same field contract as create and do not mutate access targets. Existing access targets and private Terminal Targets are preserved and remain managed by model-scoped target and connection routes. Response `200`: Updated model object. Returns `409` if `model_id` conflicts within the effective profile. Changing `openai_accepted_format` that would break an existing mode-equal relation (own connection targets, outbound model targets, or inbound referrers) also returns `409`. Changing `api_family` returns `409` while the model owns private Terminal Targets or other models reference it through Model Targets, disabled targets included. Changing `direct_request_enabled` is a routing-affecting mutation and refreshes the last-good planning snapshot before the next request.
-
-## Delete Model
-
-```
-DELETE /api/models/{id}
-```
-
-Response `200`: `{ "deleted": true }`. Returns `409` if other models still reference this model through model targets. When deletion succeeds, the owner model's private connection rows and their internal owning access-target rows are removed in the same operation.
-
----
+Incoming model edges block deletion (409). Reassign or remove them first. Deleting the owner also removes its private Terminal Targets and their internal edges.

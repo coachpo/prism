@@ -11,7 +11,7 @@ import { projectExitMapping } from "./modelExitMapping"
  * detail Link, so everything rendered here — including the remainder line —
  * navigates to the model-config detail.
  *
- * Honesty rules from frontend/DESIGN.md apply per value: a missing endpoint or
+ * Honesty rules from frontend/docs/design.md apply per value: a missing endpoint or
  * upstream identity renders `—` with a reason and is never backfilled with the
  * owning `model_id`; non-participation is a textual state, never color-only.
  * The cell shows the upstream identity itself and does not annotate whether

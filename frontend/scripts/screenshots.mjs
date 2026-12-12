@@ -1,6 +1,4 @@
-// Visual evidence capture for Requests/Audit v2 (task-7). Mocks the v2 API
-// shapes and captures the Requests table, chain rows, failure detail sheet,
-// pricing projections, and Audit page at 1680x1050, 1200x800+sidebar, narrow.
+// These captures require a local server on port 15299 and use an untagged auth mock.
 import { chromium } from "@playwright/test";
 import path from "node:path";
 import fs from "node:fs";
@@ -442,7 +440,7 @@ async function main() {
         return route.continue();
       });
 
-      // Requests list (chain view) with pricing-state column.
+      // Requests list (chain view).
       await page.goto(`${BASE}/observe/requests`, { waitUntil: "networkidle" });
       await page.getByTestId("request-logs-table").waitFor({ timeout: 15000 });
       await page.waitForTimeout(800);
@@ -460,9 +458,6 @@ async function main() {
       await page.waitForTimeout(1000);
       await page.screenshot({ path: path.join(OUT, `audit-page-${viewport.name}.png`), fullPage: false });
 
-      // Streaming audit: message reassembly with tool-call card. The fixture
-      // is keyed on audit_id=202; the tool card must actually render or the
-      // capture fails loudly (no silent fallback to the failure page).
       await page.goto(`${BASE}/observe/requests/1327/audit?audit_id=202`, { waitUntil: "networkidle" });
       await page.getByTestId("dedicated-audit-detail").waitFor({ timeout: 15000 });
       await page.getByTestId("tool-call-card").waitFor({ timeout: 15000 });

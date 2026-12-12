@@ -1,11 +1,11 @@
 # Settings Guidance
 
-Keep global retention policy/preflight/job acceptance here; execution belongs to `../../../platform/managementjobs/`. Costing/timezone and API-family audit settings remain profile-scoped. Auth transitions belong to [auth](../auth/AGENTS.md).
+Keep [auth transitions](../auth/AGENTS.md) outside settings, and profile costing and audit separate from global retention acceptance.
 
-- Timezone shares the costing CAS; there is no standalone timezone route. An established reporting-currency epoch changes only through the migration preview/commit flow.
-- Currency migration uses bounded owner snapshots, chunked drafts, signed cursors, complete role-keyed cards, immutable evidence, and one atomic active-epoch cutover (`currency_migration_*.go`). Current cards never come from legacy template evidence. `archive_unused_fx` writes its archive ledger without changing the active epoch, templates, or source FX authoring.
-- Audit PUT replaces exactly the `openai`, `anthropic`, and `gemini` policies with `disabled|metadata_only|body_capture`. Preserve group revision/CAS, replay identity, and affected-writer admission in `audit_policy_transaction.go`.
-- Preserve NULL retention policies on fresh installs and classify retained values without silent cleanup or clamping. Consume actual coverage through the stats owner projection, including its revisions, fence, freshness, and gaps.
-- Retention enablement (`null -> N`), shortening, and manual cleanup require a fresh preflight and keyword confirmation. Keep token scope and owner/principal/revision checks sealed; durable replay is checked before rejecting an already consumed token.
-- Manual acceptance queues a durable job and does not revoke coverage. Only the platform executor's final publish advances the deletion floor/epoch; HTTP handlers never delete rows or partitions inline.
-- Keep shared operation identity and flat typed settings errors in `settings_operations.go`, `settings_request_identity.go`, and `problems.go` rather than adding branch-specific replay or error conventions.
+- Share one costing and timezone guard; change an active reporting currency through [migration](../../../../../docs/management-api/settings.md#currency-migration-owner-handoff) only.
+- Preserve bounded snapshots, chunked sealed drafts, signed cursors and complete current role cards in atomic cutover; archive unused FX without cutover or repricing.
+- Require complete family replacement under one audit revision with replay identity and writer admission.
+- Keep fresh retention policies unset and legacy problems explicit; use the complete owner coverage projection, not clamping or guesses.
+- Require fresh [destructive preflight](../../../../../docs/observability-api/retention-settings.md) with keyword, owner, principal and revision checks; resolve durable replay before rejecting a spent token.
+- Queue manual jobs without deleting or revoking coverage inline; reserve final floor and epoch publication for the platform executor.
+- Keep operation identity and typed settings errors shared across branches.

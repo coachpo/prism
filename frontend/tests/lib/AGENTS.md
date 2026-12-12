@@ -1,6 +1,6 @@
 # Node seam tests
 
-- A focused check may use `node --test tests/lib/<file>.test.mjs`.
-- Use `createTsModuleLoader()` from `../helpers/loadTsModule.mjs` for TS imports/`@/` resolution and inject narrow mocks. It transpiles modules for Node; this layer is not a TypeScript compiler or jsdom test runner.
-- Use Node `assert/strict` against exported behavior and server-shaped payloads. Preserve route, profile-scope, snake_case, null/omission, and pricing-role distinctions in the existing client/form seams.
-- Do not move Playwright/React Testing Library here or hide contract mismatches behind global mocks.
+- From `frontend/`, focus a seam with `node --test tests/lib/<file>.test.mjs`.
+- Load TypeScript and `@/` through `createTsModuleLoader()` in `../helpers/loadTsModule.mjs`; transpilation is not type checking.
+- Assert exported behavior with `node:assert/strict` and server-shaped payloads preserving route, profile, snake case, null/omission and price roles.
+- Use narrow mocks; keep React and browser tests in [their own runners](../AGENTS.md).

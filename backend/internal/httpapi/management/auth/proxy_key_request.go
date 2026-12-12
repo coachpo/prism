@@ -1,9 +1,5 @@
 package auth
 
-// This file owns proxy-key request validation, expiry normalization, and the
-// transaction-bound usage handoff. Row scans, capacity locks, and secret
-// replacement remain in proxy_key_store.go.
-
 import (
 	"context"
 	"fmt"

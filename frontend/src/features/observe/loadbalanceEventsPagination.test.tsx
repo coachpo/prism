@@ -1,7 +1,5 @@
-// C1 regression: the event timeline must issue a real read for the URL's
-// target page — both when the operator clicks a pagination control and when a
-// deep link carries an `event_cursor`. Before the fix, clicking 下一页 only
-// rewrote the URL; no request ever followed.
+// Read the page identified by the event cursor on both navigation
+// and direct deep links; changing the URL alone is insufficient.
 import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";

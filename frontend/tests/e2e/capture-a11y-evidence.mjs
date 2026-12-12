@@ -1,5 +1,4 @@
-// Keyboard/focus/screen-reader evidence assertions for the Endpoint UX.
-// Run: node tests/e2e/capture-endpoint-evidence.mjs (vite dev server on 15174)
+// Local keyboard and focus checks use a separate Vite server and an untagged auth mock.
 import { chromium } from "@playwright/test";
 
 const baseURL = process.env.PLAYWRIGHT_BASE_URL || "http://127.0.0.1:15174";

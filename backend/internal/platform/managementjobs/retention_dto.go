@@ -6,9 +6,9 @@ import (
 	"time"
 )
 
-// Settings job-center DTOs (SPEC §7.2). Every numeric quantity is rendered as
-// a string with an explicit accuracy discriminator so the UI can tell an exact
-// count from an estimate from an unavailable fact.
+// Preserve the distinction between exact, estimated and unavailable
+// job evidence; callers must not treat a missing count as zero.
+// The wire types distinguish counters from numeric version and retry fields.
 
 // RetentionJobSummaryDTO mirrors GlobalRetentionJobSummary.
 type RetentionJobSummaryDTO struct {

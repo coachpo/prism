@@ -646,7 +646,7 @@ async function mockCatalogRoutes(page: Page, options: CatalogMockOptions = {}) {
   return state;
 }
 
-// 「外部目录来源」是支持性的只读证据区，DESIGN.md 的 Layout Composition 要求
+// 「外部目录来源」是支持性的只读证据区，docs/design.md 的 Layout Discipline 要求
 // “不属于当前任务的参考面板默认折叠并记住操作员的选择”，所以模型详情页打开时
 // 该区块是收起的。models.dev 的 journey 因此从操作员展开区块这一真实步骤开始。
 async function expandExternalCatalogSection(page: Page) {
@@ -742,7 +742,7 @@ test("catalog candidate pager appends all pages and selects a later candidate", 
     "openai",
   );
   // 手动坐标字段的可见标签在术语统一后是「models.dev 目录模型 ID」：
-  // DESIGN.md 的 Copy 约定界面用简体中文术语（模型 ID），不直接暴露后端字段名。
+  // docs/design.md 的 Copy 约定界面用简体中文术语（模型 ID），不直接暴露后端字段名。
   await expect(
     dialog.getByRole("textbox", { name: "目录中的模型名称" }),
   ).toHaveValue("paged-46");

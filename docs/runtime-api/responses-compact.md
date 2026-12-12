@@ -1,10 +1,3 @@
 # Responses Compact
 
-[Back to runtime api](../runtime-api.md)
-
-```
-POST /v1/responses/compact
-```
-
-Request uses the OpenAI Responses compaction format, including body-bound `model` and `input`.
-Response: Proxied directly from the upstream OpenAI-compatible endpoint. Canonical operation name: `openai.responses.compact`.
+Send a Responses compaction body with model and input to a Responses-capable route. This operation is non-streaming and uses Responses usage semantics, not the top-level input-count contract. See the [runtime contract](../runtime-api.md).

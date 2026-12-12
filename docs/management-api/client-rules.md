@@ -1,86 +1,9 @@
 # User-Agent Client Rules (System Global + User Profile-Scoped)
 
-[Back to management api](../management-api.md)
+[List and read](../../backend/internal/httpapi/management/configrules/user_agent_client_store.go) include system and effective-profile rules, including disabled ones by default. Even with `include_disabled=false`, disabled system rows can be present. Check the enabled flag before using a rule.
 
-## List User-Agent Client Rules
+[Patterns](../../backend/internal/httpapi/management/configrules/user_agent_client_validation.go) must compile as Go regular expressions. Client attribution matches the caller's User-Agent, not the upstream client's.
 
-```
-GET /api/config/user-agent-client-rules
-```
+For [display classification](../../backend/internal/domain/stats/user_agent_rules.go) try enabled profile rules before system rules, then by ID, case-insensitively. User patterns may repeat; system patterns are unique. List order is not classification precedence.
 
-Query parameters:
-
-- `include_disabled` (boolean, default `true`): Whether to include disabled rules in the list.
-
-Response `200`:
-
-```json
-[
-  {
-    "id": 1,
-    "name": "Codex",
-    "pattern": "codex",
-    "enabled": true,
-    "is_system": true,
-    "profile_id": null,
-    "created_at": "2025-01-01T00:00:00Z",
-    "updated_at": "2025-01-01T00:00:00Z"
-  }
-]
-```
-
-The list returns system rules plus any user rules in the effective profile.
-
-## Get User-Agent Client Rule
-
-```
-GET /api/config/user-agent-client-rules/{rule_id}
-```
-
-Response `200`: Single rule object.
-
-## Create User-Agent Client Rule
-
-```
-POST /api/config/user-agent-client-rules
-```
-
-Request:
-
-```json
-{
-  "name": "My SDK",
-  "pattern": "my-sdk",
-  "enabled": true
-}
-```
-
-Response `201`: Created rule object. `pattern` must be a valid regular expression.
-
-## Update User-Agent Client Rule
-
-```
-PATCH /api/config/user-agent-client-rules/{rule_id}
-```
-
-Request (all fields optional):
-
-```json
-{
-  "enabled": false
-}
-```
-
-Response `200`: Updated rule object.
-Note: For system rules (`is_system: true`), only `enabled` is mutable. Attempting to change `name` or `pattern` returns `400`.
-
-## Delete User-Agent Client Rule
-
-```
-DELETE /api/config/user-agent-client-rules/{rule_id}
-```
-
-Response `200`: `{ "deleted": true }`.
-Note: Delete is only available for effective-profile user rules. Attempting to delete a system rule through this route returns `404` because system rows are not in the profile-owned delete scope.
-
----
+For [system rows](../../backend/internal/httpapi/management/configrules/user_agent_client_routes.go), submit only `enabled` on update. Sending the name or pattern returns 400. Deletion is profile-owned; a visible system rule returns 404 on delete.

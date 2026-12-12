@@ -1,8 +1,8 @@
 # Auth session coordination
 
-- `sessionCoordinator.ts` owns the process-local phase/epoch machine. Providers and views subscribe instead of introducing another auth state machine.
-- Protected-management 401 recovery shares one refresh flight. `../../lib/api/request.ts` permits at most one replay and fences responses by epoch.
+- Subscribe to the [session coordinator](../../../docs/dashboard.md#sign-in-and-session-bootstrap) instead of introducing a second phase machine.
+- Share one protected-401 refresh and at most one same-subject replay; reject stale epochs.
 - The auth-disabled 401 probe is the fixed ordinary `GET /api/models` read, single-flight and generation-bound; an exhausted incident must not restart a refresh/redirect loop.
-- Keep proactive/visibility refresh rules in `refresh.ts`; passive refresh waits while login/logout mutations are active.
-- `crossTab.ts` broadcasts only generation/auth-state signals. New identity or auth-mode changes cause re-bootstrap; never place session secrets in the broadcast or browser storage.
-- Blocking phases render `../../app/router/GlobalAccessLayer.tsx` through the route gates, without exposing stale authenticated pages or page-level 401 toasts.
+- Keep proactive and visibility policy in `refresh.ts`; defer passive refresh during login or logout.
+- Broadcast only generation and auth-state signals for re-bootstrap; keep session secrets out of broadcasts and browser storage.
+- Route blocked phases through the global access layer, never stale pages or page-level 401 toasts.

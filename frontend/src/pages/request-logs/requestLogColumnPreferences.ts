@@ -1,6 +1,4 @@
-// Versioned column preferences for the request-log table (Requests SPEC
-// §9.3/R-P1-6): visible column keys, order, and widths persisted in
-// localStorage. The pricing_state column is always part of the default set.
+// Version visible keys separately for attempt and chain columns.
 import { allChainColumnKeys } from "./chainColumns";
 import { getColumns } from "./columns";
 

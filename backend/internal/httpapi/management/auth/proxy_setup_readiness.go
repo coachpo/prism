@@ -41,7 +41,7 @@ type connectionsMatchingProjection struct {
 }
 
 // handleListProxyKeysWithSetupReadiness builds the setup readiness projection
-// on the proxy-keys list. It is read-only: the expected generation binds one
+// on the proxy-keys list. The expected generation binds one
 // immutable analyzer snapshot; a mismatch is a typed 409.
 func (s *Service) handleListProxyKeysWithSetupReadiness(w http.ResponseWriter, r *http.Request, expectedGeneration string) {
 	setNoStoreHeaders(w)

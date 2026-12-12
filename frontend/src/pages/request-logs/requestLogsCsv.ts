@@ -1,6 +1,4 @@
-// Full filtered CSV export is server-side (Requests SPEC §6.8): one
-// REPEATABLE READ snapshot, bounded rows, formula-safe cells. The frontend
-// only downloads the produced file; current-page client CSV is gone.
+// Download the complete server-filtered cohort, never the displayed rows.
 import { toast } from "sonner";
 import { getStaticMessages } from "@/i18n/staticMessages";
 import { api, ApiError } from "@/lib/api";
@@ -53,9 +51,7 @@ export function buildExportParams(
   } as StatsRequestParams;
 }
 
-// The server bounds every export (31 days, 100,000 rows) and names the limit it
-// hit; the generic 422 copy talks about a form and would send the operator to
-// look for one.
+// Explain the server’s export limit; a generic 422 would point to a nonexistent form.
 function exportFailureReason(error: ApiError): string {
   const copy = getStaticMessages().requestLogs;
   if (error.code === "export_range_exceeded") return copy.exportCsvRangeExceeded;

@@ -1,8 +1,5 @@
 /**
- * Main chart series table: every metric draws its own window-total column, not
- * just the request count. Before the fix, `cost`, `tokens` and `errors` left
- * the metric's values out of the table while the chart drew them, so the two
- * views could not be cross-checked.
+ * Each chart metric needs its own window total in the table for comparison.
  */
 import { useState } from "react";
 import { render, screen, within } from "@testing-library/react";

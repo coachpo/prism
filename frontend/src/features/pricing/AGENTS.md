@@ -1,12 +1,12 @@
 # Pricing templates and catalog import
 
-- Keep collection/cache, editor/CAS/delete, usage/history reads, and preview/commit import in `usePricingTemplateCollection.ts`, `usePricingTemplateMutations.ts`, `usePricingTemplateDetailReads.ts`, and `usePricingImportProtocol.ts`.
-- Standard uses `card`, tiered uses `base_card` plus `tier.card`, and peak/valley uses two complete role cards and a schedule. Preserve explicit zero versus missing prices and specialty configured/NULL parity across cards.
-- Tier selection is strict `>` and switches the whole request. Peak need not cost more than offpeak; the backend owns schedule geometry, DST evaluation, and revisions.
-- Keep the table shell separate from rate, usage, and history panels. Edit saves wait for a successful impact read; unknown dependency state is not zero references. Delete blocking belongs to `pricingDeletion.ts`, and concrete conflict rows come from `pricingUsage.ts`/detail reads.
-- Failed history refresh retains last-good revisions with staleness; failed first reads show retryable error. Multi-card summaries retain every role and concrete schedule windows.
+- Keep collection, editing, usage/history and import preview lifecycles separate.
+- Use complete [typed price cards](../../../../docs/management-api/pricing-templates.md) with consistent optional components; distinguish zero from missing.
+- Treat the tier threshold as strict above; leave schedule and DST evaluation to the server without assuming peak costs more.
+- Separate rate, usage and history panels; require edit impact before saving and actual conflict rows before reporting blockers.
+- Preserve roles and windows in summaries; show retry on first history failure or stale revisions on refresh failure.
 
-- `catalog/useCatalogPricingImport.ts` keys preview and drift acknowledgement to the exact source/target set. Any target change invalidates the preview; rejected commits discard it and re-read.
-- Discovery may advance one exact match to preview, but ambiguous/absent matches require explicit selection; commits always require an operator action. The pricing route preselects no Terminal Target, while model detail locks the current target. Importing prices does not bind the model.
-- `catalog/CatalogPricingDialog.tsx` owns both surfaces. Keep discovery alongside preview, display commit blockers, lock mutable controls during commit, and use the response's stored template name for success copy.
-- Success drops pricing-template/connection reference caches and re-reads. `catalog/catalogPricingPresentation.ts` owns role/component ordering and localized incompatibility reasons; unknown reasons remain visible with their code.
+- Bind preview and drift acknowledgement to the source and selected targets; discard and re-read on changes or rejection.
+- Require explicit choice unless discovery has one exact match; use the [entry-specific target defaults](../../../../docs/catalog-and-export.md) and never auto-commit or bind a model on import.
+- Share `catalog/CatalogPricingDialog.tsx`, show blockers alongside discovery, lock during commit and display the stored template name.
+- Refresh pricing and connection references together; preserve component order and show unknown blocker codes with the shared explanation.

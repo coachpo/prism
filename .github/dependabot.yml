@@ -23,7 +23,6 @@ updates:
     commit-message:
       prefix: build
     groups:
-      # Majors stay as individual PRs; minor/patch land as one weekly batch.
       go-minor-patch:
         patterns: ["*"]
         update-types: ["minor", "patch"]

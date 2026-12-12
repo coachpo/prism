@@ -1,15 +1,6 @@
 // Package managementjobs owns low-priority durable management work.
-//
-// Two job types share the management_jobs table:
-//
-//   - audit_delete is profile-scoped and runs the original single-shot
-//     executor (audit_delete.go).
-//   - log_retention is global (profile_id = 0) and runs the current retention
-//     contract: UTC day-aligned logical cutoffs, durable per-dataset policy
-//     resources, protection-gated physical reclaim (24h token TTL + 24h grace
-//     for the three Observe domains; audit uses its own fence projection),
-//     manual purge with execution-fence purge_to_time, and final epoch/coverage
-//     publication.
+// An audit_delete profile identifies the requester, not a row-level purge filter.
+// Global log_retention work uses dataset-specific protection and publication.
 //
 // Rows under the current contract carry contract_version = 2, a durable
 // operation_id/request_hash, an origin and worker_generation >= the fenced

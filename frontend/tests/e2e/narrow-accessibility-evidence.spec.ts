@@ -19,7 +19,7 @@ const NARROW_VIEWPORT = { width: 390, height: 844 };
  * 文档级横向溢出在这套 UI 上恒为零：每张表都把溢出吃进自己的滚动容器里。
  * 所以「整列被裁掉」这类回归必须在容器这一层量，而不是在 documentElement 上。
  *
- * 契约（DESIGN.md Tables · Frozen columns）要求：横向滚动的表格冻结身份列
+ * 契约（docs/design.md Tables · Frozen columns）要求：横向滚动的表格冻结身份列
  * 与操作列，且滚动区本身键盘可达。这条断言把它变成可执行的。
  */
 async function expectScrollingTablesStayNavigable(
@@ -841,7 +841,7 @@ test("connection dialog visual evidence at 1440x900 and 390x844", async ({
 /**
  * Entry-model list at 390×844: the exit-mapping cell, scope switch, and
  * identity filter stay scannable and keyboard operable, and long identities
- * keep their full value in a tooltip (DESIGN.md Tables + Honesty rules) rather
+ * keep their full value in a tooltip (docs/design.md Tables + Honesty rules) rather
  * than widening the page.
  */
 test("narrow 390x844 entry-model list keeps scope switch keyboard operable and long identities fully hinted", async ({

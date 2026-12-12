@@ -1,6 +1,4 @@
 /**
- * Generated-proxy-key secret session state machine (Proxy Key SPEC §10).
- *
  * The session is created exclusively from a create/rotate mutation response
  * and lives in the proxy-keys feature boundary — never in React Query data,
  * mutation data, list membership or Dialog mount cleanup. Query refetches,

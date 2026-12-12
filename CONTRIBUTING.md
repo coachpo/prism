@@ -19,13 +19,9 @@
 
 ### Source Code Size and Responsibility Rules
 
-#### Purpose
-
-These rules constrain the responsibility boundaries and maintainable size of hand-written source code, helping developers and coding agents preserve the existing architecture, avoid responsibility sprawl, and review structure proactively before a file keeps growing.
-
 Line count triggers a review; it never delivers the verdict. Whether to split is decided by the responsibility self-check: a long file that passes may stay, and a short file that fails must still be split. Any split must improve responsibility, dependency direction, testability, or change isolation; never break cohesion just to satisfy a number.
 
-Line counts in these rules are physical lines, as reported by ordinary tools such as `wc -l`. Because line count only decides when a review is triggered, no greater precision is needed.
+Line counts in these rules are physical lines, as reported by ordinary tools such as `wc -l`.
 
 #### Scope
 
@@ -43,8 +39,6 @@ The following do not take the ordinary behavior-file size signals and self-check
 Do not evade these rules by disguising behavioral code as configuration, macros, callbacks, generated code, or data tables.
 
 #### Responsibility Self-Check
-
-The self-check is the gate in these rules. None of the three questions requires understanding the full business logic — each can be answered from the file's header, its exported symbols, and its call relationships — and each one points directly at a split boundary when it fails.
 
 **1. Can the responsibility be stated in a single phrase?**
 
@@ -72,28 +66,21 @@ If a file cannot pass one of these questions for a verifiable structural reason 
 - When an ordinary hand-written behavior file exceeds 300 lines, run the responsibility self-check. Passing all three questions is enough to continue, with no added justification in the change description; failing any question means splitting along the boundary that question identifies.
 - When a function or method reaches about 50 lines, check whether it mixes several phases, abstraction layers, error-handling strategies, or side effects. To keep a longer function, you must be able to explain its continuity and its testable boundary.
 
-These numbers decide only when a review is triggered, never whether to split. The logical density they correspond to varies widely across languages, so they must not be enforced as caps.
-
 #### Responsibility and Splitting Principles
 
-- Every file should have one clearly stateable primary responsibility and one primary reason to change.
 - Split along domain boundaries, module boundaries, state lifecycles, input/output boundaries, or side-effect boundaries.
 - Entry points, composition roots, and routing layers stay thin, mainly handling assembly, dispatch, and boundary conversion; do not impose a uniform line limit on them that is detached from project facts.
 - New responsibilities belong in the correct existing module, or in a new module with an explicit interface; convenience of access is never a placement reason.
-- Extraction should reduce cognitive load and preserve or improve dependency direction, naming, tests, and error handling.
 
 The following mechanical splits are prohibited:
 
 - Cutting by line count into `part1`, `part2`, or sibling files with unclear meaning;
-- Collecting unrelated logic into a generic `utils`, `helpers`, or "common" module;
 - Adding pass-through wrappers, proxy layers, or interfaces with no business meaning;
-- Hiding complexity behind nested callbacks, macros, configuration, or generation steps;
-- Moving code without forming a new responsibility boundary or test boundary.
+- Hiding complexity behind nested callbacks, macros, configuration, or generation steps.
 
 #### Legacy Large Files
 
 - An existing large file does not become a refactoring target for unrelated changes because of its size alone.
-- When modifying a legacy large file, do not keep adding new independent responsibilities to it.
 - Change history is verifiable evidence when judging whether a natural split boundary exists: if one region of the file has never been modified together with the rest across recent commits, it carries an independent reason to change, and its extent is the split boundary.
 - If a safe, natural, verifiable split boundary exists near the current change, extract that boundary first and run the applicable verification.
 - If splitting would widen the scope, change behavior, or lack verification conditions, keep the current modification local and explain in the change description why it was not split; never use a sweeping incidental refactor to mask the current requirement.
@@ -106,12 +93,6 @@ Before starting to code:
 2. Confirm the target module, the permitted dependency directions, and the existing implementation; a new file must have an explicit owning module in `ARCHITECTURE.md` — settle that placement before implementing;
 3. Check the current size and responsibility of the files you plan to modify or add.
 
-While coding:
-
-1. Keep checking whether you have added an independent responsibility, crossed an architectural boundary, or duplicated an existing capability;
-2. Split at natural boundaries as they appear, rather than handling it mechanically once the file is finished;
-3. Keep entry points and composition code thin, leaving business rules in the modules that own them.
-
 Before finishing:
 
 1. Run the project's applicable tests, static checks, and build verification;
@@ -121,19 +102,18 @@ Before finishing:
 
 ### Project Engineering Rules
 
-Follow [Architecture](ARCHITECTURE.md) and the [shared design and implementation principles](#设计与实现). [Product Scope](#product-scope) defines the single-operator scope, with its [requirements](#non-functional-requirements) and [v1 exclusions](#out-of-scope-v1).
-
 Read the [backend contribution guide](backend/CONTRIBUTING.md) for Go ownership, migrations and validation, or the [frontend contribution guide](frontend/CONTRIBUTING.md) for dashboard work and browser validation. Packaging and deployment changes use the root launcher and the single app image described in [Operations](docs/operations.md).
 
 #### Cross-Cutting Rules
 
-- LLM upstream changes must evaluate streaming and non-streaming coverage across operation shapes, not just provider families: OpenAI Chat Completions (`/v1/chat/completions`), Responses (`/v1/responses`), and image generations/edits (`/v1/images/generations`, `/v1/images/edits`), Gemini, and Anthropic.
-- OpenAI capability authoring has two independent dimensions: `openai_accepted_format`/`openai_text_capability` (text wire protocol, strict equality) and `openai_image_operations`/`openai_image_capability` (image support, containment). Neither dimension may be used to answer for the other, and an OpenAI model or Terminal Target must declare at least one of them.
-- When a change touches the launcher or deployment surface, keep `start.sh`, the root Compose bundle, and the container docs aligned (ports, same-origin proxying, bootstrap defaults).
+- Check streaming and non-streaming behavior by [registered operation](backend/internal/httpapi/runtime/operations.go), not just provider family.
+- Change management route specs, their [generated contract](backend/CONTRIBUTING.md#contract-changes) and the [frontend scope matcher](frontend/src/lib/api/profileScope.ts) together. Pair auth problems with decoding, recovery and locale changes; keep backend and browser credential matchers aligned. Update DTOs, contract tests and wire types together, without browser aliases.
+- Preserve both [OpenAI capability dimensions](docs/runtime-api.md): exact text equality and independent image containment. Require at least one.
+- Keep launcher, Compose and image changes aligned with [Operations](docs/operations.md) and startup integration assertions for ports, same-origin proxying and persistent bootstrap.
 - Do not use `v1`/`v2` generation markers (including `_v2`, `-v2`, or `V2`) in hand-written source-file names or Go/TypeScript symbols as a simple split; keeping `foo_v2` beside `foo` instead of restructuring `foo` is the mechanical split prohibited by [Source Code Size and Responsibility Rules](#source-code-size-and-responsibility-rules).
 - When a second implementation is required, refactor the original and new implementation together in one change: settle the final file set and each file's single responsibility, then run the responsibility self-check on that final set; do not leave source-level generation names as the migration's steady state.
 - This rule governs hand-written source-file names and Go/TypeScript symbol names, where the compilers verify references after a rename; string literals and wire values are outside this naming rule.
-- This rule does not govern database identifiers: tables such as `observability_v2_upgrade_state`, columns such as `v1_accepted_outbox_count`, `CHECK`-constrained values such as `schema_version` 1/2, and persisted state values such as `draining_v1` are data. Renaming them is a migration that needs explicit authorization and a verified backup per the [retained-data policy](#retained-data-and-compatibility-policy).
+- This rule does not govern database identifiers. Renaming them is a migration that needs explicit authorization and a verified backup per the [retained-data policy](#retained-data-and-compatibility-policy).
 - Two source generations may coexist only inside a live migration window, and the owning `AGENTS.md` must record the objective fact that ends that window; unregistered coexistence is a violation, not a pending task.
 
 Prefer the standard library, platform-native features, and fitting existing dependencies in that order before adding a new dependency. For a significant design decision affecting boundaries, data ownership, security or long-lived dependencies, record the rationale, primary trade-offs and verification method. For custom designs, state why existing solutions fail the verified constraints. When evidence is thin and risk high, define observable success, failure and exit conditions, then use the smallest authorized reversible check.
@@ -146,30 +126,28 @@ Prefer the standard library, platform-native features, and fitting existing depe
 
 ### Product Scope
 
-Prism is a lightweight, self-hosted application that acts as a unified proxy for multiple LLM API families. It lets a single user configure, route, and load-balance requests through a web-based management UI.
+The target is a single operator managing native LLM traffic and investigating usage and cost on a trusted LAN. No external-user or public service is in scope. Management uses Default profile 1 for scoped operations. Proxy keys are instance-wide, not per model.
 
-The target is a single operator managing native LLM traffic and investigating usage and cost on a trusted LAN. The running home-LAN instances serve that operator; no external-user or public service is in scope. Current deployment and user-facing limits are in the [README](README.md) and [Operations](docs/operations.md#deployed-instances). Management stays pinned to Default profile id `1`; proxy-key scope is instance-wide and independent of management authentication.
-
-### Non-Functional Requirements
+#### Non-Functional Requirements
 
 | Requirement | Target |
 | --- | --- |
-| Deployment | Root Compose runs one Prism app image plus PostgreSQL. The app packages the Go backend behind Nginx. The local launcher runs PostgreSQL, backend, and optional Vite frontend. Go's `time.LoadLocation` must be able to resolve configured IANA timezones in the runtime image. An unresolvable timezone excludes the affected scheduled Terminal Target and can produce `terminal_target_schedule_unresolvable`. Recheck timezone availability when changing the base image. |
-| Authentication | Optional operator auth for `/api/*`; optional proxy API keys for `/v1/*` and `/v1beta/*` |
+| Deployment | Go's `time.LoadLocation` must be able to resolve configured IANA timezones in the runtime image. An unresolvable timezone excludes the affected scheduled Terminal Target and can produce `terminal_target_schedule_unresolvable`. Recheck timezone availability when changing the base image. |
+| Authentication | When auth is enabled, use operator sessions for protected management requests and proxy keys for runtime requests. |
 | Latency overhead | Target below 50 ms of added proxy latency |
 | Concurrent requests | Target at least 10 simultaneous proxy requests |
 | Database | PostgreSQL (Go-managed startup migrations) |
 | API standard | [HTTP API references](ARCHITECTURE.md#api-contracts) |
 | CORS | Local launcher traffic stays same-origin through the Vite proxy in `full` mode; standalone frontend workflows can still target an explicit backend base URL |
 
-### Out of Scope (v1)
+#### Out of Scope (v1)
 
 - Auth-based multi-tenancy, multi-operator RBAC, and per-user data isolation beyond the single-operator auth surface and profile namespace isolation
 - Usage-based billing/accounting integrations beyond Prism's built-in telemetry and costing reports
 - Global runtime rate limiting outside per-Terminal Target `qps_limit` and in-flight limits
 - Routing-schedule extensions beyond recurring weekly windows: calendar date ranges, holiday calendars, and cron expressions; a separate enable switch that keeps the windows while suspending them (clearing the schedule deletes the windows); an audit trail for schedule changes
 - External secret-manager integrations beyond Prism's built-in endpoint-secret encryption at rest
-- Proxy API key scoping. A key is an instance-wide credential: it can call every enabled direct-entry model through that model's accepted registered operations, and direct entries enabled later are automatically in scope. v1 deliberately ships this single scope instead of per-model, per-Endpoint, per-API-family, per-operation, rate, token, or spend limits on an individual key, and the Proxy API Keys page states the limitation in the UI rather than leaving it implicit. Introducing scopes later would touch the key data model and its migration, the runtime authorization path, the management API and its UI, and would require deciding the default scope for keys that already exist.
+- Proxy API key scoping. A key can call every enabled direct-entry model through its registered operations, including entries enabled later. Disclose that scope in the key UI. Introducing narrower scopes requires an explicit migration decision for existing keys.
 
 ## 兼容与迁移
 
@@ -187,9 +165,9 @@ Prism’s running LAN databases and their matching bootstrap files are retained 
 
 - Recovery requires a PostgreSQL backup and the matching bootstrap file; an inventory listing alone does not verify restorability.
 - Startup applies the checked-in migration sequence and its guards. An old database is not assumed compatible merely because the current version starts on a fresh database. In particular, `000023_pricing_template_kind_cards.sql` refuses retained old pricing/currency-migration rows before its destructive shape change; any rebuild requires explicit authorization and a verified backup.
-- Later catalog bindings, Pi bind-time identity, output-rate evidence, Terminal Target upstream identity, direct-entry qualification, and request-scoped reroute status codes have data-preserving migration contracts. Historical gaps remain explicit rather than being fabricated from current configuration. Detailed schemas and evidence semantics belong in the [data model](docs/data-model.md).
+- Preserve existing records when evolving catalog bindings, output-rate evidence, upstream identities, entry qualification and reroute policy. Historical gaps remain explicit rather than being fabricated from current configuration. See the [data model](docs/data-model.md).
 - The [direct-entry reclassification runbook](docs/operations.md#direct-request-entry-reclassification), its `scripts/operations/direct-request-entry-reclassification.sql` companion, and the integration acceptance test ship in source. The procedure is operator-invoked only and never runs during startup; its existence or the 000032 migration stamp does not prove that it has been applied to an instance.
-- Bootstrap settings are file-backed and restart-applied. Valid existing files are preserved. The removed `runtime.transport` block is rejected; mail and exporter telemetry fields are parse-only compatibility inputs. The full startup contract is in [Startup config file](docs/operations.md#startup-config-file).
+- Bootstrap settings are file-backed and restart-applied. Valid existing files are preserved. The full startup contract is in [Startup config file](docs/operations.md#startup-config-file).
 - The no-shim convention governs code, API, and schema shape. A shape change that cannot carry existing data forward needs an explicit decision and a verified backup first.
 - Evolution of the operation registry, bootstrap schema, DB lanes, retained partitions and durable outboxes stays within their documented owners and requires regression coverage.
 
@@ -243,7 +221,7 @@ Keep a single authority per contract. Use [Architecture](ARCHITECTURE.md) for bo
 - 不在界面解释数据模型、校验顺序、配置名、内部标识或算法；标签足够清楚时，不另加文字解说控件。
 - 精简解释，不删保护措施。保留不可逆操作或金融操作的明确确认、同屏唯一展示的值，以及承担实际功能的文字。
 
-The [design system](frontend/DESIGN.md) owns required empty, unavailable, and recovery states, including the cues that let operators act.
+The [design system](frontend/docs/design.md) owns required empty, unavailable, and recovery states, including the cues that let operators act.
 
 ## 提交约定
 
@@ -261,14 +239,10 @@ The [design system](frontend/DESIGN.md) owns required empty, unavailable, and re
   - `Notes`：仅写审查者需要了解的限制、合并后的手动步骤或需重点审查的事项。
 - 仅依据分支差异和提交撰写正文；只在分支名、提交或请求提及时引用关联议题。不写工期、工作量估算或人员安排。
 
-## Local Development Startup
-
-Start from the [README quick start](README.md#local-development). The root launcher owns the local PostgreSQL and same-origin Vite setup. For separate unit workflows, use [backend](backend/CONTRIBUTING.md) or [frontend](frontend/CONTRIBUTING.md) instructions. Bootstrap ownership, recovery and image defaults are in [Operations](docs/operations.md).
-
 ## Releases
 
 Run the [release helper](release.sh) from the repository root with Git, Go, Node.js, pnpm, and a reachable `origin`. `./release.sh patch --dry-run` previews the file changes and commands. It checks the four current versions, requires a forward version and an unused tag, and queries `origin` for that tag without pushing.
 
 An authorized live release uses `./release.sh patch`, `./release.sh minor`, `./release.sh major`, or `./release.sh X.Y.Z` from a clean `main` that is current with `origin/main`. It updates `VERSION`, `backend/VERSION`, `frontend/VERSION`, and `frontend/package.json` together, runs the backend entrypoint tests, verifies backend version metadata, builds the frontend, and then commits, tags, and pushes. Instance upgrades are a separate operator procedure.
 
-`.github/workflows/docker-images.yml` publishes only `ghcr.io/coachpo/prism` for `linux/arm64`. A `v*` tag requires green CI for its commit and moves `latest`; manual workflow dispatch does not move `latest`. `.github/workflows/cleanup.yml` only prunes untagged single-image container versions. See [Operations](docs/operations.md) for deployed-instance inspection, backup, upgrades, and recovery.
+`.github/workflows/docker-images.yml` publishes only `ghcr.io/coachpo/prism` for `linux/arm64`. A `v*` tag requires green CI for its commit and moves `latest`. `.github/workflows/cleanup.yml` only prunes untagged single-image container versions. See [Operations](docs/operations.md) for deployed-instance inspection, backup, upgrades, and recovery.

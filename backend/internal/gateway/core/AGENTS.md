@@ -1,5 +1,4 @@
 # Gateway Core
 
-- Hook payload access must be explicit and clone-safe. Declare the minimum body/header read/write permissions and preserve execution records for rejection and transformation paths; `hooks_test.go` exercises this boundary.
-- Carry generic operation metadata supplied by runtime. Do not introduce vendor path parsing or a second supported-operation list.
-- Keep route reason and selected-target metadata compatible with routing, accounting, and runtime projections when changing shared types.
+- Require explicit minimal hook permissions, clone-safe payload access and execution records on rejection or transformation; exercise `hooks_test.go`.
+- Keep selected-target metadata compatible with routing, accounting, and runtime projections when changing shared types.

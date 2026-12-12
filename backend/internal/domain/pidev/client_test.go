@@ -327,10 +327,7 @@ func TestParseCatalogRejectsNonPositiveLimits(t *testing.T) {
 	}
 }
 
-// qwen3Dot8FlashFixture is the pi.dev directory shape docs/catalog-and-export.md (Client Model Configuration Export)
-// documents as the confirmed multi-candidate example: qwen3.8-flash has two
-// exact Chat candidates, one exact Anthropic candidate, no Responses
-// candidate, and one decoy under a different exact id that must never match.
+// The prefixed directory ID is a decoy, not an exact candidate.
 const qwen3Dot8FlashFixture = `{
 	"qwen-token-plan": {"qwen3.8-flash": {"id": "qwen3.8-flash", "api": "openai-completions", "provider": "qwen-token-plan"}},
 	"qwen-token-plan-cn": {"qwen3.8-flash": {"id": "qwen3.8-flash", "api": "openai-completions", "provider": "qwen-token-plan-cn"}},

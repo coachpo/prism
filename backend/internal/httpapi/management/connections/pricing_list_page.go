@@ -1,9 +1,6 @@
 package connections
 
-// Bounded Pricing list pages are the owner handoff used by Settings currency
-// drafts and other large-template consumers. The legacy no-query list remains
-// only for existing internal callers; every paged request is authenticated,
-// keyset-ordered, generation-bound, and never loads the full active set.
+// Use generation-bound keyset pages for currency drafts; never load the full inventory.
 
 import (
 	"context"

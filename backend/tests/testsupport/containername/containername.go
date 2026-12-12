@@ -1,6 +1,5 @@
 // Package containername derives safe, branch-scoped Docker container names for
-// test harnesses so concurrent worktrees sharing one Colima/Docker daemon never
-// collide on shared containers, networks or volumes.
+// test harnesses. The prefix alone is not unique across normalized branch names.
 package containername
 
 import (

@@ -17,7 +17,6 @@ Usage: ./release.sh [--dry-run] [--yes] <patch|minor|major|X.Y.Z>
 
 Examples:
   ./release.sh patch --dry-run
-  ./release.sh 0.2.8 --yes
 
 Options:
   --dry-run  Preview file changes and git commands without modifying files.

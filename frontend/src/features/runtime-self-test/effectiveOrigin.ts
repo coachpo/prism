@@ -1,6 +1,4 @@
 /**
- * Effective runtime origin resolution (Proxy Key SPEC §8.1).
- *
  * The management API base may be a standalone absolute backend origin
  * (VITE_API_BASE) or same-origin (launcher/container deployments). Runtime
  * URLs are built from the same effective backend origin — never from the

@@ -1,8 +1,4 @@
-// Operation-aware streaming transcript (Requests SPEC §8.2/§8.3/§11.1):
-// accumulates SSE events into a readable message transcript with tool calls
-// and tool results. Covers OpenAI Chat Completions, OpenAI Responses,
-// Anthropic Messages, and Gemini streams. Also extracts tool calls/results
-// from non-streaming request/response bodies.
+// Tool calls and results are parser evidence, not readable conversation or copy targets.
 import type { SseEvent } from "./sseFraming";
 
 export interface TranscriptTurn {

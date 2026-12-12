@@ -1,7 +1,4 @@
-// Honesty Contract, route readiness card: a failed diagnostics read must own
-// the panel area instead of removing it. Before this, "not read yet", "read
-// failed" and "the backend has no diagnostics" were all one null and the panel
-// simply vanished, so a broken fetch looked exactly like a clean empty result.
+// Keep failed diagnostics visible and distinct from pending and empty results.
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";

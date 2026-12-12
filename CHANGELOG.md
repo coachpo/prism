@@ -1,6 +1,6 @@
 # Prism Changelog
 
-This history covers the surviving repository tags from `v1.0.9` through `v1.1.21`. See [Operations](docs/operations.md#deployed-instances) for deployment observations and image availability where recorded.
+See [deployment acceptance](docs/deployment-e2e.md) for historical image availability and deployment observations.
 
 ## v1.1.21
 
@@ -17,10 +17,6 @@ This history covers the surviving repository tags from `v1.0.9` through `v1.1.21
 ## v1.1.18
 
 - Added configurable request-scoped upstream rejection codes to routing strategies. Request history distinguishes a reroute from a Ban Policy failover.
-
-## v1.1.17
-
-- Carries forward the catalog reasoning-price fix from `v1.1.16`.
 
 ## v1.1.16
 
@@ -126,10 +122,6 @@ This history covers the surviving repository tags from `v1.0.9` through `v1.1.21
 
 - Added static routing diagnostics and corrected mixed target ordering, capability presentation, and Observe chart binding.
 
-## v1.0.15
-
-- No user-facing changes.
-
 ## v1.0.14
 
 - Completed ingress-chain and cost-segment views. Corrected pricing and retention boundary identity and protected request and audit responses from caching.
@@ -149,7 +141,3 @@ This history covers the surviving repository tags from `v1.0.9` through `v1.1.21
 ## v1.0.10
 
 - Corrected routing policy table overflow, pricing reference counts, launcher port ownership, and in-page scroll preservation.
-
-## v1.0.9
-
-- Earliest surviving tag. This commit squashes earlier history, leaving no per-version changes before this baseline in the repository.

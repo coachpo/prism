@@ -1,5 +1,4 @@
-// Requests/Audit request-log DTOs (Requests SPEC §3.4/§6.4/§6.5).
-// Backend emits the request-log BIGINT/micros fields as JSON numbers.
+// Keep request-log IDs as decimal strings even where counts and costs are numbers.
 
 import type { ApiFamily } from "./vendor";
 import type { QueryCoverage } from "./config-audit-settings";
@@ -281,7 +280,6 @@ export type PricingCardRole =
 
 export type FinalResult = "completed" | "failed" | "client_disconnected";
 
-// Request-log chain row (Requests SPEC §6.4).
 export interface RequestLogChainRow {
   request_log_id: string;
   row_kind: RowKind;
@@ -481,7 +479,6 @@ export interface ChainResponse {
   samples: Record<string, number>;
 }
 
-// Unified failure projection (Requests SPEC §6.4 exact detail).
 export interface FailureProjection {
   category:
     | "planning"

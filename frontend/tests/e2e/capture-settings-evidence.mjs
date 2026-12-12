@@ -1,14 +1,11 @@
-// Settings 1200/1680 responsive evidence capture (Settings SPEC §12.5/§15).
 // Run: node tests/e2e/capture-settings-evidence.mjs (vite dev server on 15174)
-// Captures scope=instance (retention + jobs) and scope=global (billing/audit)
-// at 1680x1050 and 1200x800, plus a retention preflight dialog evidence frame.
 import { chromium } from "@playwright/test";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const baseURL = process.env.PLAYWRIGHT_BASE_URL || "http://127.0.0.1:15174";
-// Resolve against this file, not the caller CWD, so the evidence always lands
-// in the repository-local artifacts/evidence directory.
+// Unless an output directory is supplied, resolve relative to this file,
+// not the directory from which the capture was launched.
 const evidenceDir = process.env.EVIDENCE_DIR
   || join(dirname(fileURLToPath(import.meta.url)), "../../../artifacts/evidence");
 

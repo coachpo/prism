@@ -1,12 +1,12 @@
 # Domain Ownership
 
-Keep these packages HTTP-neutral: handlers, authentication, profile selection, and response serialization belong in `../httpapi/`; process composition and lane allocation belong in `../platform/`. Domain stores may use injected query/partition interfaces without owning infrastructure lifecycle.
+Keep the [domain](../../ARCHITECTURE.md) HTTP-neutral; inject query and partition access without taking ownership of infrastructure, authentication or profile selection.
 
-- `modelrouting/` owns graph diagnostics and route witnesses. Keep all configured nodes available for recursive Model Targets; `direct_request_enabled` gates client-entry roots and representative witnesses only.
-- `terminaltarget/upstream_model_id.go` is the shared trim/non-blank/200-rune wire-identity validator. `custom_request_parameters.go` is the shared parser, validator, and shallow overlay; consumers must not fork its protected keys, limits, or canonicalization rules.
-- `terminaltarget/routing_schedule.go` owns eligibility through `DecideAt`; no windows means unrestricted. Keep compiled schedules immutable and methods on value receivers because runtime snapshots share their backing slices. Pricing windows in `pricing_schedule.go` reuse geometry but belong to pricing revisions and the frozen ingress clock.
-- `pidev/` owns catalog transport, revision/schema checks, exact candidates, and bounded same-API model-ID search. `modelexport/` owns deterministic Pi and OpenCode renderers with independent clock-free fact digests.
-- Render from the persisted effective Pi template plus caller-supplied Prism origin/provider/credential and current pricing facts. Do not read stored endpoint keys, infer client URLs from upstream endpoints, fetch the live catalog, or trust a request coordinate as anything beyond an assertion against the binding.
-- Validate source and override Pi leaves with the pinned schema in `pidev/compat.go` and `modelexport/render_pi_schema.go`. Sanitize catalog compatibility fields through the per-API allowlist, preserve sorted dropped paths, and reject invalid manual overrides. Preserve explicit null versus omitted fields and thinking-level keys.
-- Export cost only for one representable USD/PER_1M five-component shape across all reachable targets with reasoning price equal to output price. Missing components omit the entire cost group with a warning; explicit zero stays free. Pi supports at most one strict positive-threshold tier.
-- OpenCode 1.18.27 reads only safe persisted models.dev source/override leaves, with Prism display name and model identity taking precedence. Require valid positive context/output limits; preserve optional input zero and explicit false. Emit per-model SDK/API addresses under a neutral `prism` or `prism-` provider, never a global baseURL or Pi parameters. OpenCode cost supports standard rates only; all tiers and peak/valley shapes are omitted.
+- Keep recursive models in diagnostics and witness traversal; apply direct-entry gating only to roots and representative witnesses.
+- Reuse the `terminaltarget` identity validator and [shallow-overlay parser](../../../docs/runtime-routing.md#custom-request-parameter-overlay), including canonicalization, protected keys and limits.
+- Use immutable value receivers and `DecideAt` on shared schedule slices; do not confuse unrestricted routing with the frozen clock and revision ownership of pricing windows.
+- Keep [Pi and OpenCode renderers](../../../docs/management-api/client-export.md) deterministic, with independent clock-free digests.
+- Render from saved bindings, supplied Prism destination and credential and current price facts; never use endpoint secrets, upstream URLs or live discovery as inputs.
+- Apply the pinned Pi schema per API; sort dropped paths, reject invalid overrides and preserve thinking keys and null versus omission.
+- Require lossless pricing across every reachable target, omitting the complete cost on conflicts or missing components; preserve explicit zero.
+- Keep [OpenCode](../../../docs/management-api/client-export.md#opencode-11827-source-and-render) on safe saved models.dev facts, per-model SDK URLs and standard prices only; preserve explicit false and input zero.

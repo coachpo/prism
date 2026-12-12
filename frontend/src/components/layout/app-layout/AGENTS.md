@@ -1,4 +1,4 @@
 # Protected Shell
 
-- Sidebar, breadcrumbs and global search share one navigation source. Publish route entity labels through the breadcrumb provider rather than resolving them again in the header.
-- Version text uses the injected app version and build metadata; do not hard-code another visible version. Keep the shell independent of page queries.
+- Share [navigation metadata](../../../../docs/design.md#navigation-and-information-architecture) across sidebar, breadcrumbs and search; publish entity labels instead of fetching them again in the header.
+- Use injected version metadata and keep the shell independent of page queries.

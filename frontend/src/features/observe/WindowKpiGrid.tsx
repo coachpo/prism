@@ -338,7 +338,7 @@ function pricingRoleLabel(
 
 /**
  * The three cache-basis components as one proportional bar plus a legend.
- * Colors come from the `--chart-N` series tokens (DESIGN.md: data-encoding
+ * Colors come from the `--chart-N` series tokens (docs/design.md: data-encoding
  * context), never from status colors. A component measured as zero still
  * appears in the legend as a real `0`. With no rows at all the segments are
  * empty and the legend reads the true zeros.

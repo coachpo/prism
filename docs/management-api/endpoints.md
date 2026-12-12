@@ -1,75 +1,21 @@
 # Endpoints (Profile-Scoped Credentials)
 
-[Back to management api](../management-api.md)
+Use [endpoint types](../../backend/internal/httpapi/management/endpoints/types.go) for fields and the [management index](../management-api.md) for registered routes.
 
-Wire field definitions and route names are owned by [the backend source](../../backend/internal/httpapi/management/endpoints/types.go).
+List order is case-folded name, exact name, then ID. It does not determine routing order.
 
-## List Endpoints
+Duplication assigns a collision-safe name but copies the credential identity. Read responses expose key metadata, never the secret.
 
-```
-GET /api/endpoints
-```
+Supply the last RFC3339 `updated_at` as `expected_updated_at` to prevent overwrites. On `409 endpoint_stale`, refresh from the returned endpoint before retrying. Omitting the guard allows last-writer-wins.
 
-Response `200`: Array of endpoint objects in the effective profile scope, ordered by `lower(name) ASC, name ASC, id ASC`.
+## Base URL validation
 
-## List All Connections (Dropdown)
+[Endpoint validation](../../backend/internal/endpointdomain/endpoint_validation.go) trims whitespace and trailing slashes. Use HTTP(S) with a host and no user information, query or fragment. Prefix paths are allowed, but [runtime joining](../runtime-routing.md#url-path-joining) does not remove duplicate version segments.
 
-```
-GET /api/endpoints/connections
-```
+## Changes and verification
 
-Response `200`: `{ "items": [...] }` containing connection summary rows for dropdown consumers.
+An omitted, null or blank update key does not clear a credential. Only normalized URL and key-identity changes advance the configuration revision. A rename changes the edit timestamp, not key identity.
 
-## Create Endpoint
+[Verification](../../backend/internal/httpapi/management/endpoints/verify.go) sends a family-specific metadata probe, not a generation request. A stale expected revision prevents the probe. Check the outcome and whether it is still current, not just HTTP success. A failed check is not a failed save.
 
-```
-POST /api/endpoints
-```
-
-Request:
-
-```json
-{
-  "name": "Primary OpenAI",
-  "base_url": "https://api.openai.com",
-  "api_key": "sk-abc123..."
-}
-```
-
-Response `201`: Created endpoint object.
-
-## Duplicate Endpoint
-
-```
-POST /api/endpoints/{id}/duplicate
-```
-
-Response `201`: Created endpoint copy with a generated duplicate-safe name.
-
-## Update Endpoint
-
-```
-PUT /api/endpoints/{id}
-```
-
-Request:
-
-```json
-{
-  "name": "Updated OpenAI",
-  "base_url": "https://api.openai.com",
-  "api_key": "sk-new-key..."
-}
-```
-
-Optional `expected_updated_at` is an RFC3339 optimistic-concurrency guard mirroring the pricing-template contract: when supplied and different from the stored row `updated_at`, the backend returns `409` with a structured `detail` containing `code="endpoint_stale"`, a message, and the current endpoint state for immediate refresh. When omitted, behavior is unchanged (last write wins).
-Response `200`: Updated endpoint object.
-
-## Delete Endpoint
-
-```
-DELETE /api/endpoints/{id}
-```
-
-Response `200`: `{ "deleted": true }`.
-Returns `409` if any connections still reference this endpoint.
+[Direct references](../../backend/internal/httpapi/management/endpoints/references_store.go) block deletion with 409 even if disabled or ownerless. Refresh the blockers; orphan cleanup is a separate operation.

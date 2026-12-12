@@ -4507,7 +4507,7 @@ export const zhCNMessages = {
     routingResponsesLabel: "Responses",
     routingChatLabel: "Chat Completions",
     routingImagesLabel: "生图 / 改图",
-    // 非 OpenAI 家族的注册操作。DESIGN.md 允许保留 Anthropic / Gemini 这类品牌名词，
+    // 非 OpenAI 家族的注册操作。docs/design.md 允许保留 Anthropic / Gemini 这类品牌名词，
     // 但 anthropic.messages 这种点分注册标识符是内部枚举键，不上界面。
     routingAnthropicMessagesLabel: "Anthropic 消息",
     routingAnthropicCountTokensLabel: "Anthropic 计数令牌",

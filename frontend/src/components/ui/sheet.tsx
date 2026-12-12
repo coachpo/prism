@@ -47,7 +47,7 @@ function SheetOverlay({
 }
 
 /**
- * 抽屉宽度档位。DESIGN.md：详情抽屉 560px，承载载荷的详情 720px。
+ * 抽屉宽度档位。docs/design.md：详情抽屉 560px，承载载荷的详情 720px。
  * 调用处不应再写 max-w-*。
  */
 const sheetSizeClasses = {

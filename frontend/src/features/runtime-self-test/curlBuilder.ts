@@ -1,10 +1,6 @@
 /**
- * Operation-aware curl builder (Proxy Key SPEC §8.3/§8.4).
- *
- * Every template is non-streaming, uses the fixed non-sensitive prompt
- * "Reply with exactly OK.", requests a very small output and carries the
- * selected facade model. The secret is always a header value and never enters
- * the URL, query or body.
+ * Use a minimal non-sensitive prompt for a non-streaming test of the selected entry.
+ * Send credentials only in headers, never in the URL or body.
  */
 
 import type { ApiFamily } from "@/lib/types";

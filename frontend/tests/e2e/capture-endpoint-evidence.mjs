@@ -1,6 +1,4 @@
-// Screenshot evidence capture for the Endpoint management UX upgrade.
-// Run: node tests/e2e/capture-endpoint-evidence.mjs (with vite dev server on 15174)
-// Produces artifacts under /Users/qingli/Documents/proj/prism/artifacts/evidence/
+// The fixed output directory can write outside this checkout; check it before capture.
 import { chromium } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
 

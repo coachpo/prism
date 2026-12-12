@@ -1,8 +1,7 @@
-// SSE framing (Requests SPEC §11.3): LF/CRLF/CR-only line endings, optional
+// Handle LF, CRLF and CR-only line endings, optional
 // leading BOM, standard field/value parsing, blank-line event framing,
 // multi-line `data:`, `event:`, comment/ping lines, `[DONE]`, trailing
-// event without a final blank line, and per-event JSON parsing. The parser
-// is shared by message reassembly, JSON-events, and Raw SSE views.
+// events without a final blank line, and per-event JSON parsing.
 export type SseFieldName = "data" | "event" | "id" | "retry";
 
 export interface SseEvent {
