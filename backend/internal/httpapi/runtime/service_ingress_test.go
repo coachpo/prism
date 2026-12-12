@@ -10,13 +10,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coachpo/prism/backend/internal/domain/loadbalance"
 	"github.com/coachpo/prism/backend/internal/platform/bodylimits"
+	"github.com/coachpo/prism/backend/internal/profiledomain"
 )
 
 type ingressTrackingBody struct {
 	reader     *strings.Reader
 	readCount  int
 	closeCount int
+	onRead     func()
 }
 
 func newIngressTrackingBody(payload string) *ingressTrackingBody {
@@ -25,6 +28,9 @@ func newIngressTrackingBody(payload string) *ingressTrackingBody {
 
 func (body *ingressTrackingBody) Read(payload []byte) (int, error) {
 	body.readCount++
+	if body.readCount == 1 && body.onRead != nil {
+		body.onRead()
+	}
 	return body.reader.Read(payload)
 }
 
@@ -178,6 +184,81 @@ func TestHandleStreamingProxyRejectsOversizedRuntimeBodiesBeforePlanning(t *test
 			assertIngressRejectedBeforeBodyRead(t, body)
 			assertIngressNoProviderOrSideEffects(t, transport, sideEffectSubmits)
 		})
+	}
+}
+
+func newGeminiIngressService(transport http.RoundTripper) *Service {
+	service := newRequestPlanUnitService()
+	service.staticRuntimeProxyConfig.HTTPClient = &http.Client{Transport: transport}
+	service.cache = NewSharedCache()
+	snapshot := newRequestPlanSnapshot(runtimeModelRecord{ID: 1, APIFamily: "gemini", ModelID: "entry"})
+	terminal := snapshot.TerminalTargetsByID[1001]
+	terminal.UpstreamAuth = &runtimeConnectionUpstreamAuthSnapshot{AuthHeader: "Authorization"}
+	snapshot.TerminalTargetsByID[1001] = terminal
+	service.cache.published.Store(&publishedRuntimeSnapshot{
+		ActiveProfile:       profiledomain.Profile{ID: requestPlanTestProfileID},
+		PlanningByProfileID: map[int]*planningSnapshot{requestPlanTestProfileID: snapshot},
+	})
+	return service
+}
+
+type uploadReaderTransport struct{}
+
+func (uploadReaderTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	defer r.Body.Close()
+	if _, err := io.Copy(io.Discard, r.Body); err != nil {
+		return nil, err
+	}
+	return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody}, nil
+}
+
+func TestGeminiStreamOversizedChunkedUpload(t *testing.T) {
+	service := newGeminiIngressService(uploadReaderTransport{})
+	const limit = bodylimits.RuntimeJSONRequestBodyLimitBytes
+	body := newIngressTrackingBody(strings.Repeat("x", int(limit)+1))
+	request := httptest.NewRequest(http.MethodPost, "/v1beta/models/entry:streamGenerateContent", body)
+	assertRuntimeBodyTooLarge(t, performIngressRequest(service, request), limit)
+	state, ok := service.runtimeState.SnapshotConnectionState(requestPlanTestProfileID, 1001)
+	if !ok || state.InFlightStream != 0 || state.LastFailureKind != nil || state.CumulativeRetryAttempts != 0 {
+		t.Fatal("an oversized upload must release admission without penalizing the provider")
+	}
+}
+
+func TestPathBoundRequestFreezesRouteBeforeReadingBody(t *testing.T) {
+	transport := &ingressRoundTripRecorder{}
+	service := newGeminiIngressService(transport)
+	const path = "/v1beta/models/entry:generateContent"
+	body := newIngressTrackingBody(`{"contents":[]}`)
+	body.onRead = func() {
+		service.cache.published.Store(&publishedRuntimeSnapshot{
+			ActiveProfile:       profiledomain.Profile{ID: requestPlanTestProfileID},
+			PlanningByProfileID: map[int]*planningSnapshot{requestPlanTestProfileID: newRequestPlanSnapshot()},
+		})
+	}
+	response := performIngressRequest(service, httptest.NewRequest(http.MethodPost, path, body))
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK || transport.calls.Load() != 1 {
+		t.Fatalf("in-flight request lost its snapshot: HTTP %d, launches %d", response.StatusCode, transport.calls.Load())
+	}
+	next := performIngressRequest(service, httptest.NewRequest(http.MethodPost, path, nil))
+	assertRuntimeJSONError(t, next, http.StatusNotFound, "Model 'entry' not configured or disabled")
+	if transport.calls.Load() != 1 {
+		t.Fatal("new request did not use the refreshed snapshot")
+	}
+}
+
+func TestPlannedTargetBannedBeforeLaunch(t *testing.T) {
+	service := newRequestPlanUnitService()
+	transport := &ingressRoundTripRecorder{}
+	snapshot := newRequestPlanSnapshot(runtimeModelRecord{ID: 1, APIFamily: "openai", ModelID: "entry"})
+	plan := mustBuildRequestPlanForTest(t, service, snapshot, "/v1/chat/completions", []byte(`{"model":"entry"}`), RuntimeProxyConfigSnapshot{HTTPClient: &http.Client{Transport: transport}})
+	plan.TerminalAttempts[0].Connection.UpstreamAuth = &runtimeConnectionUpstreamAuthSnapshot{AuthHeader: "Authorization"}
+	service.runtimeState.SeedConnectionState(plan.ProfileID, 1, 1001, loadbalance.RuntimeConnectionState{ConnectionID: 1001, BanMode: "until_reset"}, service.nowUTC(), service.nowUTC())
+	recorder := httptest.NewRecorder()
+	service.handlePlannedProxy(recorder, httptest.NewRequest(http.MethodPost, plan.EffectiveRequestPath, nil), plan, newBufferedRuntimeRequestBodySource(plan.UpstreamBody))
+	assertRuntimeJSONError(t, recorder.Result(), http.StatusServiceUnavailable, "No eligible targets available for model 'entry'.")
+	if transport.calls.Load() != 0 {
+		t.Fatal("banned target received a request")
 	}
 }
 

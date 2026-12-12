@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -280,11 +281,21 @@ func (o *runtimeTelemetryOutbox) materializeOutboxMetadataRow(ctx context.Contex
 			return runtimeTelemetryMaterializationResult{}, err
 		}
 	}
-	artifacts, err := loadArtifactsForIngress(materializeCtx, tx, row.ProfileID, row.IngressID)
-	if err != nil {
-		return runtimeTelemetryMaterializationResult{}, err
+	// A purge can retire an earlier attempt's artifacts while the core is
+	// pending. Do not bind its empty header placeholder as jsonb: PostgreSQL
+	// decodes parameters before the late-audit trigger can reject that row.
+	if len(metadata.Envelope.AuditLogs) > 0 {
+		artifacts, cutoff, err := loadArtifactsForIngress(materializeCtx, tx, row.ProfileID, row.IngressID)
+		if err != nil {
+			return runtimeTelemetryMaterializationResult{}, err
+		}
+		if cutoff != nil {
+			metadata.Envelope.AuditLogs = slices.DeleteFunc(metadata.Envelope.AuditLogs, func(audit auditLogInsert) bool {
+				return audit.CreatedAt.Before(*cutoff)
+			})
+		}
+		mergeArtifactsIntoEnvelope(&metadata.Envelope, artifacts)
 	}
-	mergeArtifactsIntoEnvelope(&metadata.Envelope, artifacts)
 	requestLogID, err := materializeRuntimeTelemetryEnvelopeTx(materializeCtx, tx, o.logPartitions, metadata.Envelope)
 	if err != nil {
 		return runtimeTelemetryMaterializationResult{}, err
@@ -369,193 +380,6 @@ func (o TelemetryOutboxOptions) hooks() TelemetryOutboxHooks {
 		return TelemetryOutboxHooks{}
 	}
 	return *o.Hooks
-}
-
-// Outbox item model and persistence share the runtime outbox owner.
-
-// Telemetry outbox item split (Requests SPEC §5.1): the single metadata item per
-// ingress never carries raw audit bodies or header blocks. Each request body,
-// the final response body, and each launched attempt's irreversibly scrubbed
-// header pair is a separate durable artifact item with a stable identity:
-//
-//	metadata : {profile_id, ingress_request_id, schema_version=2}
-//	artifact: {profile_id, ingress_request_id, component_key, artifact_kind}
-//
-// component_key is `launch:<immutable launch ordinal>` for upstream attempts
-// and a stable row-kind key for diagnostic components. The DB UNIQUE
-// constraints plus opaque item IDs make enqueue retries idempotent; no bare
-// INSERT can create a second ingress metadata row.
-
-// Artifact kinds for runtime_telemetry_artifacts.artifact_kind.
-const (
-	artifactKindRequestBody  = "request_body"
-	artifactKindResponseBody = "response_body"
-	artifactKindHeaders      = "headers"
-)
-
-// artifactComponentKeyPrefix is the stable upstream launch key prefix.
-const artifactComponentKeyPrefix = "launch:"
-
-// outboxMetadataPayload is the serialized core of the unique metadata item. It
-// contains the full request/usage/accounting facts and the audit presentation
-// metadata, but never raw bodies or pre-scrub header values.
-type outboxMetadataPayload struct {
-	Envelope  runtimeTelemetryEnvelope   `json:"envelope"`
-	Artifacts []outboxArtifactDescriptor `json:"artifacts,omitempty"`
-}
-
-// outboxArtifactDescriptor describes one durable artifact item (the bytes live in
-// the artifact table, never in the metadata payload).
-type outboxArtifactDescriptor struct {
-	ComponentKey            string    `json:"component_key"`
-	ArtifactKind            string    `json:"artifact_kind"`
-	RequestLogAttemptNumber int       `json:"request_log_attempt_number"`
-	ProfileID               int       `json:"profile_id"`
-	IngressRequestID        string    `json:"ingress_request_id"`
-	CreatedAt               time.Time `json:"created_at"`
-}
-
-// outboxArtifactPayload is the serialized body of one artifact item.
-type outboxArtifactPayload struct {
-	// RequestBody / ResponseBody are the exact stored raw byte prefixes
-	// (base64). Header blocks are the canonical scrubbed entries.
-	RequestBody                       *string `json:"request_body,omitempty"`
-	ResponseBody                      *string `json:"response_body,omitempty"`
-	RequestHeaders                    *string `json:"request_headers,omitempty"`
-	ResponseHeaders                   *string `json:"response_headers,omitempty"`
-	ObservedBytes                     int64   `json:"observed_bytes"`
-	StoredBytes                       int64   `json:"stored_bytes"`
-	Truncated                         bool    `json:"truncated"`
-	Encoding                          *string `json:"encoding,omitempty"`
-	CaptureStatus                     *string `json:"capture_status,omitempty"`
-	CaptureLimitReason                *string `json:"capture_limit_reason,omitempty"`
-	CaptureEndState                   *string `json:"capture_end_state,omitempty"`
-	RequestBodyTruncated              bool    `json:"request_body_truncated,omitempty"`
-	ResponseBodyTruncated             bool    `json:"response_body_truncated,omitempty"`
-	RequestHeadersScrubProvenance     string  `json:"request_headers_scrub_provenance,omitempty"`
-	ResponseHeadersScrubProvenance    string  `json:"response_headers_scrub_provenance,omitempty"`
-	RequestHeadersCaptureStatus       string  `json:"request_headers_capture_status,omitempty"`
-	ResponseHeadersCaptureStatus      string  `json:"response_headers_capture_status,omitempty"`
-	RequestHeadersCaptureLimitReason  string  `json:"request_headers_capture_limit_reason,omitempty"`
-	ResponseHeadersCaptureLimitReason string  `json:"response_headers_capture_limit_reason,omitempty"`
-	RequestHeadersTruncated           bool    `json:"request_headers_truncated,omitempty"`
-	ResponseHeadersTruncated          bool    `json:"response_headers_truncated,omitempty"`
-	RequestHeadersEntriesObserved     *int    `json:"request_headers_entries_observed,omitempty"`
-	RequestHeadersEntriesStored       *int    `json:"request_headers_entries_stored,omitempty"`
-	ResponseHeadersEntriesObserved    *int    `json:"response_headers_entries_observed,omitempty"`
-	ResponseHeadersEntriesStored      *int    `json:"response_headers_entries_stored,omitempty"`
-	RequestHeadersBytesObserved       *int64  `json:"request_headers_bytes_observed,omitempty"`
-	RequestHeadersBytesStored         *int64  `json:"request_headers_bytes_stored,omitempty"`
-	ResponseHeadersBytesObserved      *int64  `json:"response_headers_bytes_observed,omitempty"`
-	ResponseHeadersBytesStored        *int64  `json:"response_headers_bytes_stored,omitempty"`
-}
-
-// splitEnvelopeIntoOutboxItems splits a runtime telemetry envelope into one
-// metadata payload (no raw bodies/headers) plus artifact descriptors whose
-// bytes are written separately. The audit metadata rows keep their non-raw
-// fields in the envelope; the raw body/header columns are cleared from the
-// envelope copy before it enters the metadata payload.
-func splitEnvelopeIntoOutboxItems(envelope runtimeTelemetryEnvelope) (outboxMetadataPayload, []envelopeArtifactSplit) {
-	metadata := outboxMetadataPayload{Envelope: envelope}
-	splits := make([]envelopeArtifactSplit, 0, len(envelope.AuditLogs)*2)
-	// Clear raw body/header content from the metadata envelope copy.
-	for index := range metadata.Envelope.AuditLogs {
-		auditLog := metadata.Envelope.AuditLogs[index]
-		attemptNumber := auditLog.RequestLogAttemptNumber
-		componentKey := fmt.Sprintf("%s%d", artifactComponentKeyPrefix, attemptNumber)
-		descriptor := outboxArtifactDescriptor{
-			ComponentKey:            componentKey,
-			ProfileID:               auditLog.ProfileID,
-			IngressRequestID:        envelope.UsageEvent.IngressRequestID,
-			RequestLogAttemptNumber: attemptNumber,
-			CreatedAt:               auditLog.CreatedAt,
-		}
-		// Headers artifact (scrubbed representation only).
-		headersPayload := outboxArtifactPayload{
-			RequestHeaders:                    auditHeadersJSONPtr(auditLog.RequestHeaders),
-			ResponseHeaders:                   auditLog.ResponseHeaders,
-			RequestHeadersScrubProvenance:     auditLog.RequestHeadersScrubProvenance,
-			ResponseHeadersScrubProvenance:    auditLog.ResponseHeadersScrubProvenance,
-			RequestHeadersCaptureStatus:       auditLog.RequestHeadersCaptureStatus,
-			ResponseHeadersCaptureStatus:      auditLog.ResponseHeadersCaptureStatus,
-			RequestHeadersCaptureLimitReason:  auditLog.RequestHeadersCaptureLimitReason,
-			ResponseHeadersCaptureLimitReason: auditLog.ResponseHeadersCaptureLimitReason,
-		}
-		headersDescriptor := descriptor
-		headersDescriptor.ArtifactKind = artifactKindHeaders
-		splits = append(splits, envelopeArtifactSplit{Descriptor: headersDescriptor, Payload: headersPayload})
-		metadata.Artifacts = append(metadata.Artifacts, headersDescriptor)
-
-		// Request body artifact (exact stored raw prefix).
-		if auditLog.RequestBody != nil {
-			requestDescriptor := descriptor
-			requestDescriptor.ArtifactKind = artifactKindRequestBody
-			requestPayload := outboxArtifactPayload{
-				RequestBody:        auditLog.RequestBody,
-				ObservedBytes:      derefInt64(auditLog.RequestBodyBytesObserved),
-				StoredBytes:        derefInt64(auditLog.RequestBodyBytesStored),
-				Truncated:          auditLog.RequestBodyTruncated,
-				Encoding:           auditLog.RequestBodyEncoding,
-				CaptureStatus:      optionalStringPtr(auditLog.RequestBodyCaptureStatus),
-				CaptureLimitReason: optionalStringPtr(auditLog.RequestBodyCaptureLimitReason),
-				CaptureEndState:    auditLog.RequestBodyCaptureEndState,
-			}
-			splits = append(splits, envelopeArtifactSplit{Descriptor: requestDescriptor, Payload: requestPayload})
-			metadata.Artifacts = append(metadata.Artifacts, requestDescriptor)
-		}
-
-		// Final response body artifact (only the final attempt may carry one).
-		if auditLog.ResponseBody != nil {
-			responseDescriptor := descriptor
-			responseDescriptor.ArtifactKind = artifactKindResponseBody
-			responsePayload := outboxArtifactPayload{
-				ResponseBody:       auditLog.ResponseBody,
-				ObservedBytes:      derefInt64(auditLog.ResponseBodyBytesObserved),
-				StoredBytes:        derefInt64(auditLog.ResponseBodyBytesStored),
-				Truncated:          auditLog.ResponseBodyTruncated,
-				Encoding:           auditLog.ResponseBodyEncoding,
-				CaptureStatus:      optionalStringPtr(auditLog.ResponseBodyCaptureStatus),
-				CaptureLimitReason: optionalStringPtr(auditLog.ResponseBodyCaptureLimitReason),
-				CaptureEndState:    auditLog.ResponseBodyCaptureEndState,
-			}
-			splits = append(splits, envelopeArtifactSplit{Descriptor: responseDescriptor, Payload: responsePayload})
-			metadata.Artifacts = append(metadata.Artifacts, responseDescriptor)
-		}
-
-		// Clear raw bytes from the envelope copy that enters the metadata
-		// payload: the metadata item must never carry raw bodies or headers.
-		metadata.Envelope.AuditLogs[index].RequestHeaders = ""
-		metadata.Envelope.AuditLogs[index].ResponseHeaders = nil
-		metadata.Envelope.AuditLogs[index].RequestBody = nil
-		metadata.Envelope.AuditLogs[index].ResponseBody = nil
-	}
-	return metadata, splits
-}
-
-type envelopeArtifactSplit struct {
-	Descriptor outboxArtifactDescriptor
-	Payload    outboxArtifactPayload
-}
-
-func auditHeadersJSONPtr(serialized string) *string {
-	if serialized == "" || serialized == "{}" {
-		return nil
-	}
-	return &serialized
-}
-
-func derefInt64(value *int64) int64 {
-	if value == nil {
-		return 0
-	}
-	return *value
-}
-
-func optionalStringPtr(value string) *string {
-	if value == "" {
-		return nil
-	}
-	return &value
 }
 
 // enqueueOutboxItems writes the unique metadata item plus all artifact items in one
@@ -684,6 +508,7 @@ func (o *runtimeTelemetryOutbox) finalizeStreamingAcceptedItems(ctx context.Cont
 			) VALUES ($1, $2, $3, $4, $5, 2, 'finalized', $6, $7, $8, $9, $10, $11, $12)
 			ON CONFLICT (profile_id, ingress_request_id, component_key, artifact_kind) DO UPDATE SET
 				lifecycle_state = 'finalized',
+				audit_component_created_at = EXCLUDED.audit_component_created_at,
 				payload = EXCLUDED.payload,
 				observed_bytes = EXCLUDED.observed_bytes,
 				stored_bytes = EXCLUDED.stored_bytes,
@@ -745,86 +570,40 @@ func loadNextOutboxMetadataRow(ctx context.Context, tx pgx.Tx) (outboxMetadataRo
 	return row, true, nil
 }
 
-// loadArtifactsForIngress loads all finalized artifacts for one ingress.
-func loadArtifactsForIngress(ctx context.Context, tx pgx.Tx, profileID int, ingressID string) ([]storedArtifactSplit, error) {
-	rows, err := tx.Query(ctx, `SELECT component_key, artifact_kind, payload FROM runtime_telemetry_artifacts
-		WHERE profile_id = $1 AND ingress_request_id = $2 AND lifecycle_state = 'finalized' ORDER BY id ASC`, profileID, ingressID)
+// A purge of only the earlier attempts need not lock the newer core row.
+// Read the artifacts and their cutoff in one statement snapshot. LEFT JOIN
+// keeps the tombstone visible even when the last artifact has been removed.
+func loadArtifactsForIngress(ctx context.Context, tx pgx.Tx, profileID int, ingressID string) ([]storedArtifactSplit, *time.Time, error) {
+	rows, err := tx.Query(ctx, `SELECT t.cutoff, COALESCE(a.component_key, ''), COALESCE(a.artifact_kind, ''), a.payload
+		FROM (SELECT max(cutoff) AS cutoff FROM audit_retention_tombstones
+		      WHERE profile_id = $1 AND ingress_request_id = $2) t
+		LEFT JOIN runtime_telemetry_artifacts a
+		  ON a.profile_id = $1 AND a.ingress_request_id = $2 AND a.lifecycle_state = 'finalized'
+		ORDER BY a.id ASC`, profileID, ingressID)
 	if err != nil {
-		return nil, fmt.Errorf("load outbox artifacts for ingress %s: %w", ingressID, err)
+		return nil, nil, fmt.Errorf("load outbox artifacts for ingress %s: %w", ingressID, err)
 	}
 	defer rows.Close()
 	items := make([]storedArtifactSplit, 0)
+	var cutoff *time.Time
 	for rows.Next() {
 		var item storedArtifactSplit
 		var payload []byte
-		if err := rows.Scan(&item.Descriptor.ComponentKey, &item.Descriptor.ArtifactKind, &payload); err != nil {
-			return nil, fmt.Errorf("scan outbox artifact row: %w", err)
+		if err := rows.Scan(&cutoff, &item.Descriptor.ComponentKey, &item.Descriptor.ArtifactKind, &payload); err != nil {
+			return nil, nil, fmt.Errorf("scan outbox artifact row: %w", err)
+		}
+		if payload == nil {
+			continue
 		}
 		if err := json.Unmarshal(payload, &item.Payload); err != nil {
-			return nil, fmt.Errorf("decode outbox artifact payload: %w", err)
+			return nil, nil, fmt.Errorf("decode outbox artifact payload: %w", err)
 		}
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate outbox artifact rows: %w", err)
+		return nil, nil, fmt.Errorf("iterate outbox artifact rows: %w", err)
 	}
-	return items, nil
-}
-
-type storedArtifactSplit struct {
-	Descriptor outboxArtifactDescriptor
-	Payload    outboxArtifactPayload
-}
-
-// mergeArtifactsIntoEnvelope reattaches scrubbed header/body artifacts to the
-// audit rows of the envelope after materialization began (stable-key merge).
-func mergeArtifactsIntoEnvelope(envelope *runtimeTelemetryEnvelope, artifacts []storedArtifactSplit) {
-	for index := range envelope.AuditLogs {
-		attemptNumber := envelope.AuditLogs[index].RequestLogAttemptNumber
-		componentKey := fmt.Sprintf("%s%d", artifactComponentKeyPrefix, attemptNumber)
-		for _, artifact := range artifacts {
-			if artifact.Descriptor.ComponentKey != componentKey {
-				continue
-			}
-			auditLog := &envelope.AuditLogs[index]
-			switch artifact.Descriptor.ArtifactKind {
-			case artifactKindHeaders:
-				auditLog.RequestHeaders = derefString(artifact.Payload.RequestHeaders)
-				auditLog.ResponseHeaders = artifact.Payload.ResponseHeaders
-				auditLog.RequestHeadersScrubProvenance = artifact.Payload.RequestHeadersScrubProvenance
-				auditLog.ResponseHeadersScrubProvenance = artifact.Payload.ResponseHeadersScrubProvenance
-				auditLog.RequestHeadersCaptureStatus = artifact.Payload.RequestHeadersCaptureStatus
-				auditLog.ResponseHeadersCaptureStatus = artifact.Payload.ResponseHeadersCaptureStatus
-				auditLog.RequestHeadersCaptureLimitReason = artifact.Payload.RequestHeadersCaptureLimitReason
-				auditLog.ResponseHeadersCaptureLimitReason = artifact.Payload.ResponseHeadersCaptureLimitReason
-			case artifactKindRequestBody:
-				auditLog.RequestBody = artifact.Payload.RequestBody
-				auditLog.RequestBodyBytesObserved = int64Ptr(artifact.Payload.ObservedBytes)
-				auditLog.RequestBodyBytesStored = int64Ptr(artifact.Payload.StoredBytes)
-				auditLog.RequestBodyTruncated = artifact.Payload.Truncated
-				auditLog.RequestBodyEncoding = artifact.Payload.Encoding
-				auditLog.RequestBodyCaptureStatus = derefString(artifact.Payload.CaptureStatus)
-				auditLog.RequestBodyCaptureLimitReason = derefString(artifact.Payload.CaptureLimitReason)
-				auditLog.RequestBodyCaptureEndState = artifact.Payload.CaptureEndState
-			case artifactKindResponseBody:
-				auditLog.ResponseBody = artifact.Payload.ResponseBody
-				auditLog.ResponseBodyBytesObserved = int64Ptr(artifact.Payload.ObservedBytes)
-				auditLog.ResponseBodyBytesStored = int64Ptr(artifact.Payload.StoredBytes)
-				auditLog.ResponseBodyTruncated = artifact.Payload.Truncated
-				auditLog.ResponseBodyEncoding = artifact.Payload.Encoding
-				auditLog.ResponseBodyCaptureStatus = derefString(artifact.Payload.CaptureStatus)
-				auditLog.ResponseBodyCaptureLimitReason = derefString(artifact.Payload.CaptureLimitReason)
-				auditLog.ResponseBodyCaptureEndState = artifact.Payload.CaptureEndState
-			}
-		}
-	}
-}
-
-func derefString(value *string) string {
-	if value == nil {
-		return ""
-	}
-	return *value
+	return items, cutoff, nil
 }
 
 // pgxutilInTx runs fn inside a transaction on the pool.

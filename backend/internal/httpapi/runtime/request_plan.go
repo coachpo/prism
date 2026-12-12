@@ -75,28 +75,16 @@ type requestPlan struct {
 	Strategy                    loadbalance.RuntimeStrategy
 	RequestGenerationParams     requestGenerationParamsSnapshot
 	RequestGenerationSnapshot   func() requestGenerationParamsSnapshot
+	streamingRequestAudit       *boundedAuditBuffer
 	HTTPClient                  *http.Client
-}
-
-func (plan requestPlan) requiresReplayableRequestBody() bool {
-	attempts := plan.orderedTerminalAttempts()
-	if len(attempts) > 1 {
-		return true
-	}
-	for _, attempt := range attempts {
-		if attempt.Connection.CustomRequestParameters != nil && !attempt.Connection.CustomRequestParameters.IsEmpty() {
-			return true
-		}
-	}
-	return false
 }
 
 // requiresCustomRequestParametersOverlay reports whether any planned terminal
 // target candidate carries a non-empty custom request parameters
 // configuration. When true, the incoming body must be buffered, verified as a
 // JSON object, and re-materialized per attempt before provider transport.
-func (plan requestPlan) requiresCustomRequestParametersOverlay() bool {
-	for _, attempt := range plan.orderedTerminalAttempts() {
+func (target resolvedExecutionTarget) requiresCustomRequestParametersOverlay() bool {
+	for _, attempt := range target.TerminalAttempts {
 		if attempt.Connection.CustomRequestParameters != nil && !attempt.Connection.CustomRequestParameters.IsEmpty() {
 			return true
 		}
@@ -149,17 +137,9 @@ type requestPlanningInput struct {
 	ActiveProfileID int
 	Snapshot        *planningSnapshot
 	RoutingPlan     *runtimeRoutingPlan
-	// ReferenceNow is the single planning clock of this ingress, captured
-	// once at the runtime-operation boundary and shared by the probe plan
-	// and the final plan (Gemini path-bound requests plan twice with an
-	// upstream body read in between). Routing eligibility must never read
-	// the live clock; execution-phase admission and Ban re-checks
-	// deliberately keep reading it.
+	// Routing and pricing use ingress time. Execution-phase admission and
+	// ban rechecks deliberately keep reading the live clock.
 	ReferenceNow time.Time
-	// ProbePlanning marks the rawBody == nil Gemini path-bound probe phase:
-	// the plan only decides whether the incoming body must be buffered, so
-	// custom-request-parameter overlay and object validation must be skipped.
-	ProbePlanning bool
 }
 
 func (input requestPlanningInput) compiledRoutingPlan() (*runtimeRoutingPlan, error) {

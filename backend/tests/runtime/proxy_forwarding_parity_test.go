@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestProxyExecutionParity(t *testing.T) {
@@ -83,6 +84,49 @@ func TestProxyExecutionParity(t *testing.T) {
 	if requests[1].Headers.Get("Authorization") != "Bearer "+geminiRoute.EndpointAPIKey {
 		t.Fatalf("expected Gemini auth header, got %q", requests[1].Headers.Get("Authorization"))
 	}
+}
+
+func TestGeminiConnectionAuthFollowsManagementWrites(t *testing.T) {
+	h := newRuntimeHarness(t)
+	profileID := h.activeProfileID(t)
+	strategyID := h.seedLegacyStrategy(t, profileID, "native-gemini", "fill-first")
+	key := testEndpointCredential("gemini")
+	endpointID := h.seedEndpoint(t, profileID, "Gemini", h.upstream.baseURL("/native"), key)
+	created := h.requestJSON(t, http.MethodPost, "/api/models", map[string]any{
+		"api_family": "gemini", "model_id": "entry", "loadbalance_strategy_id": strategyID, "direct_request_enabled": true,
+		"initial_terminal_target": map[string]any{"endpoint_id": endpointID, "auth_type": "gemini_api_key", "upstream_model_id": "provider-model"},
+	}, runtimeModelHeader(profileID))
+	assertStatus(t, created, http.StatusCreated)
+	var payload struct {
+		Model struct {
+			ID      int `json:"id"`
+			Targets []struct {
+				Connection struct {
+					ID int `json:"id"`
+				} `json:"connection"`
+			} `json:"access_targets"`
+		} `json:"model"`
+	}
+	decodeJSONResponse(t, created, &payload)
+	if len(payload.Model.Targets) != 1 {
+		t.Fatal("expected exactly one initial target")
+	}
+	path := fmt.Sprintf("/api/models/%d/connections/%d", payload.Model.ID, payload.Model.Targets[0].Connection.ID)
+	check := func(auth, apiKey string) {
+		t.Helper()
+		r := h.requestJSON(t, http.MethodPost, "/v1beta/models/entry:generateContent", runtimePhase0GeminiRequest("check"), nil)
+		assertStatus(t, r, http.StatusOK)
+		assertResponseField(t, r, "responseId", "gemini-smoke")
+		req := h.upstream.lastRequest(t)
+		if req.Path != "/native/v1beta/models/provider-model:generateContent" || req.Headers.Get("Authorization") != auth || req.Headers.Get("X-Goog-Api-Key") != apiKey {
+			t.Fatal("published Gemini connection did not use the selected authentication and provider model")
+		}
+	}
+	check("", key)
+	assertStatus(t, h.requestJSON(t, http.MethodPatch, path, map[string]string{"auth_type": "unknown"}, runtimeModelHeader(profileID)), http.StatusUnprocessableEntity)
+	check("", key)
+	assertStatus(t, h.requestJSON(t, http.MethodPatch, path, map[string]string{"auth_type": "gemini"}, runtimeModelHeader(profileID)), http.StatusOK)
+	check("Bearer "+key, "")
 }
 
 func TestRuntimeHeaderBlocklistMerge(t *testing.T) {
@@ -213,5 +257,15 @@ func TestRuntimeUserAgentRuleMerge(t *testing.T) {
 	// so net/http cannot substitute its Go-http-client default.
 	if blockedUA := harness.upstream.lastRequest(t).Headers.Get("User-Agent"); blockedUA != "" {
 		t.Fatalf("expected blocklisted user-agent to be removed, got %q", blockedUA)
+	}
+	waitForRuntimeTelemetryCounts(t, harness.conn, activeProfileID, runtimeTelemetryCounts{RequestLogs: 3, UsageEvents: 3}, 5*time.Second)
+	for response, want := range map[*http.Response]string{firstResponse: callerUserAgent, secondResponse: "Prism Custom Agent/1.0", thirdResponse: ""} {
+		var caller string
+		var upstream *string
+		err := harness.conn.QueryRow(t.Context(), `SELECT caller_user_agent, upstream_user_agent FROM request_logs WHERE profile_id = $1 AND ingress_request_id = $2`,
+			activeProfileID, response.Header.Get("X-Prism-Ingress-Request-Id")).Scan(&caller, &upstream)
+		if err != nil || caller != callerUserAgent || (want == "") != (upstream == nil) || (upstream != nil && *upstream != want) {
+			t.Fatalf("caller or upstream user-agent attribution disagrees with forwarded request (expected upstream %q, err %v)", want, err)
+		}
 	}
 }

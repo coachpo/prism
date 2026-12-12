@@ -21,7 +21,7 @@ func buildRuntimeAccountingFinalEvent(event usageEventInsert, requestLogs []requ
 		EndpointID:               cloneRuntimeIntPointer(event.EndpointID),
 		ConnectionID:             cloneRuntimeIntPointer(event.ConnectionID),
 		SelectedTerminalTargetID: cloneRuntimeIntPointer(event.SelectedTerminalTargetID),
-		AttemptNumber:            event.AttemptCount,
+		AttemptNumber:            intValue(event.FinalAttemptNumber),
 		Final:                    true,
 		StatusCode:               event.StatusCode,
 		Success:                  event.SuccessFlag,
@@ -51,18 +51,19 @@ func buildRuntimeAccountingFinalEvent(event usageEventInsert, requestLogs []requ
 }
 
 func runtimeAccountingFinalAuditState(requestLogs []requestLogInsert) (bool, bool) {
-	if len(requestLogs) == 0 {
+	finalLog := terminalEvidenceRow(requestLogs)
+	if finalLog == nil {
 		return false, false
 	}
-	finalLog := requestLogs[len(requestLogs)-1]
 	return finalLog.AuditEnabledAtRequest, finalLog.AuditCaptureBodiesAtRequest
 }
 
 func buildRuntimeAccountingAttemptEvents(requestLogs []requestLogInsert, routeReason gatewaycore.RouteReason, usageSource gatewaycore.UsageSource) []gatewayaccounting.Event {
 	events := make([]gatewayaccounting.Event, 0, len(requestLogs))
-	for index, requestLog := range requestLogs {
+	for _, requestLog := range requestLogs {
+		isWinner := requestLog.ownsResponse()
 		attemptUsageSource := gatewaycore.UsageSourceMissing
-		if index == len(requestLogs)-1 {
+		if isWinner {
 			attemptUsageSource = usageSource
 		}
 		core := gatewayaccounting.Event{
@@ -77,7 +78,7 @@ func buildRuntimeAccountingAttemptEvents(requestLogs []requestLogInsert, routeRe
 			ConnectionID:             cloneRuntimeIntPointer(requestLog.ConnectionID),
 			SelectedTerminalTargetID: cloneRuntimeIntPointer(requestLog.SelectedTerminalTargetID),
 			AttemptNumber:            requestLog.AttemptNumber,
-			Final:                    index == len(requestLogs)-1,
+			Final:                    isWinner,
 			StatusCode:               requestLog.StatusCode,
 			Success:                  requestLog.SuccessFlag,
 			RouteReason:              routeReason,
@@ -149,21 +150,11 @@ func runtimeResponseTiming(startedAt time.Time, completedAt time.Time, isStream 
 }
 
 func runtimeStreamOutcomeForTelemetry(outcome string) string {
-	switch strings.TrimSpace(outcome) {
-	case runtimeStreamOutcomeNotStreaming:
-		return runtimeStreamOutcomeNotStreaming
-	case runtimeStreamOutcomeCompleted:
-		return runtimeStreamOutcomeCompleted
-	case runtimeStreamOutcomeProviderIncomplete:
-		return runtimeStreamOutcomeProviderIncomplete
-	case runtimeStreamOutcomeClientDisconnected:
-		return runtimeStreamOutcomeClientDisconnected
-	case runtimeStreamOutcomeUpstreamReadError:
-		return runtimeStreamOutcomeUpstreamReadError
-	case runtimeStreamOutcomeUpstreamEndedWithoutTerminal:
-		return runtimeStreamOutcomeUpstreamEndedWithoutTerminal
-	case runtimeStreamOutcomeUnknown:
-		return runtimeStreamOutcomeUnknown
+	switch normalized := strings.TrimSpace(outcome); normalized {
+	case runtimeStreamOutcomeNotStreaming, runtimeStreamOutcomeCompleted, runtimeStreamOutcomeProviderIncomplete,
+		runtimeStreamOutcomeClientDisconnected, runtimeStreamOutcomeGatewayTimeout, runtimeStreamOutcomeUpstreamReadError,
+		runtimeStreamOutcomeUpstreamEndedWithoutTerminal:
+		return normalized
 	default:
 		return runtimeStreamOutcomeUnknown
 	}

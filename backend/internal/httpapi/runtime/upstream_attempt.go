@@ -11,6 +11,7 @@ import (
 
 	"github.com/coachpo/prism/backend/internal/domain/loadbalance"
 	gatewayrouting "github.com/coachpo/prism/backend/internal/gateway/routing"
+	"github.com/coachpo/prism/backend/internal/platform/bodylimits"
 )
 
 type executionOutcome struct {
@@ -113,15 +114,14 @@ func (s *Service) executeSingleAttempt(ctx context.Context, method string, plan 
 		// Close it here so its lease and transport resources are released.
 		_ = response.Body.Close()
 	}
-	auditHeaders := auditableAttemptHeaders(plan.ClientHeaders, headers)
-	outcome := executionOutcome{TerminalAttempt: terminalAttempt, Connection: connection, RequestHeaders: auditHeaders, Response: response, Launched: launched, Err: requestErr, UnbannedRecord: decision.UnbannedRecord}
+	outcome := executionOutcome{TerminalAttempt: terminalAttempt, Connection: connection, RequestHeaders: headers, Response: response, Launched: launched, Err: requestErr, UnbannedRecord: decision.UnbannedRecord}
 	if launched {
 		attemptCompletedAt := s.nowUTC()
 		outcome.Attempt = executionAttempt{
 			Connection:                  connection,
 			ResolvedTargetModelID:       strings.TrimSpace(terminalAttempt.TargetModel.ModelID),
 			RequestURL:                  upstreamURL,
-			RequestHeaders:              cloneStringMap(auditHeaders),
+			RequestHeaders:              headers,
 			RequestBody:                 append([]byte(nil), terminalAttempt.UpstreamBody...),
 			StatusCode:                  http.StatusBadGateway,
 			ResponseTimeMS:              durationMilliseconds(attemptCompletedAt.Sub(attemptStartedAt)),
@@ -146,6 +146,14 @@ func (s *Service) executeSingleAttempt(ctx context.Context, method string, plan 
 	}
 	retryPolicy := gatewayrouting.RetryPolicy{FailoverStatusCodes: terminalAttempt.Strategy.FailoverStatusCodes(), RerouteStatusCodes: terminalAttempt.Strategy.RerouteStatusCodes}
 	if requestErr != nil {
+		// Once a streamed upload crosses the ingress limit, the client
+		// transport aborts a real launch. This is not a target failure.
+		if bodylimits.IsRequestBodyTooLarge(requestErr) {
+			outcome.Attempt.StatusCode = canceledAttemptStatusCode
+			outcome.Attempt.AttemptResult = attemptResultCancelled
+			outcome.SuppressTransportFeedback = true
+			return outcome
+		}
 		requestContextErr := ctx.Err()
 		outcome.RetryDecision = retryPolicy.ClassifyTransportError(requestContextErr, requestErr)
 		outcome.FailoverEligible = outcome.RetryDecision.Retryable

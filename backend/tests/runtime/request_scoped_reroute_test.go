@@ -73,6 +73,7 @@ func TestRuntimeRequestScopedRerouteReturnsLastUpstreamResponse(t *testing.T) {
 			harness := newRuntimeHarness(t)
 			profileID := harness.activeProfileID(t)
 			first := newScriptedUpstream(t, http.StatusBadRequest, textOnlyRejection)
+			seedRuntimeAuditFamilySetting(t, harness, profileID, "openai", true, true)
 			second := newScriptedUpstream(t, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": "second target rejects", "type": "invalid_request_error"}})
 			secondURL := second.baseURL("/reroute/second")
 			if test.secondUnreachable {
@@ -99,6 +100,19 @@ func TestRuntimeRequestScopedRerouteReturnsLastUpstreamResponse(t *testing.T) {
 			assertTargetHealthUntouched(t, harness, profileID, route.connectionIDs[0])
 			waitForRuntimeTelemetryCounts(t, harness.conn, profileID, runtimeTelemetryCounts{RequestLogs: 2, UsageEvents: 1, OutboxRows: 0}, 5*time.Second)
 			assertLatestRerouteEvidence(t, harness, profileID, test.wantAttempts, "")
+			var owner, final, captured int
+			var body []byte
+			err := harness.conn.QueryRow(t.Context(), `SELECT a.attempt_number, u.final_attempt_number, count(*) OVER (), a.response_body
+				FROM audit_logs a JOIN usage_request_events u USING (profile_id, ingress_request_id)
+				WHERE a.profile_id = $1 AND a.response_body IS NOT NULL AND a.response_body_capture_status = 'captured'`,
+				profileID).Scan(&owner, &final, &captured, &body)
+			expectedOwner := 2
+			if test.secondUnreachable {
+				expectedOwner = 1
+			}
+			if err != nil || captured != 1 || owner != expectedOwner || owner != final || !strings.Contains(string(body), test.wantBody) {
+				t.Fatalf("captured=%d audit body owner=%d final=%d, expected final attempt %d: %v", captured, owner, final, expectedOwner, err)
+			}
 		})
 	}
 }

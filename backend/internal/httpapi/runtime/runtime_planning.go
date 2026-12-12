@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,37 +10,6 @@ import (
 
 	"github.com/coachpo/prism/backend/internal/platform/bodylimits"
 )
-
-func (s *Service) buildRequestPlan(ctx context.Context, request *http.Request, rawBody []byte, runtimeConfig RuntimeProxyConfigSnapshot, operationMatch RuntimeOperationMatch) (requestPlan, error) {
-	operationMatch, err := validateResolvedRuntimeOperation(operationMatch, request.Method, request.URL.Path)
-	if err != nil {
-		return requestPlan{}, err
-	}
-	if s.cache == nil {
-		return requestPlan{}, runtimeSnapshotDomainError(ErrPublishedRuntimeSnapshotUnavailable)
-	}
-	defaultProfile, snapshot, err := s.cache.LoadFreshDefaultRuntimePlan(ctx)
-	if err != nil {
-		return requestPlan{}, runtimeSnapshotDomainError(err)
-	}
-	plan, err := s.buildRequestPlanFromSnapshot(request.WithContext(ctx), rawBody, runtimeConfig, operationMatch, defaultProfile.ID, snapshot)
-	if err != nil {
-		return requestPlan{}, err
-	}
-	return plan, nil
-}
-
-func (s *Service) buildRequestPlanFromSnapshot(request *http.Request, rawBody []byte, runtimeConfig RuntimeProxyConfigSnapshot, operationMatch RuntimeOperationMatch, activeProfileID int, snapshot *planningSnapshot) (requestPlan, error) {
-	plan, err := s.buildRequestPlanFromSnapshotCore(request, rawBody, runtimeConfig, operationMatch, activeProfileID, snapshot)
-	if err != nil {
-		return requestPlan{}, err
-	}
-	return plan, nil
-}
-
-func (s *Service) buildProbeRequestPlanFromSnapshot(request *http.Request, runtimeConfig RuntimeProxyConfigSnapshot, operationMatch RuntimeOperationMatch, activeProfileID int, snapshot *planningSnapshot) (requestPlan, error) {
-	return s.buildRequestPlanFromSnapshotCoreWithProbe(request, nil, runtimeConfig, operationMatch, activeProfileID, snapshot, true)
-}
 
 func resolveRequestOperation(input requestPlanningInput) (resolvedRequestOperation, error) {
 	operationMatch, err := validateResolvedRuntimeOperation(input.OperationMatch, input.Request.Method, input.Request.URL.Path)
@@ -216,7 +184,8 @@ func attemptUpstreamModelID(attempt runtimeTerminalAttempt) (string, error) {
 	return upstreamModelID, nil
 }
 
-func assembleRequestPlan(input requestPlanningInput, operation resolvedRequestOperation, target resolvedExecutionTarget) (requestPlan, error) {
+func (route *resolvedRequestRoute) assemble() (requestPlan, error) {
+	input, operation, target := route.input, route.operation, route.target
 	terminalAttempts, upstreamRequest, err := buildPlannedTerminalAttempts(input, operation, target.TerminalAttempts)
 	if err != nil {
 		return requestPlan{}, err
@@ -287,8 +256,7 @@ func buildPlannedTerminalAttempts(input requestPlanningInput, operation resolved
 // applyCustomRequestParametersOverlay applies the attempt Connection's custom
 // request parameters as a top-level shallow overlay on the provider-native
 // upstream body (after model/path rewrite). It is a no-op for unconfigured
-// Connections and for the rawBody == nil Gemini probe phase. When a
-// configuration exists, the ingress body must be a valid JSON object, the
+// Connections. When configured, the ingress body must be a valid JSON object, the
 // merged body must stay within the runtime JSON body limit, and the
 // generation-parameter snapshot is re-extracted from the final effective
 // body. All failures happen before admission, Ban Policy attempt counting,
@@ -296,9 +264,6 @@ func buildPlannedTerminalAttempts(input requestPlanningInput, operation resolved
 func applyCustomRequestParametersOverlay(input requestPlanningInput, operation resolvedRequestOperation, upstreamRequest plannedUpstreamRequest, attempt runtimeTerminalAttempt) (plannedUpstreamRequest, error) {
 	config := attempt.Connection.CustomRequestParameters
 	if config == nil || config.IsEmpty() {
-		return upstreamRequest, nil
-	}
-	if input.ProbePlanning {
 		return upstreamRequest, nil
 	}
 	if !isJSONObjectBody(input.RawBody) {

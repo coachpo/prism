@@ -4,6 +4,8 @@ Use the [runtime API](runtime-api.md) for wire and error behavior. Freeze Defaul
 
 ## Runtime Request (Streaming)
 
+For Gemini, [resolve the path model and select candidates once](../backend/internal/httpapi/runtime/runtime_planning.go) before deciding whether to stream or buffer the body. A JSON overlay or generation-parameter inspection must not advance routing a second time or mix in a newer configuration. If all planned candidates are excluded before launch, report the exclusion rather than an upstream transport failure.
+
 Before the first downstream byte, Prism can still select another candidate. After the stream commits, no retry or replay can start. Cancellation and completion release admission; accepted telemetry is finalized when possible.
 
 Only inspect a bounded prefix of a 2xx SSE response when another candidate remains. Pass through unchanged bytes unless the [first event signals a provider error](../backend/internal/httpapi/runtime/stream_start_inspection.go). Do not inspect the last candidate. Abandon a rejected stream without retaining a fallback or applying Ban Policy feedback, regardless of configured HTTP reroute codes. Record the stream failure and next launch as a reroute, not failover. See [ADR 0001](adr/0001-keep-stream-start-rejections-request-scoped.md).

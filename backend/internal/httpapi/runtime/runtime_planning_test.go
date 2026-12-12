@@ -599,56 +599,32 @@ func TestBuildRequestPlan_PreservesRecursiveModelStrategy(t *testing.T) {
 	}
 }
 
-func TestPlanningReferenceNowIsSharedAcrossProbeAndFinalPlan(t *testing.T) {
-	// Advancing clock: the first read returns T0, every later read T0+10m.
-	// A Gemini path-bound ingress plans twice (probe then final) with an
-	// upstream body read in between; before the shared ReferenceNow fix, the
-	// final plan re-read the live clock and could treat a still-banned
-	// connection as unbanned.
-	baseTime := time.Unix(1_700_000_000, 0).UTC()
-	advancingNow := baseTime
-	service := &Service{
-		runtimeState: loadbalance.NewLocalRuntimeStateStore(),
-		now: func() time.Time {
-			now := advancingNow
-			advancingNow = advancingNow.Add(10 * time.Minute)
-			return now
-		},
-	}
+func TestPlanningReferenceNowIsSharedAcrossBodyRead(t *testing.T) {
+	service := newRequestPlanUnitService()
+	baseTime := service.nowUTC()
 	snapshot := newRequestPlanSnapshot(
 		runtimeModelRecord{ID: 1, APIFamily: "gemini", ModelID: "router-gemini"},
 		runtimeModelRecord{ID: 2, APIFamily: "gemini", ModelID: "peer-gemini"},
 	)
-	// Router keeps its auto terminal (1001) plus one model peer; the peer's
-	// only terminal is its auto connection 1002, which is what gets banned.
 	addRequestPlanModelTargetWithMetadata(snapshot, "router-gemini", "peer-gemini", 0)
-
-	request := httptest.NewRequest(http.MethodPost, "/v1beta/models/router-gemini:generateContent", nil)
-	request.Header.Set("Content-Type", "application/json")
-	// One ingress carries one planning clock for the whole request.
-	request = request.WithContext(withRuntimeIngressContext(request.Context(), newRuntimeIngressContext(baseTime)))
-	operationMatch := mustResolveRuntimeOperation(t, http.MethodPost, request.URL.Path)
-
 	bannedUntil := baseTime.Add(5 * time.Minute)
-	seededAt := baseTime.Add(-time.Minute)
-	service.runtimeState.SeedConnectionState(requestPlanTestProfileID, 2, 1002, loadbalance.RuntimeConnectionState{ConnectionID: 1002, BanMode: "temporary", BannedUntilAt: &bannedUntil}, seededAt, seededAt)
+	service.runtimeState.SeedConnectionState(requestPlanTestProfileID, 2, 1002, loadbalance.RuntimeConnectionState{ConnectionID: 1002, BanMode: "temporary", BannedUntilAt: &bannedUntil}, baseTime, baseTime)
+	request := httptest.NewRequest(http.MethodPost, "/v1beta/models/router-gemini:generateContent", nil)
+	request = request.WithContext(withRuntimeIngressContext(request.Context(), newRuntimeIngressContext(baseTime)))
+	match := mustResolveRuntimeOperation(t, http.MethodPost, request.URL.Path)
 
-	probePlan, err := service.buildRequestPlanFromSnapshotCoreWithProbe(request, nil, RuntimeProxyConfigSnapshot{}, operationMatch, requestPlanTestProfileID, snapshot, true)
+	route, err := service.resolveRequestRouteFromSnapshot(request, nil, RuntimeProxyConfigSnapshot{}, match, requestPlanTestProfileID, snapshot)
 	if err != nil {
-		t.Fatalf("build probe plan: %v", err)
+		t.Fatal(err)
 	}
-	finalPlan, err := service.buildRequestPlanFromSnapshotCoreWithProbe(request, []byte(`{"contents":[{"parts":[{"text":"hi"}]}]}`), RuntimeProxyConfigSnapshot{}, operationMatch, requestPlanTestProfileID, snapshot, false)
+	service.now = func() time.Time { return baseTime.Add(10 * time.Minute) }
+	route.input.RawBody = []byte(`{"contents":[{"parts":[{"text":"hi"}]}]}`)
+	plan, err := route.assemble()
 	if err != nil {
-		t.Fatalf("build final plan: %v", err)
+		t.Fatal(err)
 	}
-	if len(probePlan.TerminalAttempts) != len(finalPlan.TerminalAttempts) {
-		t.Fatalf("expected probe and final plans to agree on the candidate set: probe=%d final=%d", len(probePlan.TerminalAttempts), len(finalPlan.TerminalAttempts))
-	}
-	// Connection 1002 is banned until T0+5m; with the shared T0 clock both
-	// plans must exclude the peer. A final plan that re-read the clock at
-	// T0+10m would include the peer and disagree.
-	if len(finalPlan.TerminalAttempts) != 1 || finalPlan.TerminalAttempts[0].Connection.ID != 1001 {
-		t.Fatalf("expected both plans to keep only the direct terminal attempt, got %+v", finalPlan.TerminalAttempts)
+	if !plan.ReferenceNow.Equal(baseTime) || len(plan.TerminalAttempts) != 1 || plan.TerminalAttempts[0].Connection.ID != 1001 {
+		t.Fatalf("planning time or eligibility changed while buffering: time=%v attempts=%d", plan.ReferenceNow, len(plan.TerminalAttempts))
 	}
 }
 
@@ -660,7 +636,7 @@ func TestPlanningReferenceNowMissingOrZeroFailsClosed(t *testing.T) {
 		httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil),
 		httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil).WithContext(withRuntimeIngressContext(context.Background(), newRuntimeIngressContext(time.Time{}))),
 	} {
-		_, err := service.buildRequestPlanFromSnapshot(request, []byte(`{"model":"clock-required-openai","messages":[]}`), RuntimeProxyConfigSnapshot{}, operation, requestPlanTestProfileID, snapshot)
+		_, err := service.resolveRequestRouteFromSnapshot(request, []byte(`{"model":"clock-required-openai","messages":[]}`), RuntimeProxyConfigSnapshot{}, operation, requestPlanTestProfileID, snapshot)
 		var domainErr *domainError
 		if !errors.As(err, &domainErr) || domainErr.StatusCode != http.StatusServiceUnavailable || !strings.Contains(domainErr.Detail, "reference clock") {
 			t.Fatalf("missing planning clock must fail closed, got %v", err)

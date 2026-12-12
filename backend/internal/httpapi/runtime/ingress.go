@@ -71,54 +71,75 @@ func (s *Service) handleStreamingProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	runtimeConfig := s.runtimeProxyConfigSnapshot()
-	if canBuildStreamingRequestPlan(operationMatch.Operation) {
-		plan, err := s.buildProxyProbeRequestPlan(r, runtimeConfig, *operationMatch)
-		if err != nil {
+	plan, body, err := s.prepareProxyRequest(r, *operationMatch)
+	if err != nil {
+		if !bodylimits.WriteMaxBytesError(w, err, requestBodyLimit) {
 			s.recordRuntimePlanningFailure(r, planningStartedAt, err)
 			writeDomainError(w, err)
-			return
 		}
-		if plan.requiresCustomRequestParametersOverlay() && !requestContentEncodingIsSupported(r) {
-			// Gemini path-bound operations resolve candidates before the body
-			// is read; a non-identity Content-Encoding cannot be re-encoded
-			// after overlay, so reject before buffering.
-			writeError(w, http.StatusUnsupportedMediaType, "", runtimeContentEncodingUnsupportedDetail, nil)
-			return
+		return
+	}
+	s.handlePlannedProxy(w, r, plan, body)
+}
+
+func (s *Service) prepareProxyRequest(r *http.Request, match RuntimeOperationMatch) (requestPlan, *runtimeRequestBodySource, error) {
+	config := s.runtimeProxyConfigSnapshot()
+	pathBound := match.Operation.ModelBindingSource == RuntimeOperationModelBindingPath
+	var rawBody []byte
+	var err error
+	if !pathBound {
+		rawBody, err = readBufferedRequestBody(r.Body)
+		if err != nil {
+			return requestPlan{}, nil, err
 		}
-		if canStreamIncomingRequestBody(plan, operationMatch.Operation) {
-			observer, ok := newRequestGenerationParamsStreamingObserver(operationMatch.Operation)
-			if ok {
-				plan.RequestGenerationSnapshot = observer.Snapshot
-				s.handlePlannedProxy(w, r, plan, newStreamingRuntimeRequestBodySource(r.Body, r.ContentLength).withGenerationParamsObserver(observer))
-				return
+	}
+	profile, snapshot, err := s.cache.LoadFreshDefaultRuntimePlan(r.Context())
+	if err != nil {
+		return requestPlan{}, nil, runtimeSnapshotDomainError(err)
+	}
+	route, err := s.resolveRequestRouteFromSnapshot(r, rawBody, config, match, profile.ID, snapshot)
+	if err != nil {
+		return requestPlan{}, nil, err
+	}
+
+	// Path-bound operations know their targets before reading a byte. Use
+	// that same order for replay, native rewrite and per-target overlays.
+	var observer *geminiGenerationParamsStreamingObserver
+	if pathBound {
+		if route.target.requiresCustomRequestParametersOverlay() && !requestContentEncodingIsSupported(r) {
+			return requestPlan{}, nil, &domainError{StatusCode: http.StatusUnsupportedMediaType, Detail: runtimeContentEncodingUnsupportedDetail}
+		}
+		if canStreamIncomingRequestBody(route.target, match.Operation) {
+			observer, _ = newRequestGenerationParamsStreamingObserver(match.Operation)
+		}
+		if observer == nil {
+			route.input.RawBody, err = readBufferedRequestBody(r.Body)
+			if err != nil {
+				return requestPlan{}, nil, err
 			}
 		}
 	}
-	rawBody, err := readBufferedRequestBody(r.Body)
+	plan, err := route.assemble()
 	if err != nil {
-		if bodylimits.WriteMaxBytesError(w, err, requestBodyLimit) {
-			return
+		return requestPlan{}, nil, err
+	}
+	if observer != nil {
+		plan.RequestGenerationSnapshot = observer.Snapshot
+		if plan.AuditCaptureBodiesAtRequest {
+			plan.streamingRequestAudit = newBoundedAuditBuffer(true)
 		}
-		writeError(w, http.StatusBadRequest, "", "Invalid request body", nil)
-		return
+		return plan, newStreamingRuntimeRequestBodySource(r.Body, r.ContentLength, observer, plan.streamingRequestAudit), nil
 	}
-	plan, err := s.buildProxyRequestPlan(r, rawBody, runtimeConfig, *operationMatch)
-	if err != nil {
-		s.recordRuntimePlanningFailure(r, planningStartedAt, err)
-		writeDomainError(w, err)
-		return
-	}
-	s.handlePlannedProxy(w, r, plan, newBufferedRuntimeRequestBodySource(plan.UpstreamBody))
+	return plan, newBufferedRuntimeRequestBodySource(plan.UpstreamBody), nil
 }
 
 func readBufferedRequestBody(body io.Reader) ([]byte, error) {
 	rawBody, err := io.ReadAll(body)
-	if err != nil {
-		return nil, err
+	if err != nil && !bodylimits.IsRequestBodyTooLarge(err) {
+		return nil, &domainError{StatusCode: http.StatusBadRequest, Detail: "Invalid request body"}
 	}
-	if len(rawBody) == 0 {
-		return nil, nil
+	if len(rawBody) == 0 || err != nil {
+		return nil, err
 	}
 	return rawBody, nil
 }
@@ -139,46 +160,21 @@ func limitRuntimeRequestBody(w http.ResponseWriter, r *http.Request, limitBytes 
 	return true
 }
 
-func (s *Service) buildProxyRequestPlan(r *http.Request, rawBody []byte, runtimeConfig RuntimeProxyConfigSnapshot, operationMatch RuntimeOperationMatch) (requestPlan, error) {
-	return s.buildRequestPlan(r.Context(), r, rawBody, runtimeConfig, operationMatch)
-}
-
-// buildProxyProbeRequestPlan builds the rawBody == nil Gemini path-bound
-// probe plan that only resolves operation, profile, path-bound model, routing
-// candidates, and Connection metadata. It never requires the base body to be
-// an object and never performs custom-request-parameter overlay.
-func (s *Service) buildProxyProbeRequestPlan(r *http.Request, runtimeConfig RuntimeProxyConfigSnapshot, operationMatch RuntimeOperationMatch) (requestPlan, error) {
-	if s.cache == nil {
-		return requestPlan{}, runtimeSnapshotDomainError(ErrPublishedRuntimeSnapshotUnavailable)
-	}
-	defaultProfile, snapshot, err := s.cache.LoadFreshDefaultRuntimePlan(r.Context())
-	if err != nil {
-		return requestPlan{}, runtimeSnapshotDomainError(err)
-	}
-	return s.buildProbeRequestPlanFromSnapshot(r.WithContext(r.Context()), runtimeConfig, operationMatch, defaultProfile.ID, snapshot)
-}
-
 func requestContentEncodingIsSupported(request *http.Request) bool {
 	encoding := strings.TrimSpace(request.Header.Get("Content-Encoding"))
 	return encoding == "" || strings.EqualFold(encoding, "identity")
 }
 
-func canBuildStreamingRequestPlan(operation RuntimeOperation) bool {
-	return operation.ModelBindingSource == RuntimeOperationModelBindingPath
-}
-
-func canStreamIncomingRequestBody(plan requestPlan, operation RuntimeOperation) bool {
+func canStreamIncomingRequestBody(target resolvedExecutionTarget, operation RuntimeOperation) bool {
 	if operation.ModelBindingSource != RuntimeOperationModelBindingPath || !operation.Streaming {
 		return false
 	}
-	if !strings.EqualFold(plan.APIFamily, operation.APIFamily) {
+	if !strings.EqualFold(target.TargetModel.APIFamily, operation.APIFamily) {
 		return false
 	}
 	hooks, ok := requestHooksForOperation(operation)
-	if !ok || hooks.NewGenerationParamsStreamingObserver == nil {
-		return false
-	}
-	return !plan.requiresReplayableRequestBody()
+	return ok && hooks.NewGenerationParamsStreamingObserver != nil &&
+		len(target.TerminalAttempts) == 1 && !target.requiresCustomRequestParametersOverlay()
 }
 
 // Streaming-first keeps downstream response passthrough as the default while
@@ -189,6 +185,13 @@ func (s *Service) handlePlannedProxy(w http.ResponseWriter, r *http.Request, pla
 	startedAt := s.nowUTC()
 	execution, err := s.executeRequest(r.Context(), r.Method, plan, r.URL.RawQuery, bodySource)
 	if err != nil {
+		if sizeErr, ok := bodylimits.MaxBytesError(err); ok {
+			s.recordRuntimeExecutionFailure(plan, execution, r, startedAt, &domainError{
+				StatusCode: http.StatusRequestEntityTooLarge, ErrorCode: bodylimits.RequestBodyTooLargeCode,
+			})
+			bodylimits.WriteRequestBodyTooLarge(w, sizeErr.Limit)
+			return
+		}
 		s.recordRuntimeExecutionFailure(plan, execution, r, startedAt, err)
 		writeDomainError(w, err)
 		return

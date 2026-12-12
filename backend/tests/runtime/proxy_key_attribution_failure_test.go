@@ -56,6 +56,7 @@ func TestRuntimeAttributionIdentifiedOnAllConnectionsFailed(t *testing.T) {
 	// database rejects leaves its row pending forever and head-of-line blocks
 	// every later row.
 	waitForRuntimeTelemetryCounts(t, harness.conn, profileID, runtimeTelemetryCounts{RequestLogs: 1, UsageEvents: 1, OutboxRows: 0}, 15*time.Second)
+	assertLatestRuntimeAttemptCounts(t, harness.conn, profileID, 1, 1)
 	assertLatestRuntimeAttribution(t, harness.conn, profileID, runtimeAttributionExpectation{
 		State:        "identified",
 		AuthEnforced: false,
@@ -70,22 +71,32 @@ func TestRuntimeAttributionIdentifiedOnAllConnectionsFailed(t *testing.T) {
 func TestRuntimeAttributionNoneOnAllConnectionsFailed(t *testing.T) {
 	harness := newRuntimeHarnessWithConfig(t, runtimeHarnessConfig{})
 	profileID := harness.activeProfileID(t)
-	route := harness.seedProxyRoute(t, runtimeRouteSeed{
-		ProfileID:       profileID,
-		APIFamily:       "openai",
-		PublicModelID:   "failure-none-public-" + randomSuffix(),
-		TargetModelID:   "failure-none-target-" + randomSuffix(),
-		EndpointBaseURL: unroutableUpstreamBaseURL,
-		EndpointAPIKey:  "failure-none-key",
+	seedRuntimeAuditFamilySetting(t, harness, profileID, "openai", true, false)
+	route := seedSelectorRoute(t, harness, selectorRouteSeed{
+		profileID: profileID, prefix: "failure-none", strategyType: "fill-first",
+		endpoints: []selectorEndpointSeed{
+			{label: "first", baseURL: unroutableUpstreamBaseURL + "/first", priority: 0},
+			{label: "second", baseURL: unroutableUpstreamBaseURL + "/second", priority: 1},
+		},
 	})
 
 	response := harness.requestJSON(t, http.MethodPost, "/v1/chat/completions", map[string]any{
 		"messages": []map[string]any{{"role": "user", "content": "all connections failed without a key"}},
-		"model":    route.PublicModelID,
+		"model":    route.publicModelID,
 	}, nil)
 	assertStatus(t, response, http.StatusBadGateway)
 
-	waitForRuntimeTelemetryCounts(t, harness.conn, profileID, runtimeTelemetryCounts{RequestLogs: 1, UsageEvents: 1, OutboxRows: 0}, 15*time.Second)
+	waitForRuntimeTelemetryCounts(t, harness.conn, profileID, runtimeTelemetryCounts{RequestLogs: 2, UsageEvents: 1, OutboxRows: 0}, 15*time.Second)
+	assertLatestRuntimeAttemptCounts(t, harness.conn, profileID, 2, 2)
+	assertLatestRerouteEvidence(t, harness, profileID, []string{"initial:0", "failover:0"}, "")
+	var metadataOnly int
+	err := harness.conn.QueryRow(t.Context(), `SELECT count(*) FROM audit_logs WHERE profile_id = $1 AND model_id = $2
+		AND request_body IS NULL AND response_body IS NULL AND upstream_status_code IS NULL
+		AND request_body_capture_status = 'not_requested' AND response_body_capture_status = 'not_requested'`,
+		profileID, route.publicModelID).Scan(&metadataOnly)
+	if err != nil || metadataOnly != 2 {
+		t.Fatalf("expected two metadata-only audits without upstream responses, got %d: %v", metadataOnly, err)
+	}
 	assertLatestRuntimeAttribution(t, harness.conn, profileID, runtimeAttributionExpectation{
 		State:        "none",
 		AuthEnforced: false,

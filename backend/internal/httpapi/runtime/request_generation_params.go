@@ -3,7 +3,6 @@ package runtime
 import (
 	"bytes"
 	"encoding/json"
-	"io"
 	"strconv"
 	"strings"
 	"sync"
@@ -599,23 +598,6 @@ func isGeminiJSONWhitespace(current byte) bool {
 func isGeminiJSONTokenByte(current byte) bool {
 	return !isGeminiJSONWhitespace(current) && current != ',' && current != '}' && current != ']'
 }
-
-type requestGenerationParamsObservingReadCloser struct {
-	source   io.ReadCloser
-	observer *geminiGenerationParamsStreamingObserver
-}
-
-func (reader *requestGenerationParamsObservingReadCloser) Read(payload []byte) (int, error) {
-	n, err := reader.source.Read(payload)
-	if n > 0 {
-		reader.observer.Observe(payload[:n])
-	}
-	if err == io.EOF {
-		reader.observer.Finish()
-	}
-	return n, err
-}
-func (reader *requestGenerationParamsObservingReadCloser) Close() error { return reader.source.Close() }
 
 func floatPointerFromAny(value any) *float64 {
 	switch typed := value.(type) {

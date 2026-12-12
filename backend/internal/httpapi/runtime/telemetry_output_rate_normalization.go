@@ -16,11 +16,9 @@ func normalizeRuntimeOutputRateEvidence(envelope *runtimeTelemetryEnvelope) {
 	if envelope == nil {
 		return
 	}
-	for index := 0; index+1 < len(envelope.RequestLogs); index++ {
-		clearRequestLogOutputRateEvidence(&envelope.RequestLogs[index])
-	}
+	final := terminalEvidenceRow(envelope.RequestLogs)
 	usage := usageEventOutputDelivery(envelope.UsageEvent)
-	if len(envelope.RequestLogs) == 0 {
+	if final == nil {
 		if outputDeliveryMeasurementEmpty(usage) {
 			setUsageEventOutputRateUnknown(&envelope.UsageEvent, statsdomain.OutputRateReasonUnknownMissingEvidence)
 		} else {
@@ -31,7 +29,12 @@ func normalizeRuntimeOutputRateEvidence(envelope *runtimeTelemetryEnvelope) {
 		return
 	}
 
-	final := &envelope.RequestLogs[len(envelope.RequestLogs)-1]
+	for index := range envelope.RequestLogs {
+		row := &envelope.RequestLogs[index]
+		if row != final {
+			clearRequestLogOutputRateEvidence(row)
+		}
+	}
 	request := requestLogOutputDelivery(*final)
 	if outputDeliveryMeasurementEmpty(usage) && outputDeliveryMeasurementEmpty(request) {
 		setOutputRateUnknown(final, &envelope.UsageEvent, statsdomain.OutputRateReasonUnknownMissingEvidence)

@@ -146,35 +146,28 @@ func applyRuntimeRequestRowFailureFields(requestLog *requestLogInsert, telemetry
 		streamDetail = nil
 	}
 	if attemptFacts.StatusCode >= 200 && attemptFacts.StatusCode <= 299 {
-		switch streamOutcome {
-		case runtimeStreamOutcomeCompleted, runtimeStreamOutcomeNotStreaming:
+		if streamOutcome == runtimeStreamOutcomeCompleted || streamOutcome == runtimeStreamOutcomeNotStreaming {
 			if attemptFacts.AttemptResult == "" {
 				requestLog.AttemptResult = stringPtr(attemptResultCompleted)
 			}
 			return
-		case runtimeStreamOutcomeClientDisconnected:
-			diagnostic := safeStreamDiagnostic(errorSourceClient, failureStageStream, dereferenceString(streamKind), streamOutcome, dereferenceString(streamDetail))
-			requestLog.AttemptResult = stringPtr(attemptResultClientDisconnected)
-			requestLog.ErrorSource = stringPtr(diagnostic.Source)
-			requestLog.FailureStage = stringPtr(diagnostic.Stage)
-			requestLog.ErrorCode = stringPtr(diagnostic.Code)
-			requestLog.StreamErrorDetail = optionalTrimmedStringPointer(diagnostic.Detail)
-			requestLog.StreamErrorDetailRedacted = diagnostic.Redacted
-			requestLog.StreamErrorDetailTruncated = diagnostic.Truncated
-			return
-		default:
-			// provider_incomplete / upstream_read_error /
-			// upstream_ended_without_terminal / unknown -> stream_error.
-			diagnostic := safeStreamDiagnostic(errorSourceUpstream, failureStageStream, dereferenceString(streamKind), streamOutcome, dereferenceString(streamDetail))
-			requestLog.AttemptResult = stringPtr(attemptResultStreamError)
-			requestLog.ErrorSource = stringPtr(diagnostic.Source)
-			requestLog.FailureStage = stringPtr(diagnostic.Stage)
-			requestLog.ErrorCode = stringPtr(diagnostic.Code)
-			requestLog.StreamErrorDetail = optionalTrimmedStringPointer(diagnostic.Detail)
-			requestLog.StreamErrorDetailRedacted = diagnostic.Redacted
-			requestLog.StreamErrorDetailTruncated = diagnostic.Truncated
-			return
 		}
+		source, result := errorSourceUpstream, attemptResultStreamError
+		switch streamOutcome {
+		case runtimeStreamOutcomeClientDisconnected:
+			source, result = errorSourceClient, attemptResultClientDisconnected
+		case runtimeStreamOutcomeGatewayTimeout:
+			source = errorSourcePrism
+		}
+		diagnostic := safeStreamDiagnostic(source, failureStageStream, dereferenceString(streamKind), streamOutcome, dereferenceString(streamDetail))
+		requestLog.AttemptResult = stringPtr(result)
+		requestLog.ErrorSource = stringPtr(diagnostic.Source)
+		requestLog.FailureStage = stringPtr(diagnostic.Stage)
+		requestLog.ErrorCode = stringPtr(diagnostic.Code)
+		requestLog.StreamErrorDetail = optionalTrimmedStringPointer(diagnostic.Detail)
+		requestLog.StreamErrorDetailRedacted = diagnostic.Redacted
+		requestLog.StreamErrorDetailTruncated = diagnostic.Truncated
+		return
 	}
 
 	// Upstream HTTP failure (non-2xx). The sampler diagnostic wins when
@@ -272,6 +265,13 @@ func upstreamModelIDSnapshot(connection runtimeConnection) *string {
 }
 
 func applyRuntimeFinalAttemptTelemetry(requestLog *requestLogInsert, telemetry runtimeTelemetryEnvelopeContext, attempt runtimeTelemetryAttemptContext) {
+	requestLog.OutputRateState = telemetry.outputDelivery.State
+	requestLog.OutputRateReason = telemetry.outputDelivery.Reason
+	requestLog.OutputDeliveryEventCount = telemetry.outputDelivery.EventCount
+	requestLog.OutputDeliverySpanMS = telemetry.outputDelivery.SpanMS
+	if !attempt.isWinner {
+		return
+	}
 	requestLog.InputTokens = telemetry.usage.InputTokens
 	requestLog.OutputTokens = telemetry.usage.OutputTokens
 	requestLog.TotalTokens = telemetry.usage.TotalTokens
@@ -283,10 +283,6 @@ func applyRuntimeFinalAttemptTelemetry(requestLog *requestLogInsert, telemetry r
 	requestLog.StreamOutcome = telemetry.streamOutcome
 	requestLog.StreamErrorKind = telemetry.streamErrorKind
 	requestLog.StreamErrorDetail = telemetry.streamErrorDetail
-	requestLog.OutputRateState = telemetry.outputDelivery.State
-	requestLog.OutputRateReason = telemetry.outputDelivery.Reason
-	requestLog.OutputDeliveryEventCount = telemetry.outputDelivery.EventCount
-	requestLog.OutputDeliverySpanMS = telemetry.outputDelivery.SpanMS
 	if attempt.success {
 		requestLog.applyRuntimePricingResult(telemetry.pricingResult)
 	}

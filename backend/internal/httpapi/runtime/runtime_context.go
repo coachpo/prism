@@ -57,11 +57,8 @@ func eventAPIFamily(existing string, operationName string) string {
 type runtimeIngressContext struct {
 	ingressRequestID string
 	callerRequestID  string
-	// planningReferenceNow is the single planning clock of this ingress,
-	// captured at the runtime-operation boundary before any planning and
-	// shared by the probe plan and the final plan. Gemini path-bound
-	// operations plan twice with a full upstream body read in between;
-	// routing eligibility must never re-read the live clock.
+	// Capture before reading the body so routing and price-card selection
+	// agree even when a request spans a schedule boundary.
 	planningReferenceNow time.Time
 }
 

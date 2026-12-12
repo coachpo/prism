@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	managementaudit "github.com/coachpo/prism/backend/internal/httpapi/management/audit"
 	managementauth "github.com/coachpo/prism/backend/internal/httpapi/management/auth"
 	managementconfigrules "github.com/coachpo/prism/backend/internal/httpapi/management/configrules"
 	managementconnections "github.com/coachpo/prism/backend/internal/httpapi/management/connections"
@@ -116,11 +117,17 @@ func newRuntimeHarnessForDatabaseWithConfig(tb testing.TB, databaseName string, 
 		tb.Fatalf("build models service: %v", err)
 	}
 	tb.Cleanup(modelsService.Close)
+	modelsService.SetTerminalTargetCreator(connectionsService)
 	statsService, err := managementstats.NewService(settings, managementstats.Options{Pool: pool, Now: func() time.Time { return time.Now().UTC() }})
 	if err != nil {
 		tb.Fatalf("build stats service: %v", err)
 	}
 	tb.Cleanup(statsService.Close)
+	auditService, err := managementaudit.NewService(settings, managementaudit.Options{Pool: pool})
+	if err != nil {
+		tb.Fatalf("build audit service: %v", err)
+	}
+	tb.Cleanup(auditService.Close)
 	settingsService, err := managementsettings.NewService(settings, managementsettings.Options{Pool: pool, Now: func() time.Time { return time.Now().UTC() }})
 	if err != nil {
 		tb.Fatalf("build settings service: %v", err)
@@ -133,6 +140,7 @@ func newRuntimeHarnessForDatabaseWithConfig(tb testing.TB, databaseName string, 
 	tb.Cleanup(runtimeService.Close)
 	handler, err := platformhttp.NewHandlerWithDependencies(settings, platformhttp.Dependencies{
 		Version:            "runtime-test",
+		AuditService:       auditService,
 		AuthService:        authService,
 		RuntimeAuthService: runtimeAuthService,
 		RuntimeCache:       runtimeCache,

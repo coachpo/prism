@@ -1,7 +1,6 @@
 package runtimetest
 
 import (
-	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -46,30 +45,27 @@ func TestRuntimeAdmissionUsesLocalStateOnly(t *testing.T) {
 
 func TestRuntimeRoundRobinUsesLocalCursorOnly(t *testing.T) {
 	harness := newRuntimePhase0Harness(t)
-	profileID := harness.activeProfileID(t)
-	suffix := randomSuffix()
-	strategyID := harness.seedLegacyStrategy(t, profileID, "phase2-round-robin-"+suffix, "round-robin")
-	publicModelID := "phase2-round-robin-public-" + suffix
-	targetModelID := "phase2-round-robin-target-" + suffix
-	targetModelConfigID := harness.seedModel(t, profileID, "gemini", targetModelID, "native", &strategyID)
-	publicModelConfigID := harness.seedModel(t, profileID, "gemini", publicModelID, "proxy", nil)
-	harness.seedProxyTarget(t, publicModelConfigID, targetModelConfigID)
-	firstEndpointID := harness.seedEndpoint(t, profileID, "phase2-round-robin-first-"+suffix, harness.upstream.baseURL("/phase2/round-robin/first"), "phase2-round-robin-first-key")
-	secondEndpointID := harness.seedEndpoint(t, profileID, "phase2-round-robin-second-"+suffix, harness.upstream.baseURL("/phase2/round-robin/second"), "phase2-round-robin-second-key")
-	_ = harness.seedConnection(t, profileID, targetModelConfigID, firstEndpointID, "phase2-round-robin-first-connection-"+suffix, nil, nil, 0)
-	_ = harness.seedConnection(t, profileID, targetModelConfigID, secondEndpointID, "phase2-round-robin-second-connection-"+suffix, nil, nil, 1)
+	route := seedSelectorRoute(t, harness.runtimeHarness, selectorRouteSeed{
+		profileID: harness.activeProfileID(t), apiFamily: "gemini", prefix: "phase2-rotation", strategyType: "round-robin",
+		endpoints: []selectorEndpointSeed{
+			{label: "first", baseURL: harness.upstream.baseURL("/first"), priority: 0},
+			{label: "second", baseURL: harness.upstream.baseURL("/second"), priority: 1},
+		},
+	})
 	requestBody := runtimePhase0GeminiRequest("phase-2 local round robin")
-
-	warmResponse := harness.requestJSON(t, http.MethodPost, fmt.Sprintf("/v1beta/models/%s:generateContent", publicModelID), requestBody, nil)
-	assertStatus(t, warmResponse, http.StatusOK)
-	response, snapshot := harness.captureJSONRequest(t, http.MethodPost, fmt.Sprintf("/v1beta/models/%s:generateContent", publicModelID), requestBody, nil)
-	assertStatus(t, response, http.StatusOK)
-	snapshot.assertExcludesCategory(t, runtimeSQLCategoryRoundRobinState)
-	if upstreamRequest := harness.upstream.lastRequest(t); upstreamRequest.Path != "/phase2/round-robin/second/v1beta/models/"+targetModelID+":generateContent" {
-		t.Fatalf("expected second launch to use the locally advanced round-robin cursor, got %s", upstreamRequest.Path)
-	}
-	if cursor := harness.runtimeService.RuntimeState().PeekRoundRobinCursor(profileID, targetModelConfigID, 2); cursor != 0 {
-		t.Fatalf("expected local round-robin cursor to wrap after two launches, got %d", cursor)
+	for _, action := range []string{"generateContent", "streamGenerateContent", "countTokens"} {
+		t.Run(action, func(t *testing.T) {
+			path := "/v1beta/models/" + route.publicModelID + ":" + action
+			for _, prefix := range []string{"/first", "/second"} {
+				response, snapshot := harness.captureJSONRequest(t, http.MethodPost, path, requestBody, nil)
+				assertStatus(t, response, http.StatusOK)
+				snapshot.assertExcludesCategory(t, runtimeSQLCategoryRoundRobinState)
+				want := prefix + "/v1beta/models/" + route.targetModelID + ":" + action
+				if got := harness.upstream.lastRequest(t).Path; got != want {
+					t.Errorf("upstream path = %q, want %q", got, want)
+				}
+			}
+		})
 	}
 }
 

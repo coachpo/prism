@@ -131,6 +131,7 @@ func TestRuntimeOperationNamePersistsForTextAndTokenCount(t *testing.T) {
 func TestRuntimeRequestGenerationParamsPersistGeminiDirectStreaming(t *testing.T) {
 	harness := newRuntimeHarness(t)
 	profileID := harness.activeProfileID(t)
+	seedRuntimeAuditFamilySetting(t, harness, profileID, "gemini", true, true)
 	upstream := newArrivalRecordingUpstream(t)
 	defer upstream.close()
 	route := harness.seedProxyRoute(t, runtimeRouteSeed{ProfileID: profileID, APIFamily: "gemini", PublicModelID: "generation-gemini-direct-public-" + randomSuffix(), TargetModelID: "generation-gemini-direct-target-" + randomSuffix(), EndpointBaseURL: upstream.baseURL("/generation/gemini/direct"), EndpointAPIKey: "generation-gemini-direct-key"})
@@ -144,6 +145,14 @@ func TestRuntimeRequestGenerationParamsPersistGeminiDirectStreaming(t *testing.T
 		t.Fatalf("expected direct streaming Gemini request status 200, got %d with body %s", result.StatusCode, result.Body)
 	}
 	assertLatestRequestGenerationParams(t, harness.conn, profileID, "complete", expectedGeminiGenerationParams())
+	var captured []byte
+	var status string
+	var observed, stored int64
+	err := harness.conn.QueryRow(t.Context(), `SELECT request_body, request_body_capture_status, request_body_bytes_observed, request_body_bytes_stored
+		FROM audit_logs WHERE profile_id = $1 AND connection_id = $2`, profileID, route.ConnectionID).Scan(&captured, &status, &observed, &stored)
+	if err != nil || status != "captured" || observed != int64(len(rawBody)) || stored != observed || !bytes.Equal(captured, rawBody) {
+		t.Fatalf("streamed Gemini request audit: status=%q observed=%d stored=%d want=%d err=%v", status, observed, stored, len(rawBody), err)
+	}
 }
 
 func TestRuntimeRequestGenerationParamsPersistWithAuditDisabled(t *testing.T) {

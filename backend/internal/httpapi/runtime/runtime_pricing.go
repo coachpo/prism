@@ -387,7 +387,8 @@ func coherentRuntimeFXSnapshot(result runtimePricingResult) (*string, *string) {
 
 func runtimeStreamOutcomeMakesUsageUnavailable(outcome string) bool {
 	switch strings.TrimSpace(outcome) {
-	case runtimeStreamOutcomeProviderIncomplete, runtimeStreamOutcomeClientDisconnected, runtimeStreamOutcomeUpstreamReadError, runtimeStreamOutcomeUpstreamEndedWithoutTerminal, runtimeStreamOutcomeUnknown:
+	case runtimeStreamOutcomeProviderIncomplete, runtimeStreamOutcomeClientDisconnected, runtimeStreamOutcomeGatewayTimeout,
+		runtimeStreamOutcomeUpstreamReadError, runtimeStreamOutcomeUpstreamEndedWithoutTerminal, runtimeStreamOutcomeUnknown:
 		return true
 	default:
 		return false

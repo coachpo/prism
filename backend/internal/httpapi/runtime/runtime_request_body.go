@@ -16,7 +16,6 @@ type runtimeRequestBodySource struct {
 	streamingBody        io.ReadCloser
 	streamingContentSize int64
 	useStreamingBody     bool
-	generationObserver   *geminiGenerationParamsStreamingObserver
 
 	mu       sync.Mutex
 	consumed bool
@@ -26,7 +25,10 @@ func newBufferedRuntimeRequestBodySource(body []byte) *runtimeRequestBodySource 
 	return &runtimeRequestBodySource{bufferedBody: body}
 }
 
-func newStreamingRuntimeRequestBodySource(body io.ReadCloser, contentLength int64) *runtimeRequestBodySource {
+func newStreamingRuntimeRequestBodySource(body io.ReadCloser, contentLength int64, observer *geminiGenerationParamsStreamingObserver, audit *boundedAuditBuffer) *runtimeRequestBodySource {
+	if body != nil {
+		body = &observedRequestBody{ReadCloser: body, generation: observer, audit: audit}
+	}
 	return &runtimeRequestBodySource{
 		streamingBody:        body,
 		streamingContentSize: contentLength,
@@ -34,11 +36,22 @@ func newStreamingRuntimeRequestBodySource(body io.ReadCloser, contentLength int6
 	}
 }
 
-func (source *runtimeRequestBodySource) withGenerationParamsObserver(observer *geminiGenerationParamsStreamingObserver) *runtimeRequestBodySource {
-	if source != nil {
-		source.generationObserver = observer
+// Both observers see only bytes read by the transport. Neither may drain the
+// upload after an early upstream response or require a second pass.
+type observedRequestBody struct {
+	io.ReadCloser
+	generation *geminiGenerationParamsStreamingObserver
+	audit      *boundedAuditBuffer
+}
+
+func (body *observedRequestBody) Read(payload []byte) (int, error) {
+	n, err := body.ReadCloser.Read(payload)
+	body.audit.observe(payload[:n], err)
+	body.generation.Observe(payload[:n])
+	if err == io.EOF {
+		body.generation.Finish()
 	}
-	return source
+	return n, err
 }
 
 func (source *runtimeRequestBodySource) Open() (io.ReadCloser, int64, error) {
@@ -56,9 +69,6 @@ func (source *runtimeRequestBodySource) Open() (io.ReadCloser, int64, error) {
 	source.consumed = true
 	if source.streamingBody == nil {
 		return http.NoBody, 0, nil
-	}
-	if source.generationObserver != nil {
-		return &requestGenerationParamsObservingReadCloser{source: source.streamingBody, observer: source.generationObserver}, source.streamingContentSize, nil
 	}
 	return source.streamingBody, source.streamingContentSize, nil
 }

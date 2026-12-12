@@ -25,6 +25,7 @@ type boundedAuditBuffer struct {
 	stored   int64
 	buffer   []byte
 	enabled  bool
+	endState string
 }
 
 func newBoundedAuditBuffer(enabled bool) *boundedAuditBuffer {
@@ -33,11 +34,21 @@ func newBoundedAuditBuffer(enabled bool) *boundedAuditBuffer {
 
 // Write implements io.Writer: counts all bytes, retains the first 4 MiB.
 func (buffer *boundedAuditBuffer) Write(payload []byte) (int, error) {
+	buffer.observe(payload, nil)
+	return len(payload), nil
+}
+
+func (buffer *boundedAuditBuffer) observe(payload []byte, readErr error) {
 	if buffer == nil || !buffer.enabled {
-		return len(payload), nil
+		return
 	}
 	buffer.mu.Lock()
 	defer buffer.mu.Unlock()
+	if readErr == io.EOF {
+		buffer.endState = "complete"
+	} else if readErr != nil {
+		buffer.endState = "read_error"
+	}
 	buffer.observed += int64(len(payload))
 	remaining := auditBodyCapBytes - buffer.stored
 	if remaining > 0 {
@@ -48,7 +59,21 @@ func (buffer *boundedAuditBuffer) Write(payload []byte) (int, error) {
 		buffer.buffer = append(buffer.buffer, payload[:admitted]...)
 		buffer.stored += admitted
 	}
-	return len(payload), nil
+}
+
+// A response can arrive while the transport is still reading the upload.
+// Snapshot the prefix and completion evidence together for each handoff.
+func (buffer *boundedAuditBuffer) requestSnapshot(contentLength int64) ([]byte, int64, string) {
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	end := buffer.endState
+	if end == "" {
+		end = "unknown"
+		if contentLength > 0 && buffer.observed == contentLength {
+			end = "complete"
+		}
+	}
+	return append([]byte(nil), buffer.buffer...), buffer.observed, end
 }
 
 // snapshot returns the retained prefix and the observed/stored counts.

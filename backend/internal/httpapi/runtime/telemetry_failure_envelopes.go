@@ -160,15 +160,12 @@ func (s *Service) buildRuntimeBudgetExhaustionTelemetryEnvelope(plan requestPlan
 		IngressCompletedAt:         &requestCompletedAt,
 	}
 	applyRuntimeFailureRoutingEvidence(&usageEvent, result.Attempts)
-	accountingAttempts := buildRuntimeAccountingAttemptEvents(requestLogs, routeReason, gatewaycore.UsageSourceMissing)
-	for index := range accountingAttempts {
-		accountingAttempts[index].Final = result.WinnerOrdinal > 0 && accountingAttempts[index].AttemptNumber == result.WinnerOrdinal
-	}
 	return runtimeTelemetryEnvelope{
 		RequestLogs:          requestLogs,
+		AuditLogs:            buildRuntimeAuditLogRows(telemetryPlan, request, telemetry),
 		UsageEvent:           usageEvent,
 		AccountingEvent:      buildRuntimeAccountingFinalEvent(usageEvent, requestLogs, routeReason, gatewaycore.UsageSourceMissing),
-		AccountingAttempts:   accountingAttempts,
+		AccountingAttempts:   buildRuntimeAccountingAttemptEvents(requestLogs, routeReason, gatewaycore.UsageSourceMissing),
 		ProxyKeyUsage:        runtimeProxyKeyUsageSignalFromSnapshot(proxyKey),
 		ProxyKeyAuthEnforced: runtimeProxyKeyAuthEnforcedFromContext(request.Context()),
 	}

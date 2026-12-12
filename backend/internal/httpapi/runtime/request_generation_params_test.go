@@ -42,11 +42,12 @@ func TestRequestGenerationParamsByOperation(t *testing.T) {
 func TestGeminiStreamingObserverByOperation(t *testing.T) {
 	streamOperation := mustResolveRequestGenerationOperation(t, "/v1beta/models/gemini:streamGenerateContent").Operation
 	generateOperation := mustResolveRequestGenerationOperation(t, "/v1beta/models/gemini:generateContent").Operation
+	target := resolvedExecutionTarget{TargetModel: runtimeModelRecord{APIFamily: "gemini"}, TerminalAttempts: []runtimeTerminalAttempt{{}}}
 	streamFlagBody := []byte(`{"stream":true}`)
-	if !canStreamIncomingRequestBody(requestPlan{APIFamily: "gemini"}, streamOperation) {
+	if !canStreamIncomingRequestBody(target, streamOperation) {
 		t.Fatal("expected streamGenerateContent operation to allow streaming request-generation observation")
 	}
-	if canStreamIncomingRequestBody(requestPlan{APIFamily: "gemini"}, generateOperation) {
+	if canStreamIncomingRequestBody(target, generateOperation) {
 		t.Fatal("expected non-stream generateContent operation to use buffered request-generation extraction")
 	}
 	if requestWantsStreamForOperation(generateOperation, streamFlagBody, "/v1beta/models/gemini:generateContent") {
@@ -124,7 +125,8 @@ func TestCountTokenHooksDoNotUseGenerationParsers(t *testing.T) {
 			if requestWantsStreamForOperation(operation, test.rawBody, test.requestPath) {
 				t.Fatal("expected count-token hook to ignore generation-style stream:true")
 			}
-			if canStreamIncomingRequestBody(requestPlan{APIFamily: operation.APIFamily}, operation) {
+			target := resolvedExecutionTarget{TargetModel: runtimeModelRecord{APIFamily: operation.APIFamily}, TerminalAttempts: []runtimeTerminalAttempt{{}}}
+			if canStreamIncomingRequestBody(target, operation) {
 				t.Fatal("expected count-token operation to reject streaming request-body semantics")
 			}
 			snapshot := extractBufferedRequestGenerationParams(operation, test.rawBody)

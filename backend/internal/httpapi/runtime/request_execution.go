@@ -195,9 +195,6 @@ func (state *requestExecutionState) result(plan requestPlan, outcome executionOu
 }
 
 func (state *requestExecutionState) failureResult(plan requestPlan) (executionResult, error) {
-	if len(plan.orderedTerminalAttempts()) == 0 {
-		return executionResult{}, &domainError{StatusCode: http.StatusServiceUnavailable, Detail: fmt.Sprintf("No active connections available for model '%s'.", plan.RequestedModelID)}
-	}
 	if state.launchedAttempts == 0 && state.admissionRejections > 0 {
 		routeReason := runtimeExecutionRouteReason(state.routeReason)
 		detail := fmt.Sprintf("All connections rejected for model '%s' because admission limits are exhausted.", plan.RequestedModelID)
@@ -211,6 +208,14 @@ func (state *requestExecutionState) failureResult(plan requestPlan) (executionRe
 			Detail:                   detail,
 			Fields:                   map[string]any{"route_reason": string(routeReason)},
 			ResolvedTargetModelID:    cloneRuntimeStringPointer(plan.ResolvedTargetModelID),
+			SelectedTerminalTargetID: plan.selectedTerminalTargetID(),
+		}
+	}
+	// All planned targets can become banned between planning and admission.
+	if state.launchedAttempts == 0 && state.lastError == "" {
+		return executionResult{RouteReason: gatewaycore.RouteReasonNoHealthyUpstream}, &domainError{
+			StatusCode:               http.StatusServiceUnavailable,
+			Detail:                   noEligibleTargetsErrorDetail(plan.RequestedModelID),
 			SelectedTerminalTargetID: plan.selectedTerminalTargetID(),
 		}
 	}

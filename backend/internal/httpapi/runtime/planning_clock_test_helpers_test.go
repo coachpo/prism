@@ -9,5 +9,9 @@ import (
 // arrive through ingress and never use this method.
 func (s *Service) buildTestRequestPlanFromSnapshot(request *http.Request, rawBody []byte, runtimeConfig RuntimeProxyConfigSnapshot, operationMatch RuntimeOperationMatch, activeProfileID int, snapshot *planningSnapshot) (requestPlan, error) {
 	request = request.WithContext(withRuntimeIngressContext(request.Context(), newRuntimeIngressContext(s.nowUTC())))
-	return s.buildRequestPlanFromSnapshot(request, rawBody, runtimeConfig, operationMatch, activeProfileID, snapshot)
+	route, err := s.resolveRequestRouteFromSnapshot(request, rawBody, runtimeConfig, operationMatch, activeProfileID, snapshot)
+	if err != nil {
+		return requestPlan{}, err
+	}
+	return route.assemble()
 }

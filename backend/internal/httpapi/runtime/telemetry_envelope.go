@@ -188,15 +188,15 @@ func firstTerminalAttempt(plan requestPlan) runtimeTerminalAttempt {
 
 func (telemetry runtimeTelemetryEnvelopeContext) attemptContext(index int) runtimeTelemetryAttemptContext {
 	attempt := telemetry.attempts[index]
-	isFinal := index == len(telemetry.attempts)-1
+	// A kept rejection can win after a later launch fails. Keep the last
+	// launch as the ingress timestamp anchor, not as the response owner.
+	isLastLaunch := index == len(telemetry.attempts)-1
 	isWinner := telemetry.winnerOrdinal > 0 && attempt.LaunchOrdinal == telemetry.winnerOrdinal
-	if attempt.LaunchOrdinal <= 0 {
-		isWinner = isFinal
-	}
+	isFinal := isWinner || (telemetry.winnerOrdinal == 0 && isLastLaunch)
 	attemptSuccess := attempt.StatusCode >= 200 && attempt.StatusCode <= 299 && attempt.AttemptResult != attemptResultStreamError
 	attemptUnpricedReason := billingStateUnpricedOnly(attemptSuccess)
 	attemptCreatedAt := attempt.CompletedAt
-	if attemptCreatedAt.IsZero() || isFinal {
+	if attemptCreatedAt.IsZero() || isLastLaunch {
 		attemptCreatedAt = telemetry.requestCompletedAt
 	}
 	attemptResponseTimeMS := attempt.ResponseTimeMS
@@ -213,4 +213,22 @@ func (telemetry runtimeTelemetryEnvelopeContext) attemptContext(index int) runti
 		createdAt:      attemptCreatedAt.UTC(),
 		responseTimeMS: attemptResponseTimeMS,
 	}
+}
+
+func (row *requestLogInsert) ownsResponse() bool {
+	return row.IsWinner != nil && *row.IsWinner
+}
+
+// Without a winner the last launch or diagnostic still carries the ingress
+// delivery verdict and audit policy, but never a provider response.
+func terminalEvidenceRow(rows []requestLogInsert) *requestLogInsert {
+	if len(rows) == 0 {
+		return nil
+	}
+	for index := range rows {
+		if rows[index].ownsResponse() {
+			return &rows[index]
+		}
+	}
+	return &rows[len(rows)-1]
 }

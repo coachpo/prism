@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +31,21 @@ func TestClassifySSEStreamOutcomeSeparatesGatewayDeadlineFromClientCancel(t *tes
 	}
 	if classification.kind == nil || *classification.kind != runtimeStreamErrorKindGatewayStreamDeadline {
 		t.Fatalf("expired gateway budget: got kind %v, want %q", classification.kind, runtimeStreamErrorKindGatewayStreamDeadline)
+	}
+	plan := c1TelemetryPlan("entry", 1)
+	service := &Service{now: func() time.Time { return plan.ReferenceNow.Add(time.Second) }}
+	attempt := c1SuccessfulAttempt(1, attemptTriggerInitial, "target", 1, 2, service.now())
+	request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	capture := (&sseCompletedResponseCapture{}).runtimeResponseCapture(classification)
+	envelope := service.buildRuntimeTelemetryEnvelope(plan, executionResult{
+		Connection: attempt.Connection, Response: &http.Response{StatusCode: http.StatusOK},
+		AttemptCount: 1, Attempts: []executionAttempt{attempt}, WinnerOrdinal: 1,
+	}, request, plan.ReferenceNow, capture)
+	row := envelope.RequestLogs[0]
+	if row.StreamOutcome != "gateway_timeout" || dereferenceString(row.ErrorSource) != "prism" ||
+		envelope.UsageEvent.StreamOutcome != "gateway_timeout" || envelope.AccountingEvent.StreamOutcome != "gateway_timeout" {
+		t.Fatalf("gateway deadline attribution lost: row=%s source=%s usage=%s accounting=%s",
+			row.StreamOutcome, dereferenceString(row.ErrorSource), envelope.UsageEvent.StreamOutcome, envelope.AccountingEvent.StreamOutcome)
 	}
 }
 

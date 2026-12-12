@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/coachpo/prism/backend/internal/domain/safediag"
+	"github.com/coachpo/prism/backend/internal/platform/bodylimits"
 )
 
 // plannedLaunch is one pass over a terminal attempt. A target that is only
@@ -42,11 +43,9 @@ func (s *Service) executeRequest(ctx context.Context, method string, plan reques
 		}
 		hasLaterCandidate := cursor < len(launches)-1
 		result, done, err := s.handleSingleExecutionOutcome(ctx, plan, &state, outcome, hasLaterCandidate)
-		if err != nil {
-			return executionResult{}, err
-		}
-		if done {
-			return result, nil
+		if done || err != nil {
+			// A terminal error can still carry every launch made before exhaustion.
+			return result, err
 		}
 	}
 	return state.exhaustedResult(plan)
@@ -73,6 +72,9 @@ func (s *Service) handleSingleExecutionOutcome(ctx context.Context, plan request
 		state.recordLaunchedAttempt(outcome)
 	}
 	if outcome.Err != nil {
+		if bodylimits.IsRequestBodyTooLarge(outcome.Err) {
+			return executionResult{AttemptCount: state.launchedAttempts, Attempts: state.attempts}, true, outcome.Err
+		}
 		state.lastError = upstreamFailureClass(outcome.Err)
 		if outcome.Launched && !outcome.SuppressTransportFeedback {
 			s.recordRuntimeTransportFailure(ctx, plan, outcome.Connection, outcome.TerminalAttempt.Strategy, outcome.Attempt.CompletedAt)

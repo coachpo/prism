@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"net/http"
+	"unicode/utf8"
 
 	"github.com/coachpo/prism/backend/internal/domain/safediag"
 )
@@ -20,27 +21,23 @@ func buildRuntimeAuditLogRows(plan requestPlan, request *http.Request, telemetry
 }
 
 func buildRuntimeAuditLogRow(plan requestPlan, request *http.Request, telemetry runtimeTelemetryEnvelopeContext, attempt runtimeTelemetryAttemptContext, requestBudgetRemaining *int64) auditLogInsert {
-	requestBody := runtimeCapturedAuditRequestBodyForOperation(plan.RuntimeOperation, attempt.attempt.AuditCaptureBodiesAtRequest, attempt.attempt.RequestBody)
 	scrubbedRequestURL, requestURLTruncated := safediag.ScrubRequestURL(runtimeAuditRequestURL(attempt.attempt.RequestURL, request))
 	scrubbedBaseURL, baseURLTruncated := safediag.ScrubEndpointBaseURL(attempt.attempt.Connection.Endpoint.BaseURL)
 	auditHeaderRules := planBlocklistSensitiveRules(plan)
-	requestHeaders := marshalAuditHeaders(attempt.attempt.RequestHeaders, auditHeaderRules)
+	requestHeaders := marshalAuditHeaders(auditableAttemptHeaders(plan.ClientHeaders, attempt.attempt.RequestHeaders), auditHeaderRules)
 	responseHeaders := marshalAuditHTTPHeaders(attempt.attempt.ResponseHeaders, auditHeaderRules)
-	requestBodyBytes := []byte(nil)
+	requestBodyBytes, requestBodyObserved, uploadEnd := auditRequestBodySnapshot(plan, attempt.attempt, request.ContentLength)
 	requestBodyStoredBytes := int64(0)
-	requestBodyObserved := int64(0)
 	requestBodyTruncated := false
 	requestBodyStatus := "not_requested"
 	requestBodyLimitReason := "none"
 	requestBodyEndState := ""
 	requestBodyEncoding := ""
-	if requestBody != nil {
-		requestBodyBytes = []byte(*requestBody)
-		requestBodyObserved = int64(len(requestBodyBytes))
+	if len(requestBodyBytes) > 0 {
 		// Per-body 4 MiB cap then shared 12 MiB ingress budget in immutable
 		// launch order (Requests SPEC §5.2 allocation formula).
 		perBodyCap := int64(auditBodyCapBytes)
-		stored := requestBodyObserved
+		stored := int64(len(requestBodyBytes))
 		if stored > perBodyCap {
 			stored = perBodyCap
 		}
@@ -52,10 +49,26 @@ func buildRuntimeAuditLogRow(plan requestPlan, request *http.Request, telemetry 
 		}
 		if stored > 0 {
 			requestBodyBytes = requestBodyBytes[:stored]
+			// Charge the bounded wire prefix, not its redacted representation.
+			// Incomplete image JSON must go through the same fail-closed redactor.
+			if runtimeOperationCapturesImageBodies(plan.RuntimeOperation) {
+				redacted := runtimeCapturedAuditRequestBodyForOperation(plan.RuntimeOperation, true, requestBodyBytes)
+				requestBodyBytes = []byte(dereferenceString(redacted))
+			}
+		}
+		switch {
+		case stored == 0:
+			requestBodyBytes = nil
+			requestBodyStatus = "omitted_ingress_budget"
+			requestBodyLimitReason = "ingress_budget"
+		case len(requestBodyBytes) == 0:
+			requestBodyStatus = "metadata_only"
+			requestBodyEndState = uploadEnd
+		default:
 			requestBodyStoredBytes = stored
 			requestBodyStatus = "captured"
-			requestBodyEndState = "complete"
-			requestBodyEncoding = "utf8"
+			requestBodyEndState = uploadEnd
+			requestBodyEncoding = auditPrefixEncoding(requestBodyBytes)
 			if stored < requestBodyObserved {
 				requestBodyStatus = "truncated"
 				requestBodyTruncated = true
@@ -68,10 +81,6 @@ func buildRuntimeAuditLogRow(plan requestPlan, request *http.Request, telemetry 
 					requestBodyLimitReason = "ingress_budget"
 				}
 			}
-		} else if requestBodyObserved > 0 {
-			requestBodyBytes = nil
-			requestBodyStatus = "omitted_ingress_budget"
-			requestBodyLimitReason = "ingress_budget"
 		}
 	}
 	responseBodyBytes := []byte(nil)
@@ -82,30 +91,27 @@ func buildRuntimeAuditLogRow(plan requestPlan, request *http.Request, telemetry 
 	responseBodyLimitReason := "none"
 	responseBodyEndState := ""
 	responseBodyEncoding := ""
-	if attempt.isFinal && attempt.attempt.AuditCaptureBodiesAtRequest {
+	if attempt.isWinner && attempt.attempt.AuditCaptureBodiesAtRequest {
 		if telemetry.capturedResponseBody != nil {
 			responseBodyBytes = []byte(*telemetry.capturedResponseBody)
 		}
-		if telemetry.capturedResponseObserved > 0 || len(responseBodyBytes) > 0 {
-			responseBodyObserved = telemetry.capturedResponseObserved
-			if responseBodyObserved == 0 {
-				responseBodyObserved = int64(len(responseBodyBytes))
-			}
-			responseBodyStoredBytes = int64(len(responseBodyBytes))
+		responseBodyObserved = telemetry.capturedResponseObserved
+		if len(responseBodyBytes) > 0 {
+			responseBodyStoredBytes = telemetry.capturedResponseStored
 			responseBodyStatus = "captured"
-			responseBodyEndState = "complete"
-			responseBodyEncoding = "utf8"
-			if telemetry.capturedResponseTruncated || (responseBodyStoredBytes > 0 && responseBodyStoredBytes < responseBodyObserved) {
+			responseBodyEndState = auditResponseEndState(telemetry.streamOutcome)
+			responseBodyEncoding = auditPrefixEncoding(responseBodyBytes)
+			if telemetry.capturedResponseTruncated {
 				responseBodyStatus = "truncated"
 				responseBodyTruncated = true
 				responseBodyLimitReason = "body_cap"
 			}
+		} else if responseBodyObserved > 0 {
+			// The image redactor discards whitespace-only responses.
+			responseBodyStatus = "metadata_only"
+			responseBodyEndState = auditResponseEndState(telemetry.streamOutcome)
 		}
 	}
-	// The stored request body is the capped/budgeted prefix computed above, not
-	// the captured original: request_body_bytes_stored, the truncated flag and
-	// the omitted_ingress_budget status all describe those bytes, so writing the
-	// full body would contradict its own metadata.
 	storedRequestBody := auditBodyString(requestBodyBytes)
 	auditLog := auditLogInsert{
 		RequestLogAttemptNumber:           attempt.attemptNumber,
@@ -159,15 +165,45 @@ func buildRuntimeAuditLogRow(plan requestPlan, request *http.Request, telemetry 
 		RequestBodyTruncated:              requestBodyTruncated,
 		ResponseBodyTruncated:             responseBodyTruncated,
 	}
-	if attempt.isFinal && attempt.attempt.AuditCaptureBodiesAtRequest && responseBodyBytes != nil {
-		auditLog.ResponseBody = auditBodyString(responseBodyBytes)
-		auditLog.ResponseBodyStored = true
-	}
 	return auditLog
 }
 
+func auditRequestBodySnapshot(plan requestPlan, attempt executionAttempt, contentLength int64) ([]byte, int64, string) {
+	if !attempt.AuditCaptureBodiesAtRequest {
+		return nil, 0, ""
+	}
+	if plan.streamingRequestAudit != nil {
+		return plan.streamingRequestAudit.requestSnapshot(contentLength)
+	}
+	return attempt.RequestBody, int64(len(attempt.RequestBody)), "complete"
+}
+
+// The prefix, not the upstream media type, determines whether detail and
+// comparison clients can strictly decode the retained bytes.
+func auditPrefixEncoding(data []byte) string {
+	if !utf8.Valid(data) {
+		return "binary"
+	}
+	return "utf8"
+}
+
+func auditResponseEndState(outcome string) string {
+	switch outcome {
+	case runtimeStreamOutcomeNotStreaming, runtimeStreamOutcomeCompleted:
+		return "complete"
+	case runtimeStreamOutcomeProviderIncomplete, runtimeStreamOutcomeClientDisconnected:
+		return outcome
+	case runtimeStreamOutcomeUpstreamReadError:
+		return "read_error"
+	default:
+		// A gateway deadline or missing terminal event does not establish
+		// completion. The request log carries the more precise stream reason.
+		return "unknown"
+	}
+}
+
 func auditBodyString(bytes []byte) *string {
-	if bytes == nil {
+	if len(bytes) == 0 {
 		return nil
 	}
 	resolved := string(bytes)
