@@ -2,6 +2,7 @@ import { useId } from "react";
 import { useTerminalTargetDetails, type TerminalTargetScope } from "./useTerminalTargetDetails";
 import { stampRepeatsPage, useObservePageGeneratedAt } from "./observeStampReference";
 import { useTimezone } from "@/hooks/useTimezone";
+import { coverageNotice } from "@/shared/coverageNotice";
 import { Link } from "@tanstack/react-router";
 import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import { useLocale } from "@/i18n/useLocale";
@@ -287,24 +288,19 @@ function TerminalTargetTable({
 }) {
   const { messages } = useLocale();
   const copy = messages.observe;
+  const notice = coverageNotice(response.coverage, messages.honesty);
   if (response.items.length === 0) {
     // 一行文案就够：一句「没有统计」不值得 238px 的居中空态，
     // 它会让空端点和有 1885 次请求的端点占一样的视觉权重。
     return (
       <p className="text-xs text-muted-foreground" data-testid="tt-empty">
-        {copy.ttDrillDownEmpty}
+        {notice ? notice.reason : copy.ttDrillDownEmpty}
       </p>
     );
   }
   return (
     <div className="flex flex-col gap-1" data-testid="tt-table">
-      {response.coverage.complete === false ? (
-        <OperatorClippedBadge
-          className="self-start"
-          label={messages.honesty.coverageIncomplete}
-          reason={messages.honesty.coverageIncompleteReason}
-        />
-      ) : null}
+      {notice && <OperatorClippedBadge className="self-start" {...notice} />}
       {/* 这个视图存在的理由就是横向比较；散文式的芯片行让同名字段的横坐标
           相差 200px，比 P95 或成本时只能逐行找标签再在脑中对齐。 */}
       {/* sticky 表头只对最近的滚动祖先生效：横竖两轴都交给表格自己的容器。 */}

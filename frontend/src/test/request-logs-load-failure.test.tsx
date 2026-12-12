@@ -11,6 +11,7 @@ import {
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { LocaleProvider } from "@/i18n/LocaleProvider";
@@ -31,6 +32,8 @@ const listRequests =
   vi.fn<(params?: unknown) => Promise<RequestLogListResponse>>();
 const listChains = vi.fn<(params?: unknown) => Promise<unknown>>();
 const requestDetail = vi.fn<(requestId: string) => Promise<never>>();
+
+vi.mock("sonner", () => ({ toast: { info: vi.fn() } }));
 
 vi.mock("@/lib/api", () => ({
   api: {
@@ -329,6 +332,7 @@ describe("request-log list read failure", () => {
     listRequests.mockReset();
     listChains.mockReset();
     requestDetail.mockReset();
+    vi.mocked(toast.info).mockClear();
     requestDetail.mockRejectedValue(new Error("detail is not exercised here"));
   });
 
@@ -420,6 +424,57 @@ describe("request-log list read failure", () => {
     ).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["attempts", ["actual_coverage_unavailable"], false],
+    ["ingress_chains", [], false],
+    ["ingress_chains", ["retention_deleted"], true],
+    ["attempts", ["retention_deleted", "actual_coverage_unavailable"], true],
+  ] as const)("explains incomplete %s coverage (%j) without inferring deletion", async (view, reasons, deleted) => {
+    const window = coverage();
+    window.complete = false;
+    window.state = "legacy_unknown";
+    window.retention_from_time = window.requested_from_time;
+    window.gaps = reasons.map(reason => ({ reason, from_time: window.requested_from_time, to_time: window.requested_to_time }));
+    listRequests.mockResolvedValue({ ...listResponse([]), coverage: window });
+    listChains.mockResolvedValue({ ...chainResponse(chainRow("101", 1), true, null), items: [], source_coverage: window });
+
+    renderRequestLogsPage(`?view=${view}`);
+    await screen.findByText(messages.emptyCoverageClipped, undefined, { timeout: 3000 });
+    const text = document.body.textContent!;
+    expect(/保留期外|已删除|超出保留范围|保留策略删除/.test(text)).toBe(deleted);
+    expect(text.includes("完整性尚未确认")).toBe(!deleted || reasons.length > 1);
+  });
+
+  it.each(["attempts", "ingress_chains"])("does not re-label old %s coverage during a window change", async view => {
+    const user = userEvent.setup();
+    const old = coverage();
+    old.complete = false;
+    old.gaps = [{ reason: "retention_deleted", from_time: old.requested_from_time, to_time: old.requested_to_time }];
+    const next = { ...old, gaps: [{ ...old.gaps[0], reason: "actual_coverage_unavailable" }] };
+    const attempts = listResponse([]);
+    const chains = { ...chainResponse(chainRow("101", 1), true, null), items: [] };
+    let finish!: () => void;
+    if (view === "attempts") {
+      listRequests.mockResolvedValueOnce({ ...attempts, coverage: old })
+        .mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ ...attempts, coverage: next }); }));
+    } else {
+      listChains.mockResolvedValueOnce({ ...chains, source_coverage: old })
+        .mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ ...chains, source_coverage: next }); }));
+    }
+    renderRequestLogsPage(`?view=${view}&time_range=30d`);
+    const widen = await screen.findByTestId("request-logs-empty-all-time");
+    const bar = screen.getByTestId("request-logs-freshness-bar");
+    expect(bar).toHaveTextContent(honesty.outsideRetention);
+    await user.click(widen);
+    await waitFor(() => expect(finish).toBeTypeOf("function"));
+    expect(bar).toHaveTextContent(messages.requestLogsAllTime);
+    expect(bar).not.toHaveTextContent(/实际窗口|保留期外/);
+    expect(screen.queryByText(honesty.outsideRetentionReason)).not.toBeInTheDocument();
+    finish();
+    await waitFor(() => expect(bar).toHaveTextContent(honesty.coverageUnconfirmed));
+    expect(bar).not.toHaveTextContent(honesty.outsideRetention);
+  });
+
   it("labels a failed refresh as stale instead of repainting the retained rows as fresh", async () => {
     const user = userEvent.setup();
     listRequests.mockResolvedValueOnce(listResponse([row("101")]));
@@ -487,6 +542,20 @@ describe("request-log list read failure", () => {
     ).toBeInTheDocument();
   });
 
+  it("does not append rows from the old snapshot while refreshing the outer page", async () => {
+    const user = userEvent.setup();
+    let finish!: (page: ChainResponse) => void;
+    listChains.mockResolvedValueOnce(chainResponse(chainRow("101", 1), false, "expired"))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    renderRequestLogsPage("");
+    await user.click(await screen.findByRole("button", { name: messages.chainToggleAria("ingress-row-pages") }));
+    await user.click(screen.getByRole("button", { name: messages.refreshRequestLogs }));
+    expect(screen.getByTestId("chain-rows-more-ingress-row-pages")).toBeDisabled();
+    finish(outerChainResponse("new", "201", 1, null));
+    expect(await screen.findByTestId("chain-summary-new")).toBeVisible();
+    expect(listChains).toHaveBeenCalledTimes(2);
+  });
+
   it("loads the next signed row page and preserves BIGINT request ids", async () => {
     const user = userEvent.setup();
     const firstId = "9007199254740995";
@@ -530,6 +599,49 @@ describe("request-log list read failure", () => {
     await user.click(screen.getByTestId(`chain-row-${secondId}`));
     await waitFor(() => expect(requestDetail).toHaveBeenCalledWith(secondId));
     expect(listChains).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [400, "chain_cursor_invalid"],
+    [410, "chain_cursor_version_retired"],
+    [410, "request_snapshot_revoked"],
+    [422, "chain_cursor_scope_mismatch"],
+  ] as const)("restarts the same cohort on %i %s", async (status, code) => {
+    listChains.mockRejectedValueOnce(new ApiError("invalid", status, null, null, code))
+      .mockResolvedValueOnce(outerChainResponse("restored", "101", 1, null));
+    renderRequestLogsPage("?chain_cursor=old&time_range=7d&ingress_model_id=entry");
+    await waitFor(() => expect(listChains).toHaveBeenCalledTimes(2), { timeout: 2500 });
+    expect(listChains.mock.calls[0][0]).toMatchObject({ chain_cursor: "old" });
+    expect(listChains.mock.calls[1][0]).toMatchObject({ chain_cursor: undefined, time_range: "7d", ingress_model_id: "entry" });
+    expect(toast.info).toHaveBeenCalledWith(expect.stringContaining("第一页"));
+    expect(await screen.findByTestId("chain-summary-restored")).toBeInTheDocument();
+    expect(screen.queryByTestId("request-logs-load-error")).not.toBeInTheDocument();
+  });
+
+  it("reloads the first outer page on a stale row cursor", async () => {
+    const user = userEvent.setup();
+    let finish!: (page: ChainResponse) => void;
+    listChains.mockResolvedValueOnce(chainResponse(chainRow("101", 1), false, "expired"))
+      .mockRejectedValueOnce(new ApiError("invalid", 410, null, null, "request_snapshot_stale"))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    renderRequestLogsPage("");
+    await user.click(await screen.findByRole("button", { name: messages.chainToggleAria("ingress-row-pages") }));
+    await user.click(screen.getByTestId("chain-rows-more-ingress-row-pages"));
+    await waitFor(() => expect(listChains).toHaveBeenCalledTimes(3));
+    expect(screen.queryByText(messages.chainCounts("0", "0", "0"))).not.toBeInTheDocument();
+    expect(screen.queryByText(messages.zeroResults)).not.toBeInTheDocument();
+    finish(outerChainResponse("fresh", "201", 1, null));
+    expect(await screen.findByTestId("chain-summary-fresh")).toBeInTheDocument();
+    expect(listChains.mock.calls[2][0]).toEqual(listChains.mock.calls[0][0]);
+    expect(toast.info).toHaveBeenCalledOnce();
+  });
+
+  it("does not turn a failed first page into a retry loop", async () => {
+    listChains.mockRejectedValue(new ApiError("invalid", 410, null, null, "request_snapshot_revoked"));
+    renderRequestLogsPage("?chain_cursor=expired");
+    expect(await screen.findByTestId("request-logs-load-error", undefined, { timeout: 2500 })).toBeVisible();
+    expect(listChains).toHaveBeenCalledTimes(2);
+    expect(toast.info).toHaveBeenCalledOnce();
   });
 
   it("replaces the outer chain page instead of appending it", async () => {

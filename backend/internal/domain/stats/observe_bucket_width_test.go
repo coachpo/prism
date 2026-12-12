@@ -33,3 +33,21 @@ func TestResolveSeriesIntervalBoundsBucketCount(t *testing.T) {
 		}
 	}
 }
+
+func TestBoundedIntervalCountsPartialBuckets(t *testing.T) {
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		span time.Duration
+		want string
+	}{
+		{0, "1h"},
+		{120 * time.Hour, "1h"},
+		{120*time.Hour + time.Nanosecond, "6h"},
+		{120 * 30 * 24 * time.Hour, "1mo"},
+		{120*30*24*time.Hour + time.Second, "1y"},
+	} {
+		if got, _ := resolveBoundedInterval(from, from.Add(tc.span), 120); got != tc.want {
+			t.Errorf("120 buckets over %s: got %s, want %s", tc.span, got, tc.want)
+		}
+	}
+}

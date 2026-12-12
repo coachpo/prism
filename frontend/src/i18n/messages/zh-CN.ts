@@ -232,8 +232,11 @@ export const zhCNMessages = {
     viewDetails: "查看详情",
     lastSuccessful: (time: MessageArg) => `数据为 ${time} 的上次成功刷新`,
     outsideRetention: "保留期外",
-    outsideRetentionReason:
-      "部分时间早于现存记录，结果不会用零值填补已删除历史。",
+    outsideRetentionReason: "部分历史已超出保留范围。",
+    coverageUnconfirmed: "完整性尚未确认",
+    mixedCoverage: "保留期外 · 完整性尚未确认",
+    coverageUnconfirmedReason: "所选时段的记录完整性尚未确认。",
+    mixedCoverageReason: "部分历史已超出保留范围，另有部分记录的完整性尚未确认。",
     payloadTruncated: "载荷已截断",
     coverageIncomplete: "覆盖不完整",
     coverageIncompleteReason: "覆盖不完整，不能确认没有事件。",
@@ -2856,7 +2859,7 @@ export const zhCNMessages = {
     modelIdRequired: "客户端模型名称 必填",
     selectLoadbalanceStrategy: "请选择服务选择方式",
     initialTargetEndpointRequired: "请选择一个服务，或点击「添加新服务」。",
-    initialTargetInlineEndpointRequired: "内联服务需要名称与 服务地址",
+    initialTargetInlineEndpointRequired: "请填写服务地址。",
     submitCreateModel: "创建模型",
     submitConfigureLater: "创建为停用",
     apiFamilyLabel: "接口类型",
@@ -3043,6 +3046,15 @@ export const zhCNMessages = {
     saveFailed: "暂时无法确认模型是否已保存。填写内容已保留，请先保留需要的内容，取消并刷新模型列表核对结果，再决定是否重新保存。",
     saveInvalid: "模型设置未被接受，本次未保存。请核对模型名称、服务和支持的接口后重试。",
     saveConflict: "模型设置存在冲突，本次未保存。请检查名称是否已使用；若正在修改已有模型，请保留需要的填写内容，取消并刷新后重试。",
+    imageConflictTarget: (name: string, position: number) => `${name}（位置 ${position}）`,
+    imageConflict: (parents: string[], targets: string[], services: string[]) =>
+      [
+        "图片能力未保存。",
+        parents.length ? `以下模型仍需通过此模型处理图片：${parents.join("、")}。` : "",
+        targets.length ? `以下转发模型不支持所选操作：${targets.join("、")}。` : "",
+        services.length ? `以下服务连接不支持所选操作：${services.join("、")}。` : "",
+        "请选择兼容的图片能力，或先调整相关连接和转发设置。",
+      ].join(""),
     createdRefreshFailed: "模型已保存，但列表暂时未能刷新。请在模型详情确认配置。",
     updatedRefreshFailed: "模型修改已保存，但关联列表未能刷新。请刷新后核对其他页面。",
     selectApiFamily: "请选择 API 家族",
@@ -3596,10 +3608,8 @@ export const zhCNMessages = {
     auditCoverageEffective: (from: MessageArg, to: MessageArg) =>
       `实际覆盖 ${from} — ${to}`,
     auditCoverageIncompleteTitle: "窗口内未返回内容记录，且覆盖不完整",
-    auditCoverageIncompleteDescription: (gaps: MessageArg) =>
-      `此请求的内容记录时间范围内没有返回记录；其中 ${gaps} 段区间已超出保留期，不能确认没有内容记录。`,
-    auditCoverageIncompleteNoGaps:
-      "此请求的内容记录时间范围内没有返回记录；后端报告本次查询覆盖不完整，不能确认没有内容记录。",
+    auditCoverageIncompleteDescription: (reason: MessageArg) =>
+      `${reason}不能据此断定当时没有保存内容。`,
     auditRequestLoading: "请求信息读取中",
     auditListLoading: "内容记录读取中",
     auditPayloadLoading: "正在读取内容",
@@ -3662,7 +3672,7 @@ export const zhCNMessages = {
       "所选时间范围与筛选条件内没有服务尝试记录。可以调整时间范围或清除筛选。",
     emptyCoverageClipped: "窗口内未返回记录，且覆盖不完整",
     emptyCoverageClippedDescription:
-      "本次查询的窗口有一段已被保留策略删除，不能据此断定当时没有请求。",
+      "不能据此断定当时没有请求。可以调整时间范围或清除筛选。",
     emptySwitchToAllTime: "改为全部时间",
     chainColumnTime: "时间",
     chainColumnResult: "结果",
@@ -3686,11 +3696,12 @@ export const zhCNMessages = {
     copyRequestId: "复制请求 ID",
     chainRequestLogIdUnavailable: "该链没有可用的请求记录行，无法打开详情或审计",
     chainIncompleteReason:
-      "该链的部分尝试行已超出保留期，结果不会用零值填补已删除历史。",
+      "可查的处理记录与预期数量不符，无法还原这次请求的完整过程。",
     finalizedEvidenceUnavailable:
       "该请求的最终事实不可用，不能据此判断结果或成本",
     finalizedEvidenceUnavailableShort: "最终事实不可用",
     chainEmpty: "该窗口内没有请求",
+    pageExpired: "原来的分页位置已失效，正在从第一页重新加载请求记录。",
     chainLegacyUnknown: (count: MessageArg) => `含 ${count} 行 类型未知`,
     chainLoadMore: "加载更多链",
     chainLoadMoreRows: "加载更多行",
@@ -3762,15 +3773,8 @@ export const zhCNMessages = {
     legacyReasoningCost: "推理成本",
     notConfigured: "未配置",
     pricingProvenanceFixed: "请求时快照是本请求成本依据；当前配置不重算历史。",
-    coverageLegacyUnknown:
-      "部分历史数据超出当前保留范围，结果可能不完整",
-    coveragePartial: "所选时间内只有部分历史仍保留，结果可能不完整",
-    retentionCoverageTitle: "请求记录实际覆盖受限",
-    retentionCoverageDescription:
-      "部分历史已超出保留范围，当前列表和统计可能不完整；缺失记录不代表当时没有请求。",
+    retentionCoverageTitle: "请求记录可能不完整",
     retentionCoverageLink: "查看保留策略与实际覆盖",
-    auditCoverageLegacyUnknown:
-      "审计历史超出保留范围，列表可能不完整",
     headerBytesStored: (count: MessageArg) => `已存 ${count} 字节`,
     headerBytesTruncated: (count: MessageArg) => `截断 ${count} 字节`,
     downloadRaw: "下载原始",
@@ -3939,7 +3943,6 @@ export const zhCNMessages = {
     windowBasis: (range: MessageArg) => `口径：${range}`,
     windowEffectiveRange: (from: MessageArg, to: MessageArg) =>
       `实际窗口 ${from} — ${to}`,
-    windowRetentionNote: "更早的历史已按保留策略删除",
     requestLogsDescription: "查看请求是否完成、花费多少；打开失败记录了解下一步。",
     requestLogsTitle: "请求记录",
     proxyApiKey: "客户端密钥",
@@ -4586,6 +4589,8 @@ export const zhCNMessages = {
         all: "全部时间",
       })[preset] ?? "未知时间范围",
     windowBasis: (range: MessageArg) => `时间范围：${range}`,
+    ingressUsageWindow: (basis: string, from: string, to: string) =>
+      `${basis} · 入口用量：${from} — ${to}`,
     terminalTargetWindowNote: (range: MessageArg) =>
       `所选时间范围：${range}`,
     pricingBreakdownLabel: "定价状态构成",
@@ -4755,7 +4760,8 @@ export const zhCNMessages = {
     // 活动视图没有指标与分组控件：让操作者去调这两样，只会白找一遍。
     // 空态给的下一步就是这一视图真正能做的那一个动作。
     activityAdjustWindowHint: "可扩大时间范围，查看更早的请求。",
-    activityWidestWindowHint: "已显示全部保留时间；已删除的历史不会用零值补回。",
+    activityNoneReturned: "所选时段未返回请求记录",
+    activityWidestWindowHint: "已查询全部可用历史。",
     widenWindowAction: (range: MessageArg) => `查看最近${range}`,
     activityPageRange: (page: MessageArg, rows: MessageArg) =>
       `第 ${page} 页 · ${rows} 条（总数未知）`,
@@ -4771,31 +4777,30 @@ export const zhCNMessages = {
         no_trusted_cost: "无可信成本",
         no_eligible: "无可计价请求",
       })[state] ?? "尚未确认",
-    usageCoverageIncompleteDescription: "部分历史数据缺失或尚未确认完整，下列用量和费用统计可能不完整；缺失部分不会按零计算。",
-    retentionCoverageTitle: "实际保留覆盖受限",
-    retentionCoverageDescription:
-      "所选时间范围包含已不再保留的历史；结果不会用零值填补已删除历史。",
+    retentionCoverageTitle: "用量统计可能不完整",
+    retentionCoverageDescription: (reason: MessageArg) =>
+      `${reason}缺失部分不会按零计算。`,
     retentionCoverageLink: "查看保留策略与实际覆盖",
     finalUsageCoverageTitle: "最终承载用量事件覆盖受限",
     finalUsageCoverageDescription:
       "实际完成请求的模型可能缺少部分用量、结果或费用记录；耗时记录的完整性另行显示。",
     finalLatencyCoverageTitle: "最终尝试延迟覆盖受限",
     finalLatencyCoverageDescription:
-      "部分请求缺少最后一次服务调用的耗时；用量和费用是否完整，请查看对应提示。",
+      "如果部分请求缺少最后一次服务调用的耗时，延迟统计只反映有记录的请求。",
     routeAttemptCoverageTitle: "路由尝试日志覆盖受限",
     routeAttemptCoverageDescription:
-      "部分服务调用记录缺失，调用次数、结果和耗时可能不完整。",
+      "服务调用记录可能不完整，调用次数、结果和耗时仅反映可查的记录。",
     coverageGapDetailsTitle: "已知缺口",
     coverageGapDetail: (from: MessageArg, to: MessageArg, reason: MessageArg) =>
       `${from} 至 ${to} · ${reason}`,
     coverageGapReason: (reason: string) =>
       ({
         retention_deleted: "已超出当前保留范围",
-        outside_retention_floor: "已超出当前保留范围",
+        outside_retention_floor: "该时段早于可查询范围",
         actual_coverage_unavailable: "该时段的数据完整性尚未确认",
-        coverage_source_revision_changed: "保存的数据发生变化，该时段可能有缺失",
-        no_retained_intersection: "所选时间范围内没有仍然保留的数据",
-      })[reason] ?? "该时段存在尚未明确分类的数据缺失",
+        coverage_source_revision_changed: "记录已更新，该时段的数据完整性尚未确认",
+        no_retained_intersection: "所选时段没有可查询的记录",
+      })[reason] ?? "该时段的数据完整性尚未确认",
     eventsTitle: "负载均衡事件",
     eventsDescription: "查看已保存的重试、暂停、恢复和请求被拒绝的记录。",
     errorPanelTitle: "错误分析",

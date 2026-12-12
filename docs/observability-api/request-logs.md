@@ -12,7 +12,9 @@ The server resolves half-open windows against actual coverage. Custom windows ne
 
 ## Chain pagination
 
-An [outer cursor](../../backend/internal/domain/stats/request_logs_chain.go) never splits an ingress. Use a separate inner cursor for one exact ingress, not both at once. Keep profile, normalized cohort, window, ordering, page size and retention generation fixed. Restart on retired outer ordering (410). Retained rows keep ascending timestamp and ID order; attempt number indicates launch order.
+An [outer cursor](../../backend/internal/domain/stats/request_logs_chain.go) never splits an ingress. Keep profile, filters, time selection, ordering and page size fixed; the cursor freezes the effective bounds of a rolling window. To continue an item's retained rows, omit `chain_cursor` and use the exact `ingress_request_id`, `row_cursor` and original `chain_row_limit`. Retained rows keep ascending timestamp and ID order; attempt number indicates launch order.
+
+Malformed cursors return `400 chain_cursor_invalid` or `400 row_cursor_invalid`; mismatched scope returns `422 chain_cursor_scope_mismatch` or `422 row_cursor_scope_mismatch`. Retired outer ordering returns `410 chain_cursor_version_retired`. A changed snapshot can return `410 request_snapshot_revoked` or `410 request_snapshot_stale`. Restart from the first page with the same filters and order.
 
 A parsed anchor ID does not guarantee an extra row in this response. For one attempt use [exact detail](request-detail.md).
 

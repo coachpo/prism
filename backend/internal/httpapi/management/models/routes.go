@@ -298,13 +298,24 @@ func (s *Service) handleUpdateModel(w http.ResponseWriter, r *http.Request) {
 		if requestBody.LoadbalanceStrategyID.Set {
 			next.LoadbalanceStrategyID = requestBody.LoadbalanceStrategyID.Value
 		}
+		currentAccessTargets := currentAccessTargetsByModel[current.ID]
 		if requestBody.APIFamily.Set && next.APIFamily != current.APIFamily {
-			if err := ensureAPIFamilyChangeAllowed(r.Context(), tx, profile.ID, current.ID, currentAccessTargetsByModel[current.ID]); err != nil {
+			if err := ensureAPIFamilyChangeAllowed(r.Context(), tx, profile.ID, current.ID, currentAccessTargets); err != nil {
 				return modelMutationEnvelope{}, err
 			}
 		}
+		// Check relation conflicts before rejecting an empty capability set.
+		// An unknown image enum is not a set; leave it to input validation.
+		imageChanged := requestBody.OpenAIImageOperations.Set && derefString(next.OpenAIImageOperations) != derefString(current.OpenAIImageOperations)
+		if imageChanged && providerauth.IsOpenAI(next.APIFamily) && (next.OpenAIImageOperations == nil || providerauth.IsSupportedOpenAIImageCapability(*next.OpenAIImageOperations)) {
+			if err := ensureOpenAIImageOperationsChangeAllowed(r.Context(), tx, next, currentAccessTargets); err != nil {
+				return modelMutationEnvelope{}, err
+			}
+		}
+		// Combined edits must not hide the structured image conflict behind
+		// the text-mode diagnostic.
 		if requestBody.OpenAIAcceptedFormat.Set && providerauth.IsOpenAI(next.APIFamily) && !providerauth.OpenAITextModesMatch(next.OpenAIAcceptedFormat, current.OpenAIAcceptedFormat) {
-			if err := ensureOpenAIAcceptedFormatChangeAllowed(r.Context(), tx, profile.ID, current.ID, currentAccessTargetsByModel[current.ID], next.OpenAIAcceptedFormat); err != nil {
+			if err := ensureOpenAIAcceptedFormatChangeAllowed(r.Context(), tx, profile.ID, current.ID, currentAccessTargets, next.OpenAIAcceptedFormat); err != nil {
 				return modelMutationEnvelope{}, err
 			}
 		}
@@ -322,7 +333,6 @@ func (s *Service) handleUpdateModel(w http.ResponseWriter, r *http.Request) {
 		if err := ensureLoadbalanceStrategyExists(r.Context(), tx, profile.ID, *next.LoadbalanceStrategyID); err != nil {
 			return modelMutationEnvelope{}, err
 		}
-		currentAccessTargets := currentAccessTargetsByModel[current.ID]
 		preservedConnectionTargets := preservedConnectionTargetsFromRecords(currentAccessTargets)
 		targetInputs := modelAccessTargetRequestsFromRecords(currentAccessTargets)
 		if err := validateAccessTargetsForSourceModel(next.ModelID, targetInputs); err != nil {

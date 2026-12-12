@@ -60,12 +60,6 @@ type runtimeAdmissionPolicy struct {
 	RespectInFlightLimits bool
 }
 
-type RuntimeHedgePolicy struct {
-	Enabled               bool
-	Delay                 time.Duration
-	MaxAdditionalAttempts int
-}
-
 func LoadRuntimeStrategy(ctx context.Context, exec queryExecutor, profileID int, strategyID int) (RuntimeStrategy, bool, error) {
 	record := RuntimeStrategy{}
 	var legacyStrategyType string
@@ -165,10 +159,6 @@ func (strategy RuntimeStrategy) FeedbackPolicy() runtimeFeedbackPolicy {
 
 func (strategy RuntimeStrategy) AdmissionPolicy() runtimeAdmissionPolicy {
 	return runtimeAdmissionPolicy{RespectQPSLimit: true, RespectInFlightLimits: true}
-}
-
-func (strategy RuntimeStrategy) HedgePolicy() RuntimeHedgePolicy {
-	return RuntimeHedgePolicy{}
 }
 
 func maxInt(value int, fallback int) int {

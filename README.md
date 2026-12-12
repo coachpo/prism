@@ -41,7 +41,7 @@ The [release workflow](.github/workflows/docker-images.yml) targets `ghcr.io/coa
 
 ### Local development
 
-Use Docker Compose, `lsof` or `fuser`, and the Go version in [go.mod](backend/go.mod). Full mode also requires [Node.js and pnpm](frontend/package.json). The launcher can stop its Compose project; choose a [disposable project](docs/operations.md#local-tooling-and-build-workflow) first.
+Use Docker Compose, `lsof` or `fuser`, and the Go version in [go.mod](backend/go.mod). Full mode also requires [Node.js and the pinned pnpm version](frontend/package.json); without a `pnpm` command, the launcher uses `corepack pnpm` in `frontend/`. The launcher can stop its Compose project; choose a [disposable project](docs/operations.md#local-tooling-and-build-workflow) first.
 
 ```bash
 ./start.sh full      # backend + frontend dev server + PostgreSQL

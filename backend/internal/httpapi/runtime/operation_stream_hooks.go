@@ -1,6 +1,9 @@
 package runtime
 
 import (
+	"io"
+
+	"github.com/coachpo/prism/backend/internal/gateway/provider"
 	anthropicprovider "github.com/coachpo/prism/backend/internal/gateway/provider/anthropic"
 	geminiprovider "github.com/coachpo/prism/backend/internal/gateway/provider/gemini"
 )
@@ -21,6 +24,7 @@ type operationStreamHooks struct {
 	CompleteOnDoneSentinel bool
 	ClassifyTerminalSignal operationStreamTerminalClassifier
 	MergeUsage             operationStreamUsageMerger
+	ReadJSONArray          func(io.Reader, func(map[string]any)) provider.StreamResult
 	// CollectOutputEvent is the operation's strict output classifier. Visible
 	// text/tool increments qualify as delivery evidence; reasoning is tracked
 	// separately so providers that do not split reasoning usage can fail closed.
@@ -73,6 +77,7 @@ var operationStreamHooksByCollectionID = map[string]operationStreamHooks{
 		UsageRule:              runtimeUsageRuleGeminiStreamGenerateContent,
 		ClassifyTerminalSignal: classifyGeminiStreamGenerateContentTerminal,
 		MergeUsage:             mergeGeminiStreamGenerateContentUsage,
+		ReadJSONArray:          geminiprovider.ReadStreamGenerateContentArray,
 		CollectOutputEvent:     collectGeminiStreamGenerateContentOutputEvent,
 	},
 }

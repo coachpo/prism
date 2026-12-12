@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/lib/api/request";
 
 import type {
   QueryCoverage,
@@ -10,6 +11,7 @@ import { useRequestLogsPageData } from "./useRequestLogsPageData";
 
 const mocks = vi.hoisted(() => ({
   chains: vi.fn(),
+  setChainCursor: vi.fn(),
   requests: vi.fn(),
 }));
 
@@ -105,7 +107,7 @@ describe("request-log page metadata handoff", () => {
     const chainState = parsePageSearch({ view: "ingress_chains" });
     const { result, rerender } = renderHook(
       ({ state }: { state: typeof attemptState }) =>
-        useRequestLogsPageData({ revision: 0, state, enabled: true }),
+        useRequestLogsPageData({ revision: 0, state, enabled: true, setChainCursor: mocks.setChainCursor }),
       { initialProps: { state: attemptState } },
     );
 
@@ -138,7 +140,7 @@ describe("request-log page metadata handoff", () => {
     const chainState = parsePageSearch({ view: "ingress_chains" });
     const { result, rerender } = renderHook(
       ({ state }: { state: typeof attemptState }) =>
-        useRequestLogsPageData({ revision: 0, state, enabled: true }),
+        useRequestLogsPageData({ revision: 0, state, enabled: true, setChainCursor: mocks.setChainCursor }),
       { initialProps: { state: attemptState } },
     );
 
@@ -156,6 +158,20 @@ describe("request-log page metadata handoff", () => {
     expect(result.current.filterOptions.models[0]?.ingress_model_id).toBe("attempt");
   });
 
+  it("ignores an old cursor rejection while the new query is debouncing", async () => {
+    let reject!: (error: Error) => void;
+    mocks.chains.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
+    const state = parsePageSearch({ view: "ingress_chains", chain_cursor: "old" });
+    const { rerender } = renderHook(
+      ({ page }) => useRequestLogsPageData({ revision: 0, state: page, setChainCursor: mocks.setChainCursor }),
+      { initialProps: { page: state } },
+    );
+    await waitFor(() => expect(mocks.chains).toHaveBeenCalledOnce());
+    rerender({ page: { ...state, chain_cursor: "new" } });
+    await act(async () => reject(new ApiError("old page", 422, null, null, "chain_cursor_scope_mismatch")));
+    expect(mocks.setChainCursor).not.toHaveBeenCalled();
+  });
+
   it.each(["attempts", "ingress_chains"])("marks %s page changes pending through debounce and response", async (view) => {
     const request = view === "attempts" ? mocks.requests : mocks.chains;
     const response = view === "attempts" ? attemptResponse("page") : chainResponse("page");
@@ -164,7 +180,7 @@ describe("request-log page metadata handoff", () => {
     request.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectPage = reject; }));
     const state = parsePageSearch({ view });
     const { result, rerender } = renderHook(
-      ({ pageState }) => useRequestLogsPageData({ revision: 0, state: pageState, enabled: true }),
+      ({ pageState }) => useRequestLogsPageData({ revision: 0, state: pageState, enabled: true, setChainCursor: mocks.setChainCursor }),
       { initialProps: { pageState: state } },
     );
     await waitFor(() => expect(result.current.loading).toBe(false));
@@ -186,7 +202,7 @@ describe("request-log page metadata handoff", () => {
     const state = parsePageSearch({ view: "attempts" });
     const { result, rerender } = renderHook(
       ({ enabled }: { enabled: boolean }) =>
-        useRequestLogsPageData({ revision: 0, state, enabled }),
+        useRequestLogsPageData({ revision: 0, state, enabled, setChainCursor: mocks.setChainCursor }),
       { initialProps: { enabled: true } },
     );
 

@@ -47,7 +47,7 @@ The read-only [startup check](../backend/internal/platform/startup/service.go) b
 
 An OpenAI row needs text or image capability, or both. Neither implies the other. A model with no text operations may show full text coverage vacuously; keep its text mode absent.
 
-A target must cover every image operation the owner accepts and may support more. Omission on creation inherits the owner's image capability. Narrower authoring fails with 422. Runtime checks the specific operation, rejecting an unsupported model with `400 openai_operation_not_supported` and skipping incompatible targets.
+A Model Target or Terminal Target must cover every image operation the owner accepts and may support more. A narrower Model Target returns `400` with `target_openai_image_uncovered` in `routing_plan_issues`; a narrower initial Terminal Target in a composite create returns `422` with that issue, and owner-scoped Terminal Target writes return `422` with validation detail. A new Terminal Target inherits omitted image capability from its owner. A [model update](management-api/models.md#updates-and-deletion) that breaks an existing relation returns `409`. Runtime checks the specific operation, rejecting an unsupported model with `400 openai_operation_not_supported` and skipping incompatible targets.
 
 ## Streaming
 
@@ -62,5 +62,7 @@ Use the [normalization rules](../backend/internal/httpapi/runtime/provider_usage
 Image input details do not create separately priced components. Use a weighted input rate for the combined text and image input. Without usage, report missing usage rather than free generation.
 
 For [Gemini generation](../backend/internal/gateway/provider/gemini/adapter.go), subtract cache reads from prompt input. Candidate output and thoughts are parallel, not nested. Reject negative components and totals below their sum as normalization failures, not ordinary absence.
+
+[Gemini streamGenerateContent](../backend/internal/gateway/provider/gemini/stream.go) returns SSE events with `alt=sse` or a JSON array, forwarded without rewriting the response bytes. For an array, use the last element carrying top-level `usageMetadata`: it is a cumulative snapshot, not an amount to add to earlier chunks. A null or non-object snapshot invalidates earlier counts. Interrupted or malformed arrays and explicit provider errors supply no final usage. Reported counts and their derived total must be integers from 0 to 2,147,483,647; an invalid final snapshot leaves tokens and cost null without preventing telemetry from being stored.
 
 Unavailable token fields remain null. Distinguish `MISSING_TOKEN_USAGE` on a completed stream from `STREAM_USAGE_UNAVAILABLE` when an interrupted or unterminated stream prevents the required measurement.

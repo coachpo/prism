@@ -5,6 +5,8 @@ import { managementErrorMessage } from "@/lib/api/errorMessage"
 export type ServerValidationIssue = {
   code?: string
   field: string
+  reason?: string
+  limit?: number
   message: string
 }
 
@@ -22,11 +24,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function issueFromRecord(record: Record<string, unknown>): ServerValidationIssue | null {
-  if (!(cleanString(record.message) || cleanString(record.detail) || cleanString(record.error))) return null
+  const reason = cleanString(record.reason)
+  if (!(reason || cleanString(record.message) || cleanString(record.detail) || cleanString(record.error))) return null
   const field = cleanString(record.field) || cleanString(record.path) || cleanString(record.pointer) || "server"
   const code = cleanString(record.code)
 
-  return { field, message: getStaticMessages().common.requestErrors.fieldInvalid, ...(code ? { code } : {}) }
+  return {
+    field,
+    message: getStaticMessages().common.requestErrors.fieldInvalid,
+    ...(code ? { code } : {}),
+    ...(reason ? { reason } : {}),
+    ...(typeof record.limit === "number" ? { limit: record.limit } : {}),
+  }
 }
 
 function collectIssues(value: unknown): ServerValidationIssue[] {

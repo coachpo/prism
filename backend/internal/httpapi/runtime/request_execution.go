@@ -1,19 +1,15 @@
 package runtime
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
-	"github.com/coachpo/prism/backend/internal/domain/loadbalance"
 	gatewaycore "github.com/coachpo/prism/backend/internal/gateway/core"
 )
 
 const runtimeAdmissionExhaustedErrorCode = "admission_exhausted"
-
-const runtimeAttemptBudgetExhaustedErrorCode = "attempt_budget_exhausted"
 
 type executionAttempt struct {
 	Connection                  runtimeConnection
@@ -86,47 +82,16 @@ type executionResult struct {
 	WinnerOrdinal int
 }
 
-type hedgedExecutionResult struct {
-	Winner              *executionOutcome
-	Attempts            []executionAttempt
-	LaunchedAttempts    int
-	AdmissionRejections int
-	LastAdmissionReason string
-	RouteReason         gatewaycore.RouteReason
-	// LastError is the normalized failure classification label; it never
-	// contains an upstream address.
-	LastError           string
-	ConsumedConnections int
-}
-
-type hedgedAttemptResult struct {
-	Order   int
-	Outcome executionOutcome
-}
-
-type requestExecutionLimits struct {
-	HedgePolicy loadbalance.RuntimeHedgePolicy
-	MaxAttempts int
-}
-
 type requestExecutionState struct {
 	launchedAttempts int
 	attempts         []executionAttempt
 	// lastError is the normalized failure classification label; it never
 	// contains an upstream address.
-	lastError           string
-	lastAdmissionReason string
-	routeReason         gatewaycore.RouteReason
-	admissionRejections int
-	hedgeUsed           bool
-	// nextLaunchOrdinal is the immutable 1-based launch ordinal to assign to
-	// the next real upstream launch within this ingress.
-	nextLaunchOrdinal int
-	// lastLaunchedConnectionID and lastLaunchedTrigger track the previous
-	// launch so retry_same_target vs failover can be classified from persisted
-	// executor evidence, not inferred later from display fields.
+	lastError                string
+	lastAdmissionReason      string
+	routeReason              gatewaycore.RouteReason
+	admissionRejections      int
 	lastLaunchedConnectionID int
-	lastLaunchedTrigger      string
 	// lastLaunchRerouted marks that the previous launch was rejected for this
 	// request only, so the next launch is a reroute rather than a failover.
 	lastLaunchRerouted bool
@@ -135,53 +100,28 @@ type requestExecutionState struct {
 	rejected *executionOutcome
 }
 
-var errHedgeLoserCanceled = errors.New("hedge loser canceled")
-
-const hedgeCanceledAttemptStatusCode = 499
+const canceledAttemptStatusCode = 499
 
 func newRequestExecutionState(plan requestPlan) requestExecutionState {
 	return requestExecutionState{
-		attempts:          make([]executionAttempt, 0, len(plan.orderedTerminalAttempts())),
-		routeReason:       gatewaycore.RouteReasonDirectMatch,
-		nextLaunchOrdinal: 1,
+		attempts:    make([]executionAttempt, 0, len(plan.orderedTerminalAttempts())),
+		routeReason: gatewaycore.RouteReasonDirectMatch,
 	}
 }
 
-// nextLaunchTrigger classifies the trigger for the next launch from persisted
-// executor evidence: the first launch is `initial`; a later launch to the same
-// connection is `retry_same_target`; a hedge launch is `hedge`; a launch after a
-// request-scoped rejection is `reroute`; any other later launch is `failover`. The winner's entry lineage is classified at the
-// launch site, never inferred from completion order. The immutable launch
-// ordinal is stamped only when the attempt actually launches.
-func (state *requestExecutionState) nextLaunchTrigger(plan requestPlan, index int, terminalAttempt runtimeTerminalAttempt) string {
-	trigger := attemptTriggerInitial
+// Only a real launch advances the trigger history. Skips, admission rejections
+// and candidates deferred until the end of the plan do not count.
+func (state *requestExecutionState) nextLaunchTrigger(terminalAttempt runtimeTerminalAttempt) string {
 	switch {
-	case state.hedgeUsed:
-		trigger = attemptTriggerHedge
-	case state.launchedAttempts > 0:
-		if state.lastLaunchedConnectionID == terminalAttempt.Connection.ID {
-			trigger = attemptTriggerRetrySameTarget
-		} else if state.lastLaunchRerouted {
-			trigger = attemptTriggerReroute
-		} else {
-			trigger = attemptTriggerFailover
-		}
+	case state.launchedAttempts == 0:
+		return attemptTriggerInitial
+	case state.lastLaunchedConnectionID == terminalAttempt.Connection.ID:
+		return attemptTriggerRetrySameTarget
+	case state.lastLaunchRerouted:
+		return attemptTriggerReroute
+	default:
+		return attemptTriggerFailover
 	}
-	return trigger
-}
-
-func requestExecutionLimitsForPlan(plan requestPlan) requestExecutionLimits {
-	hedgePolicy := plan.Strategy.HedgePolicy()
-	maxAttempts := len(plan.orderedTerminalAttempts())
-	return requestExecutionLimits{HedgePolicy: hedgePolicy, MaxAttempts: maxAttempts}
-}
-
-func (limits requestExecutionLimits) remainingLaunchCapacity(state requestExecutionState) int {
-	return limits.MaxAttempts - state.launchedAttempts
-}
-
-func (limits requestExecutionLimits) shouldHedge(plan requestPlan, state requestExecutionState, index int) bool {
-	return !state.hedgeUsed && limits.HedgePolicy.Enabled && limits.remainingLaunchCapacity(state) >= 2 && len(plan.orderedTerminalAttempts())-index >= 2
 }
 
 func runtimeAdmissionRouteReason(reason string) gatewaycore.RouteReason {
@@ -219,31 +159,6 @@ func runtimeExecutionRouteReason(reason gatewaycore.RouteReason) gatewaycore.Rou
 	}
 }
 
-func (state *requestExecutionState) recordHedgedResult(hedged hedgedExecutionResult) {
-	state.hedgeUsed = true
-	state.launchedAttempts += hedged.LaunchedAttempts
-	state.attempts = append(state.attempts, hedged.Attempts...)
-	for _, attempt := range hedged.Attempts {
-		if attempt.LaunchOrdinal >= state.nextLaunchOrdinal {
-			state.nextLaunchOrdinal = attempt.LaunchOrdinal + 1
-		}
-		if validateAttemptTrigger(attempt.AttemptTrigger) {
-			state.lastLaunchedTrigger = attempt.AttemptTrigger
-			state.lastLaunchedConnectionID = attempt.Connection.ID
-		}
-	}
-	state.admissionRejections += hedged.AdmissionRejections
-	if strings.TrimSpace(hedged.LastAdmissionReason) != "" {
-		state.lastAdmissionReason = hedged.LastAdmissionReason
-	}
-	if hedged.RouteReason != "" {
-		state.routeReason = runtimeExecutionRouteReason(hedged.RouteReason)
-	}
-	if strings.TrimSpace(hedged.LastError) != "" {
-		state.lastError = hedged.LastError
-	}
-}
-
 func (state *requestExecutionState) recordAdmissionRejection(reason string) {
 	state.admissionRejections++
 	state.lastAdmissionReason = reason
@@ -257,13 +172,7 @@ func (state *requestExecutionState) recordRetry(reason gatewaycore.RouteReason) 
 func (state *requestExecutionState) recordLaunchedAttempt(outcome executionOutcome) {
 	state.launchedAttempts++
 	state.lastLaunchRerouted = outcome.RerouteEligible
-	if outcome.Attempt.LaunchOrdinal >= state.nextLaunchOrdinal {
-		state.nextLaunchOrdinal = outcome.Attempt.LaunchOrdinal + 1
-	}
-	if validateAttemptTrigger(outcome.Attempt.AttemptTrigger) {
-		state.lastLaunchedTrigger = outcome.Attempt.AttemptTrigger
-		state.lastLaunchedConnectionID = outcome.Attempt.Connection.ID
-	}
+	state.lastLaunchedConnectionID = outcome.Attempt.Connection.ID
 	state.attempts = append(state.attempts, outcome.Attempt)
 }
 
@@ -340,20 +249,4 @@ func (state *requestExecutionState) budgetExhaustedResult(plan requestPlan) (exe
 		RouteReason:  runtimeExecutionRouteReason(state.routeReason),
 	}
 	return result, formatAttemptBudgetError(plan.RequestedModelID)
-}
-
-// attemptBudgetExhaustedResult terminates the ingress when the fixed 64-attempt
-// launch cap is reached: gateway 503 with the typed attempt_budget_exhausted
-// code, preserving the launched attempts already recorded.
-func (state *requestExecutionState) attemptBudgetExhaustedResult(plan requestPlan) (executionResult, error) {
-	routeReason := runtimeExecutionRouteReason(state.routeReason)
-	result := executionResult{AttemptCount: state.launchedAttempts, Attempts: state.attempts, RouteReason: routeReason}
-	return result, &domainError{
-		StatusCode:               http.StatusServiceUnavailable,
-		ErrorCode:                runtimeAttemptBudgetExhaustedErrorCode,
-		Detail:                   fmt.Sprintf("Model '%s' exceeded the maximum of %d launched upstream attempts for a single ingress request.", plan.RequestedModelID, MaxLaunchedUpstreamAttempts),
-		Fields:                   map[string]any{"route_reason": string(routeReason), "attempt_limit": MaxLaunchedUpstreamAttempts},
-		ResolvedTargetModelID:    cloneRuntimeStringPointer(plan.ResolvedTargetModelID),
-		SelectedTerminalTargetID: plan.selectedTerminalTargetID(),
-	}
 }

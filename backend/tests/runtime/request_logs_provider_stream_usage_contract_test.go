@@ -352,6 +352,90 @@ func TestRuntimeAnthropicStreamRequestLogPersistsSplitUsage(t *testing.T) {
 	}
 }
 
+func TestRuntimeGeminiJSONArrayUnpriced(t *testing.T) {
+	for _, tc := range []struct {
+		name, tail, outcome, reason string
+	}{
+		{"text error", `{"error":"quota exhausted"}]`, "provider_incomplete", "STREAM_USAGE_UNAVAILABLE"},
+		{"typed error", `{"type":"error"}]`, "provider_incomplete", "STREAM_USAGE_UNAVAILABLE"},
+		{"invalid final total", `{"usageMetadata":{"promptTokenCount":7,"totalTokenCount":1}}]`, "completed", "MISSING_TOKEN_USAGE"},
+		{"invalid final snapshot", `{"usageMetadata":[]}]`, "completed", "MISSING_TOKEN_USAGE"},
+		{"oversized total", `{"usageMetadata":{"promptTokenCount":7,"candidatesTokenCount":13,"totalTokenCount":2147483648}}]`, "completed", "MISSING_TOKEN_USAGE"},
+		{"fractional prompt", `{"usageMetadata":{"promptTokenCount":7.0000000000000001,"candidatesTokenCount":13,"totalTokenCount":20}}]`, "completed", "MISSING_TOKEN_USAGE"},
+		{"overflowing derived total", `{"usageMetadata":{"promptTokenCount":2147483647,"candidatesTokenCount":1}}]`, "completed", "MISSING_TOKEN_USAGE"},
+		{"truncated array", `{"usageMetadata":{"totalTokenCount":42}}`, "upstream_ended_without_terminal", "STREAM_USAGE_UNAVAILABLE"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newRuntimeHarness(t)
+			profile := h.activeProfileID(t)
+			const head = `[{"usageMetadata":{"promptTokenCount":7,"candidatesTokenCount":13,"totalTokenCount":20}},`
+			upstream := newChunkedLargeResponseUpstream(t, head, tc.tail)
+			defer upstream.close()
+			route := h.seedProxyRoute(t, runtimeRouteSeed{ProfileID: profile, APIFamily: "gemini", PublicModelID: "array-entry", TargetModelID: "array-target", EndpointBaseURL: upstream.baseURL(""), EndpointAPIKey: "array-key"})
+			attachRuntimeConnectionPricingTemplate(t, h, route.ConnectionID, insertRuntimePricingTemplate(t, h.conn, profile, "array pricing", loadRuntimeReportCurrencyCode(t, h.conn, profile), "2", "5", "0", "0", "0"))
+
+			response := h.requestJSON(t, http.MethodPost, "/v1beta/models/array-entry:streamGenerateContent", runtimePhase0GeminiRequest("array"), nil)
+			assertStatus(t, response, http.StatusOK)
+			if raw := readBeforeUpstreamCompletion(t, upstream, response); raw != head+tc.tail {
+				t.Fatal("proxy changed the array response")
+			}
+			waitForRuntimeTelemetryCounts(t, h.conn, profile, runtimeTelemetryCounts{RequestLogs: 1, UsageEvents: 1}, 5*time.Second)
+			for _, row := range []runtimePersistedStreamTelemetryRow{loadLatestRuntimeRequestLogStreamTelemetryRow(t, h.conn, profile), loadLatestRuntimeUsageEventStreamTelemetryRow(t, h.conn, profile)} {
+				if row.StreamOutcome != tc.outcome || row.PricingStatus.String != "unpriced" || row.UnpricedReason.String != tc.reason || row.TotalCostUserCurrencyMicros.Valid || row.InputTokens.Valid || row.OutputTokens.Valid || row.TotalTokens.Valid {
+					t.Fatalf("outcome=%s pricing=%s reason=%s cost=%v tokens=%v", row.StreamOutcome, row.PricingStatus.String, row.UnpricedReason.String, row.TotalCostUserCurrencyMicros, row.TotalTokens)
+				}
+			}
+		})
+	}
+}
+
+func TestRuntimeGeminiJSONArrayMetadataOnlyTiming(t *testing.T) {
+	h := newRuntimeHarness(t)
+	profile := h.activeProfileID(t)
+	const head = `[{"responseId":"id","modelVersion":"m",`
+	const tail = `"usageMetadata":{"promptTokenCount":7,"candidatesTokenCount":0,"totalTokenCount":7}}]`
+	upstream := newChunkedLargeResponseUpstream(t, head, tail)
+	defer upstream.close()
+	h.seedProxyRoute(t, runtimeRouteSeed{ProfileID: profile, APIFamily: "gemini", PublicModelID: "array-entry", TargetModelID: "array-target", EndpointBaseURL: upstream.baseURL(""), EndpointAPIKey: "array-key"})
+	response := h.requestJSON(t, http.MethodPost, "/v1beta/models/array-entry:streamGenerateContent", runtimePhase0GeminiRequest("array"), nil)
+	assertStatus(t, response, http.StatusOK)
+	if raw := readBeforeUpstreamCompletion(t, upstream, response); raw != head+tail {
+		t.Fatal("proxy changed metadata-only response")
+	}
+	waitForRuntimeTelemetryCounts(t, h.conn, profile, runtimeTelemetryCounts{RequestLogs: 1, UsageEvents: 1}, 5*time.Second)
+	assertLatestRuntimeUsageRows(t, h.conn, profile, true, runtimePersistedUsageRow{
+		InputTokens: runtimeNullInt64(7), OutputTokens: runtimeNullInt64(0), TotalTokens: runtimeNullInt64(7),
+	})
+	assertLatestRuntimeWinningRequestLogTiming(t, h.conn, profile, false)
+}
+
+func TestRuntimeGeminiJSONArrayStreamUsage(t *testing.T) {
+	h := newRuntimeHarness(t)
+	profile := h.activeProfileID(t)
+	const head = ` [{"candidates":[{"content":{"parts":[{"text":"hello"}]}}],"usageMetadata":{"promptTokenCount":1}},{"usageMe`
+	const tail = `tadata":{"promptTokenCount":7,"cachedContentTokenCount":3,"candidatesTokenCount":13,"thoughtsTokenCount":5,"totalTokenCount":25}}] `
+	upstream := newChunkedLargeResponseUpstream(t, head, tail)
+	defer upstream.close()
+	route := h.seedProxyRoute(t, runtimeRouteSeed{ProfileID: profile, APIFamily: "gemini", PublicModelID: "array-entry", TargetModelID: "array-target", EndpointBaseURL: upstream.baseURL(""), EndpointAPIKey: "array-key"})
+	attachRuntimeConnectionPricingTemplate(t, h, route.ConnectionID, insertRuntimePricingTemplate(t, h.conn, profile, "array pricing", loadRuntimeReportCurrencyCode(t, h.conn, profile), "2", "5", "0", "0", "0"))
+
+	response := h.requestJSON(t, http.MethodPost, "/v1beta/models/array-entry:streamGenerateContent", runtimePhase0GeminiRequest("array"), nil)
+	assertStatus(t, response, http.StatusOK)
+	if raw := readBeforeUpstreamCompletion(t, upstream, response); raw != head+tail {
+		t.Fatalf("response changed: %q", raw)
+	}
+	waitForRuntimeTelemetryCounts(t, h.conn, profile, runtimeTelemetryCounts{RequestLogs: 1, UsageEvents: 1}, 5*time.Second)
+	for _, row := range []runtimePersistedStreamTelemetryRow{loadLatestRuntimeRequestLogStreamTelemetryRow(t, h.conn, profile), loadLatestRuntimeUsageEventStreamTelemetryRow(t, h.conn, profile)} {
+		if row.StreamOutcome != "completed" || row.PricingStatus.String != "priced" || row.TotalCostUserCurrencyMicros != runtimeNullInt64(73) || row.UnpricedReason.Valid {
+			t.Fatalf("outcome=%s pricing=%s reason=%s cost=%v", row.StreamOutcome, row.PricingStatus.String, row.UnpricedReason.String, row.TotalCostUserCurrencyMicros)
+		}
+	}
+	assertLatestRuntimeUsageRows(t, h.conn, profile, true, runtimePersistedUsageRow{
+		InputTokens: runtimeNullInt64(4), CacheReadInputTokens: runtimeNullInt64(3),
+		OutputTokens: runtimeNullInt64(13), ReasoningTokens: runtimeNullInt64(5), TotalTokens: runtimeNullInt64(25),
+	})
+}
+
 func TestRuntimeRequestLogPersistsStreamedGeminiUsage(t *testing.T) {
 	harness := newRuntimeHarness(t)
 	profileID := harness.activeProfileID(t)

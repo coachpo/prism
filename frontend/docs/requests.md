@@ -14,6 +14,8 @@ Use [page state](../src/pages/request-logs/useRequestLogPageState.ts) to replace
 
 Omit defaults, obsolete `detail_tab` and ambiguous model aliases. Normalize endpoint, status-family and attempt-offset aliases without changing the cohort. Use an offset for attempts, an opaque signed cursor for whole ingress chains. A new cohort must clear page anchors, not reuse them with another window, sort, page size, profile or retention generation. For exact ingress on the default range omit bounds; the server searches all retained history.
 
+When a [chain or retained-row cursor is rejected](../../docs/observability-api/request-logs.md#chain-pagination), notify the operator, clear pagination history and reload the first page with the same filters and order. Other read failures retain their normal retry surface.
+
 ## Data And API Requirements
 
 Keep the server's cohort intact: `ingress_model_id` names the requested model, `attempt_target_model_id` a retained attempt and signed `final_target_model_id` the finalized owner. Translate the route's endpoint, status and attempt cursor to their wire forms; client and server errors mean 4xx and 5xx respectively. Use `pricing_status`, never the boolean `priced`; send `unpriced_reason` only for unpriced rows.

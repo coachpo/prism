@@ -1,8 +1,6 @@
 package gemini
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -21,8 +19,9 @@ const (
 )
 
 const (
-	StreamTerminalNone      = ""
-	StreamTerminalCompleted = "completed"
+	StreamTerminalNone               = ""
+	StreamTerminalCompleted          = "completed"
+	StreamTerminalProviderIncomplete = "provider_incomplete"
 )
 
 type Adapter struct {
@@ -135,10 +134,7 @@ func ExtractGenerateContentUsage(body []byte) provider.UsageEnvelope {
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return provider.UsageEnvelope{}
 	}
-	usagePayload, ok := payload["usageMetadata"].(map[string]any)
-	if !ok {
-		usagePayload, ok = payload["usage_metadata"].(map[string]any)
-	}
+	usagePayload, ok := usageMetadata(payload)
 	if !ok {
 		return provider.UsageEnvelope{}
 	}
@@ -167,11 +163,15 @@ func ExtractCountTokensUsage(body []byte) provider.UsageEnvelope {
 // InputTokens = prompt - cachedContent, OutputTokens = candidates as reported,
 // ReasoningTokens = thoughts as reported.
 func ParseUsageMetadata(usagePayload map[string]any, normalizationRule string) provider.UsageEnvelope {
-	inputTokens := intPointerFromAny(firstValue(usagePayload, "promptTokenCount", "prompt_token_count"))
-	cacheReadTokens := intPointerFromAny(firstValue(usagePayload, "cachedContentTokenCount", "cached_content_token_count"))
-	outputTokens := intPointerFromAny(firstValue(usagePayload, "candidatesTokenCount", "candidates_token_count"))
-	reasoningTokens := intPointerFromAny(firstValue(usagePayload, "thoughtsTokenCount", "thoughts_token_count"))
-	totalTokens := intPointerFromAny(firstValue(usagePayload, "totalTokenCount", "total_token_count"))
+	return parseUsageMetadata(usagePayload, normalizationRule, intPointerFromAny)
+}
+
+func parseUsageMetadata(usagePayload map[string]any, normalizationRule string, count func(any) *int) provider.UsageEnvelope {
+	inputTokens := count(firstValue(usagePayload, "promptTokenCount", "prompt_token_count"))
+	cacheReadTokens := count(firstValue(usagePayload, "cachedContentTokenCount", "cached_content_token_count"))
+	outputTokens := count(firstValue(usagePayload, "candidatesTokenCount", "candidates_token_count"))
+	reasoningTokens := count(firstValue(usagePayload, "thoughtsTokenCount", "thoughts_token_count"))
+	totalTokens := count(firstValue(usagePayload, "totalTokenCount", "total_token_count"))
 	usage := provider.UsageEnvelope{TotalTokens: totalTokens, CacheReadInputTokens: cacheReadTokens, ReasoningTokens: reasoningTokens}
 	if inputTokens != nil {
 		baseInputTokens := *inputTokens - intValue(cacheReadTokens)
@@ -179,87 +179,6 @@ func ParseUsageMetadata(usagePayload map[string]any, normalizationRule string) p
 	}
 	usage.OutputTokens = outputTokens
 	return normalizeGenerationUsage(usage, normalizationRule)
-}
-
-func ParseStreamGenerateContent(streamBody []byte) (provider.UsageEnvelope, bool, string) {
-	usage := provider.UsageEnvelope{}
-	completed := false
-	terminal := StreamTerminalNone
-	scanner := bufio.NewScanner(bytes.NewReader(streamBody))
-	dataLines := make([]string, 0, 1)
-	flush := func() {
-		if len(dataLines) == 0 {
-			return
-		}
-		payload := map[string]any{}
-		if err := json.Unmarshal([]byte(strings.Join(dataLines, "\n")), &payload); err == nil {
-			usage = MergeStreamGenerateContentUsage(usage, payload)
-			if IsStreamGenerateContentTerminal(payload) {
-				completed = true
-				terminal = StreamTerminalCompleted
-			}
-		}
-		dataLines = dataLines[:0]
-	}
-	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "" {
-			flush()
-			continue
-		}
-		if value, ok := strings.CutPrefix(line, "data:"); ok {
-			dataLines = append(dataLines, strings.TrimSpace(value))
-		}
-	}
-	flush()
-	return usage, completed, terminal
-}
-
-func MergeStreamGenerateContentUsage(current provider.UsageEnvelope, payload map[string]any) provider.UsageEnvelope {
-	if current.NormalizationRejected {
-		return current
-	}
-	usagePayload, ok := payload["usageMetadata"].(map[string]any)
-	if !ok {
-		usagePayload, ok = payload["usage_metadata"].(map[string]any)
-	}
-	if !ok {
-		return current
-	}
-	return mergeUsage(current, ParseUsageMetadata(usagePayload, OperationStreamGenerateContent))
-}
-
-func IsStreamGenerateContentTerminal(payload map[string]any) bool {
-	if done, _ := payload["done"].(bool); done {
-		return true
-	}
-	if _, ok := payload["usageMetadata"].(map[string]any); ok {
-		return true
-	}
-	_, ok := payload["usage_metadata"].(map[string]any)
-	return ok
-}
-
-func mergeUsage(current provider.UsageEnvelope, parsed provider.UsageEnvelope) provider.UsageEnvelope {
-	if current.NormalizationRejected || parsed.NormalizationRejected {
-		return provider.UsageEnvelope{NormalizationRejected: true}
-	}
-	if parsed.InputTokens != nil {
-		current.InputTokens = parsed.InputTokens
-	}
-	if parsed.OutputTokens != nil {
-		current.OutputTokens = parsed.OutputTokens
-	}
-	if parsed.TotalTokens != nil {
-		current.TotalTokens = parsed.TotalTokens
-	}
-	if parsed.CacheReadInputTokens != nil {
-		current.CacheReadInputTokens = parsed.CacheReadInputTokens
-	}
-	if parsed.ReasoningTokens != nil {
-		current.ReasoningTokens = parsed.ReasoningTokens
-	}
-	return normalizeGenerationUsage(current, OperationStreamGenerateContent)
 }
 
 func normalizeGenerationUsage(usage provider.UsageEnvelope, normalizationRule string) provider.UsageEnvelope {

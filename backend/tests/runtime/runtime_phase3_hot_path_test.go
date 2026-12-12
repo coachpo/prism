@@ -59,7 +59,7 @@ func TestRuntimeHotPathAvoidsPlanningAndCoordinationSQL(t *testing.T) {
 		suffix := randomSuffix()
 		publicModelID := "phase3-admission-public-" + suffix
 		targetModelID := "phase3-admission-target-" + suffix
-		strategyID := harness.seedAdaptiveStrategy(t, profileID, "phase3-admission-"+suffix)
+		strategyID := harness.seedLegacyStrategy(t, profileID, "phase3-admission-"+suffix, "round-robin")
 		targetModelConfigID := harness.seedModel(t, profileID, "openai", targetModelID, "native", &strategyID)
 		publicModelConfigID := harness.seedModel(t, profileID, "openai", publicModelID, "proxy", nil)
 		harness.seedProxyTarget(t, publicModelConfigID, targetModelConfigID)

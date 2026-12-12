@@ -112,6 +112,77 @@ func TestAdapterStreamPreservesBodyAndReturnsUsage(t *testing.T) {
 	}
 }
 
+func TestJSONArrayProviderErrorsDiscardProvisionalUsage(t *testing.T) {
+	for _, failure := range []string{`{"error":"quota exhausted"}`, `{"type":"error"}`, `{"error":{"code":503}}`} {
+		stream := `[{"usageMetadata":{"promptTokenCount":4,"candidatesTokenCount":3}},` + failure + `]`
+		usage, completed, terminal := ParseStreamGenerateContent([]byte(stream))
+		if completed || terminal != StreamTerminalProviderIncomplete || usage.TotalTokens != nil {
+			t.Errorf("%s: completed=%v terminal=%q retained_usage=%v", failure, completed, terminal, usage.TotalTokens != nil)
+		}
+	}
+}
+
+func TestJSONArrayUsageRange(t *testing.T) {
+	const prefix = `[{"usageMetadata":{"promptTokenCount":4}},{"usageMetadata":`
+	for _, invalid := range []string{
+		`{"promptTokenCount":7,"candidatesTokenCount":13,"totalTokenCount":2147483648}`,
+		`{"prompt_token_count":2147483647,"candidates_token_count":1}`,
+		`{"promptTokenCount":7,"totalTokenCount":1e20}`,
+		`{"promptTokenCount":7,"thoughtsTokenCount":0.5}`,
+		`{"promptTokenCount":7.0000000000000001,"candidatesTokenCount":13}`,
+		`{"totalTokenCount":2147483647.0000001}`,
+		`{"totalTokenCount":1e-500}`,
+		`{"promptTokenCount":-1,"cachedContentTokenCount":-2}`,
+	} {
+		usage, completed, _ := ParseStreamGenerateContent([]byte(prefix + invalid + `}]`))
+		if !completed || !usage.NormalizationRejected || usageHasValues(usage) {
+			t.Errorf("%s: completed=%v rejected=%v total=%d", invalid, completed, usage.NormalizationRejected, intValue(usage.TotalTokens))
+		}
+	}
+	usage, completed, _ := ParseStreamGenerateContent([]byte(prefix + `{"promptTokenCount":2147483646,"candidatesTokenCount":1,"extra":[{}]}}]`))
+	if !completed || usage.NormalizationRejected || intValue(usage.TotalTokens) != 2147483647 {
+		t.Fatal("valid int32 boundary was not accepted")
+	}
+	for _, earlier := range []string{`{"usageMetadata":{"totalTokenCount":1e400}}`, `{"extension":1e400}`, `{}`} {
+		stream := "[" + earlier + `,{"usageMetadata":{"promptTokenCount":7.0,"candidatesTokenCount":13e0,"totalTokenCount":2e1}}]`
+		usage, completed, _ := ParseStreamGenerateContent([]byte(stream))
+		if !completed || usage.NormalizationRejected || intValue(usage.InputTokens) != 7 || intValue(usage.OutputTokens) != 13 || intValue(usage.TotalTokens) != 20 {
+			t.Errorf("%s prevented a valid final snapshot", earlier)
+		}
+	}
+}
+
+func TestJSONArrayMalformedFinalSnapshot(t *testing.T) {
+	const valid = `{"usageMetadata":{"promptTokenCount":4,"candidatesTokenCount":3}}`
+	for _, invalid := range []string{`{"usageMetadata":[]}`, `{"usage_metadata":"invalid"}`, `{"usageMetadata":null}`} {
+		usage, _, _ := ParseStreamGenerateContent([]byte("[" + valid + "," + invalid + "]"))
+		if usage.TotalTokens != nil {
+			t.Errorf("%s reused a provisional total of %d", invalid, *usage.TotalTokens)
+		}
+		usage, completed, _ := ParseStreamGenerateContent([]byte("[" + invalid + "," + valid + "]"))
+		if !completed || usage.TotalTokens == nil || *usage.TotalTokens != 7 {
+			t.Errorf("a later valid snapshot did not replace %s", invalid)
+		}
+	}
+}
+
+func TestParseStreamGenerateContentJSONArray(t *testing.T) {
+	const stream = ` [
+		{"usageMetadata":{"promptTokenCount":15,"cachedContentTokenCount":8}},
+		{"candidates":[{"content":{"parts":[{"text":"], ["}]}}],"usageMetadata":{"promptTokenCount":7,"candidatesTokenCount":13,"thoughtsTokenCount":5,"totalTokenCount":99}},
+		{"candidates":[{"usageMetadata":{"totalTokenCount":1000}}]}`
+	want := provider.UsageEnvelope{InputTokens: intPtr(7), OutputTokens: intPtr(13), ReasoningTokens: intPtr(5), TotalTokens: intPtr(99), NormalizationRule: OperationStreamGenerateContent}
+	usage, completed, terminal := ParseStreamGenerateContent([]byte(stream + "]"))
+	if !completed || terminal != StreamTerminalCompleted || !reflect.DeepEqual(usage, want) {
+		t.Fatalf("expected the last top-level usage snapshot, got completed=%v terminal=%q usage=%+v", completed, terminal, usage)
+	}
+	for _, invalid := range []string{stream, stream + "]{}", `[{"content":{"usageMetadata":{"totalTokenCount":20}}}]`} {
+		if got, ok, signal := ParseStreamGenerateContent([]byte(invalid)); ok || signal != StreamTerminalNone || got.TotalTokens != nil {
+			t.Fatalf("trusted incomplete or nested array usage: %+v", got)
+		}
+	}
+}
+
 func TestClassifyProviderErrorKeepsProviderFields(t *testing.T) {
 	adapterErr := ClassifyProviderError(http.StatusBadRequest, []byte(`{"error":{"status":"INVALID_ARGUMENT","code":"400","message":"bad prompt"}}`))
 	if adapterErr == nil {

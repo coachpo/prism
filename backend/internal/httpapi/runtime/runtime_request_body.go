@@ -1,6 +1,6 @@
 package runtime
 
-// Buffer before any replay or hedge: a streaming ingress can be consumed only once.
+// Buffer before any replay: a streaming ingress can be consumed only once.
 // Observe streamed Gemini parameters in transit; use each final body for buffered attempts.
 // Keep sources request-local and close a stream after transport finishes with it.
 import (

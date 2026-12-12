@@ -108,6 +108,10 @@ func populateChainCoverage(ctx context.Context, exec queryExecutor, params Chain
 }
 
 func chainCoverageProjectionFromOwner(params ChainQueryParams, now time.Time, source RetentionFloorEpochSource, actual ActualCoverageProjection, domain string) (json.RawMessage, error) {
+	// Relative windows use the original page's reference instant on continuation.
+	if params.ToTime != nil {
+		now = params.ToTime.UTC()
+	}
 	preset, fromTime, toTime, err := normalizeActualCoveragePreset(params.CoveragePreset, params.CoverageRequestedFrom, params.CoverageRequestedTo, now)
 	if err != nil {
 		return nil, err
@@ -115,6 +119,9 @@ func chainCoverageProjectionFromOwner(params ChainQueryParams, now time.Time, so
 	bounds, err := ResolveQueryBoundsFromActualCoverage(preset, fromTime, toTime, now, source, actual)
 	if err != nil {
 		return nil, err
+	}
+	if domain == "request_logs" && params.FromTime != nil && (params.ChainCursor != nil || params.RowCursor != nil) {
+		bindChainCoverageStart(&bounds, params.FromTime.UTC())
 	}
 	requestedFrom := bounds.RequestedFrom
 	if requestedFrom == nil {
@@ -171,6 +178,26 @@ func chainCoverageProjectionFromOwner(params ChainQueryParams, now time.Time, so
 		return nil, fmt.Errorf("marshal %s chain coverage: %w", domain, err)
 	}
 	return json.RawMessage(raw), nil
+}
+
+// A backfill or a dirty projection may change the live bounds without
+// revoking the cursor. The signed SQL window, not the current watermark,
+// determines what the page could have covered.
+func bindChainCoverageStart(bounds *QueryBounds, frozen time.Time) {
+	live := bounds.UsageFrom
+	bounds.UsageFrom = frozen
+	if bounds.RequestedPreset == "all" || !live.Before(frozen) {
+		return
+	}
+	bounds.Complete = false
+	for i := range bounds.Gaps {
+		gap := &bounds.Gaps[i]
+		if gap.Reason == "actual_coverage_unavailable" && gap.ToTime.Equal(live) {
+			gap.ToTime = frozen
+			return
+		}
+	}
+	bounds.Gaps = append(bounds.Gaps, CoverageGap{FromTime: live, ToTime: frozen, Reason: "actual_coverage_unavailable"})
 }
 
 func formatChainTime(value *time.Time) any {

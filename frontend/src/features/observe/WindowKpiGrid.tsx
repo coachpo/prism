@@ -1,4 +1,5 @@
 import { useLocale } from "@/i18n/useLocale";
+import { coverageNotice } from "@/shared/coverageNotice";
 import type { UsageSummaryResponse } from "@/lib/api/observability";
 import type { FragmentState } from "@/features/observe/useObserveFragments";
 import { unmeasuredOutputRateCount } from "./outputRateCensus";
@@ -80,7 +81,7 @@ export function WindowKpiGrid({
   const segment = data.cost_segments[0];
   const pricing = data.pricing_reconciliation;
   const symbol = segment?.display_symbol ?? "$";
-  const coverageClipped = !data.coverage.complete;
+  const notice = coverageNotice(data.coverage, messages.honesty);
   const cacheBasis = {
     requestCount: data.request_count,
     basisRequestCount: data.cache_basis_request_count,
@@ -106,12 +107,12 @@ export function WindowKpiGrid({
 
   return (
     <div className="flex flex-col gap-[var(--density-card-gap)]">
-      {coverageClipped && data.coverage.gaps.length > 0 ? (
+      {notice ? (
         <OperatorCallout
           intent="warning"
           data-testid="window-coverage-incomplete"
         >
-          <p>{copy.usageCoverageIncompleteDescription}</p>
+          <p>{copy.retentionCoverageDescription(notice.reason)}</p>
           <a href="/system/settings?scope=instance&section=retention" className="inline-flex min-h-7 items-center text-sm font-medium text-primary hover:underline">{copy.retentionCoverageLink}</a>
         </OperatorCallout>
       ) : null}
@@ -125,17 +126,8 @@ export function WindowKpiGrid({
         <OperatorKpiCard
           label={copy.requests}
           value={<Count value={data.request_count} />}
-          detail={copy.windowBasis(
-            copy.presetName(data.coverage.requested_preset),
-          )}
-          badges={
-            coverageClipped ? (
-              <OperatorClippedBadge
-                label={messages.honesty.coverageIncomplete}
-                reason={messages.honesty.coverageIncompleteReason}
-              />
-            ) : null
-          }
+          detail={notice ? notice.reason : copy.windowBasis(copy.presetName(data.coverage.requested_preset))}
+          badges={notice && <OperatorClippedBadge {...notice} />}
         />
         <OperatorKpiCard
           label={copy.finalCompletionRate}
@@ -152,14 +144,7 @@ export function WindowKpiGrid({
             formatNumber(data.failed_count),
             formatNumber(data.client_disconnected_count),
           )}
-          badges={
-            coverageClipped ? (
-              <OperatorClippedBadge
-                label={messages.honesty.coverageIncomplete}
-                reason={messages.honesty.coverageIncompleteReason}
-              />
-            ) : null
-          }
+          badges={notice && <OperatorClippedBadge {...notice} />}
         />
         <OperatorKpiCard
           className="col-span-2"
@@ -264,12 +249,7 @@ export function WindowKpiGrid({
                   reason={copy.cacheReadSharePartialReason}
                 />
               ) : null}
-              {coverageClipped ? (
-                <OperatorClippedBadge
-                  label={messages.honesty.coverageIncomplete}
-                  reason={messages.honesty.coverageIncompleteReason}
-                />
-              ) : null}
+              {notice && <OperatorClippedBadge {...notice} />}
             </>
           }
         />

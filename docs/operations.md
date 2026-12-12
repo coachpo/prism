@@ -10,6 +10,12 @@ Use the [quick start](../README.md#quick-start) for a new installation. Apply th
 
 For development only, [start.sh](../start.sh) loads the root `.env` without overriding shell values. Use an isolated `PRISM_DATABASE_COMPOSE_PROJECT`: the launcher takes down its selected Compose project before starting PostgreSQL. Never select a retained installation.
 
+A relative `PRISM_CONFIG_PATH` starts at the repository root; a leading `~/` starts at the current user's home directory. The launcher validates the selected bootstrap before taking control of local services.
+
+The PostgreSQL port check and bootstrap seed use the same local settings as Compose: `PRISM_DATABASE_PORT` (default `15432`), `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` (each defaults to `prism`). Choose distinct PostgreSQL and backend ports, and in full mode keep both distinct from Vite's port. Supply literal values; the launcher encodes UTF-8 bytes for the local database URI and uses the `dbname` query parameter for a database name starting with `/`. Startup diagnostics do not print the database URL.
+
+The launcher does not rewrite an existing database URL or change credentials in an initialized PostgreSQL volume. If they differ, restore the matching settings or choose a separate local Compose project and bootstrap path. Full mode uses `pnpm` when available, otherwise `corepack pnpm` with the [package manager pin](../frontend/package.json). Headless mode needs neither command.
+
 The [app image](../Dockerfile) needs external PostgreSQL; [Compose](../docker-compose.yml) supplies a separate database. Keep the bootstrap directory private and writable by UID/GID `1000:1000`. Match `PRISM_BACKEND_UPSTREAM_PORT` to `server.port` before startup; Nginx does not read the bootstrap file. [Image cleanup](../.github/workflows/cleanup.yml) relies on a single-platform manifest without provenance or SBOM manifests.
 
 Forward the browser's original `Host`, including its port, through any reverse proxy or allow the dashboard origin in `http.corsAllowedOrigins`. Otherwise the management write guard can reject same-site actions. [Nginx](../docker/nginx.conf.template) permits longer idle intervals between runtime reads than management reads. A [graceful stop](../docker/entrypoint.sh) allows in-flight work to finish only within the available drain time.

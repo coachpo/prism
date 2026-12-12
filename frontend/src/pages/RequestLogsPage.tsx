@@ -2,6 +2,7 @@ import { ChainRankingControls } from "./request-logs/ChainRankingControls";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useTimezone } from "@/hooks/useTimezone";
+import { coverageNotice } from "@/shared/coverageNotice";
 import { useLocale } from "@/i18n/useLocale";
 import { useRequestLogPageState } from "./request-logs/useRequestLogPageState";
 import { useRequestLogDetail } from "./request-logs/useRequestLogDetail";
@@ -32,6 +33,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import {
   OperatorCallout,
+  OperatorClippedBadge,
   OperatorEmptyState,
   OperatorErrorState,
   OperatorFreshnessBar,
@@ -138,14 +140,20 @@ export function RequestLogsPage() {
     chains,
     chainPageCounts,
     ranking,
-    coverage,
+    coverage: retainedCoverage,
     readKind,
     chainRowReads,
-  } = useRequestLogsPageData({ revision: 0, state, enabled: !isExactMode });
+  } = useRequestLogsPageData({
+    revision: 0, state, enabled: !isExactMode, setChainCursor: actions.setChainCursor,
+  });
 
   // A page turn withdraws the old rows for skeletons; a same-scope refresh
   // keeps them rendered until its own read resolves.
   const replacingRows = loading && readKind === "replace";
+  // The coordinator keeps the previous view's metadata for reuse. Only a
+  // refresh, not a new window, can continue displaying that coverage.
+  const awaitingWindow = loading && readKind !== "refresh";
+  const coverage = awaitingWindow ? null : retainedCoverage;
 
   const selectedRequestId = useMemo(() => {
     if (isExactMode) {
@@ -237,16 +245,11 @@ export function RequestLogsPage() {
           format(coverage.effective_to_time),
         )
       : null,
-    coverage?.retention_from_time
-      ? messages.requestLogs.windowRetentionNote
-      : null,
   ]
     .filter(Boolean)
     .join(" · ");
 
-  // 空态必须给出下一步，而「没有保留的」这种措辞只有在 coverage 真的说被裁剪
-  // 时才成立——默认落地的 0 行只是不在 24 小时内。
-  const retentionClipped = coverage?.complete === false;
+  const notice = coverageNotice(coverage, messages.honesty);
   // 精确查找本来就读全部保留数据，「改为全部时间」不会多出任何一行。
   const canWidenToAllTime =
     state.time_range !== "all" &&
@@ -299,7 +302,7 @@ export function RequestLogsPage() {
       <OperatorFreshnessBar
         data-testid="request-logs-freshness-bar"
         updatedAt={
-          lastLoadedAt ? (
+          !awaitingWindow && lastLoadedAt ? (
             messages.freshness.updatedAt(
               format(lastLoadedAt, {
                 hour: "2-digit",
@@ -312,6 +315,7 @@ export function RequestLogsPage() {
           )
         }
         basis={windowBasis}
+        badges={notice && <OperatorClippedBadge {...notice} />}
       />
 
       {isExactMode && (
@@ -354,12 +358,12 @@ export function RequestLogsPage() {
         <OperatorCallout intent="danger" description={detailError} />
       )}
 
-      {coverage && coverage.complete === false ? (
+      {notice ? (
         <OperatorCallout
           intent="warning"
           title={messages.requestLogs.retentionCoverageTitle}
         >
-          <p>{messages.requestLogs.retentionCoverageDescription}</p>
+          <p>{notice.reason}</p>
           <Link
             className="mt-2 inline-flex text-sm font-medium text-primary underline-offset-4 hover:underline"
             to="/system/settings?scope=instance&section=retention"
@@ -471,7 +475,7 @@ export function RequestLogsPage() {
               onLoadMoreRows={loadMoreChainRows}
               onSelectRow={handleSelectRequest}
               loading={loading}
-              retentionClipped={retentionClipped}
+              coverageIncomplete={notice !== null}
               emptyAction={emptyStateAction}
               visibleColumns={chainColumnPreferences.visibleKeys}
               pageSize={state.chain_limit}
@@ -496,7 +500,7 @@ export function RequestLogsPage() {
               activeRequestId={listVisibleRequestId ?? null}
               onSelectRequest={handleSelectRequest}
               onSetLimit={actions.setLimit}
-              retentionClipped={retentionClipped}
+              coverageIncomplete={notice !== null}
               emptyAction={emptyStateAction}
               visibleColumns={columnPreferences.visibleKeys}
               sortBy={state.sort_by}

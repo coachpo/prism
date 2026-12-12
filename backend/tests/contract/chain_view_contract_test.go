@@ -107,7 +107,12 @@ func TestChainViewOrdinarySetCoversRequestOnlyIngressesAndSkipsNullIngress(t *te
 	if len(page2Items) != 1 || asMap(t, page2Items[0])["ingress_request_id"] != "chain-both" {
 		t.Fatalf("expected chain-both on cursor page 2, got %+v", page2)
 	}
+	s15GET[map[string]any](t, harness, profileID, "/api/stats/requests?view=ingress_chains&chain_limit=1&time_range=24h&chain_cursor="+cursor, http.StatusOK)
 	s15GET[map[string]any](t, harness, profileID, "/api/stats/requests?view=ingress_chains&chain_limit=1&status_code=503&chain_cursor="+cursor, http.StatusUnprocessableEntity)
+	changed := s15GET[map[string]any](t, harness, profileID, "/api/stats/requests?view=ingress_chains&chain_limit=1&time_range=7d&chain_cursor="+cursor, http.StatusUnprocessableEntity)
+	if changed["code"] != "chain_cursor_scope_mismatch" {
+		t.Fatalf("changed preset: %+v", changed)
+	}
 }
 
 func TestChainViewServerSideCohortAndPagination(t *testing.T) {
@@ -364,6 +369,91 @@ func TestChainViewPreservesBigIntRequestLogIDsAsDecimalStrings(t *testing.T) {
 		row := asMap(t, rows[index])
 		if got, ok := row["request_log_id"].(string); !ok || got != want {
 			t.Fatalf("expected retained row %d request_log_id %q as a decimal string, got %T(%v)", index, want, row["request_log_id"], row["request_log_id"])
+		}
+	}
+}
+
+func TestChainContinuationPreservesCoverageAfterBackfill(t *testing.T) {
+	h := newS15ContractHarness(t)
+	profile := modelLoadDefaultProfileID(t, h)
+	at := fixedS15Now.Add(-10 * time.Minute)
+	seedChainRowCursorFixture(t, h, profile, "multi", at.Add(5*time.Minute))
+	ensureContractTestLogPartitions(t, h, contractTestLogPartitionFor("request_logs", at), contractTestLogPartitionFor("usage_request_events", at))
+	seedChainIngress(t, h, profile, "first", at, 200, 1, false, "not_streaming")
+	seedChainIngress(t, h, profile, "second", at.Add(time.Minute), 200, 1, false, "not_streaming")
+	refreshS15ActualCoverage(t, h, "request_logs", "usage_request_events")
+	const base = "/api/stats/requests?view=ingress_chains&chain_limit=1&chain_row_limit=1&time_range="
+	pages := map[string]map[string]any{}
+	for _, preset := range []string{"24h", "all"} {
+		pages[preset] = s15GET[map[string]any](t, h, profile, base+preset, http.StatusOK)
+	}
+	early := at.Add(-time.Hour)
+	ensureContractTestLogPartitions(t, h, contractTestLogPartitionFor("request_logs", early), contractTestLogPartitionFor("usage_request_events", early))
+	seedChainIngress(t, h, profile, "late-arrival", early, 200, 1, false, "not_streaming")
+	checkWindow := func(freshness string) {
+		t.Helper()
+		for preset, first := range pages {
+			item := asMap(t, first["items"].([]any)[0])
+			before := asMap(t, first["source_coverage"])
+			for _, continuation := range []string{
+				"&chain_cursor=" + url.QueryEscape(first["next_chain_cursor"].(string)),
+				"&ingress_request_id=multi&row_cursor=" + url.QueryEscape(item["next_row_cursor"].(string)),
+			} {
+				page := s15GET[map[string]any](t, h, profile, base+preset+continuation, http.StatusOK)
+				after := asMap(t, page["source_coverage"])
+				if got := asMap(t, after["actual_coverage"])["freshness"]; got != freshness {
+					t.Errorf("actual coverage freshness = %v, want %s", got, freshness)
+				}
+				for _, key := range []string{"requested_from_time", "effective_from_time", "effective_to_time"} {
+					if before[key] != after[key] {
+						t.Errorf("%s: %s changed from %v to %v", preset, key, before[key], after[key])
+					}
+				}
+				if preset == "24h" {
+					gaps := after["gaps"].([]any)
+					if len(gaps) == 0 || asMap(t, gaps[0])["to_time"] != before["effective_from_time"] {
+						t.Errorf("gap does not extend to the frozen lower bound: %v", gaps)
+					}
+				}
+			}
+		}
+	}
+	checkWindow("stale")
+	refreshS15ActualCoverage(t, h, "request_logs", "usage_request_events")
+	checkWindow("fresh")
+}
+
+func TestChainRowCursorFromBrowsePage(t *testing.T) {
+	h := newS15ContractHarness(t)
+	profile := modelLoadDefaultProfileID(t, h)
+	ids := seedChainRowCursorFixture(t, h, profile, "browse", fixedS15Now.Add(-4*time.Minute))
+	older := fixedS15Now.Add(-40 * 24 * time.Hour)
+	ensureContractTestLogPartitions(t, h, contractTestLogPartitionFor("request_logs", older), contractTestLogPartitionFor("usage_request_events", older))
+	seedChainIngress(t, h, profile, "older", older, 200, 1, false, "not_streaming")
+	refreshS15ActualCoverage(t, h, "request_logs", "usage_request_events")
+	for _, selection := range []string{"", "&time_range=24h", "&time_range=all"} {
+		base := "/api/stats/requests?view=ingress_chains&chain_row_limit=1" + selection
+		path := base
+		var firstFrom any
+		for _, id := range ids {
+			page := s15GET[map[string]any](t, h, profile, path, http.StatusOK)
+			from := asMap(t, page["source_coverage"])["requested_from_time"]
+			if firstFrom == nil {
+				firstFrom = from
+			} else if from != firstFrom {
+				t.Fatalf("row cursor shifted requested window: %v -> %v", firstFrom, from)
+			}
+			items := page["items"].([]any)
+			if len(items) == 0 || asMap(t, items[0])["ingress_request_id"] != "browse" {
+				t.Fatalf("missing browse ingress for row %s", id)
+			}
+			item := asMap(t, items[0])
+			if got := asMap(t, item["retained_rows"].([]any)[0])["request_log_id"]; got != id {
+				t.Fatalf("got request %v, want %s", got, id)
+			}
+			if next, ok := item["next_row_cursor"].(string); ok {
+				path = base + "&ingress_request_id=browse&chain_limit=1&row_cursor=" + url.QueryEscape(next)
+			}
 		}
 	}
 }

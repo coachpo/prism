@@ -125,6 +125,32 @@ describe("ObserveActivityTable ingress attribution", () => {
       }),
     );
   });
+  it("distinguishes an unconfirmed empty activity read from a complete empty window", async () => {
+    mocks.observeActivity.mockResolvedValue({ ...response, items: [], coverage: { ...response.coverage, complete: false } });
+    render(<LocaleProvider><ObserveActivityTable preset="all" queryContext="unknown" /></LocaleProvider>);
+    await screen.findByText(/完整性尚未确认/);
+    expect(document.body).not.toHaveTextContent(/已删除的历史|所选时间范围内没有数据/);
+  });
+
+  it("shows a retry instead of an old empty window's gaps after changing the preset", async () => {
+    const user = userEvent.setup();
+    mocks.observeActivity.mockResolvedValueOnce({
+      ...response, items: [],
+      coverage: {
+        ...response.coverage, complete: false,
+        gaps: [{ reason: "retention_deleted", from_time: "2026-08-07T00:00:00Z", to_time: response.coverage.from_time }],
+      },
+    }).mockRejectedValueOnce(new Error("new window read failed"));
+    const { rerender } = render(<LocaleProvider><ObserveActivityTable preset="24h" queryContext="old" /></LocaleProvider>);
+    await screen.findByText(/已超出保留范围/);
+    rerender(<LocaleProvider><ObserveActivityTable preset="1h" queryContext="new" /></LocaleProvider>);
+    const retry = await screen.findByRole("button", { name: "重试" });
+    expect(document.body).not.toHaveTextContent(/已超出保留范围/);
+    await user.click(retry);
+    expect(await screen.findByTestId("activity-row")).toBeVisible();
+    expect(mocks.observeActivity).toHaveBeenLastCalledWith("new", { limit: 20, before: undefined }, expect.any(AbortSignal));
+  });
+
   it("labels last-good empty activity when its context cannot refresh", async () => {
     mocks.observeActivity.mockResolvedValue({ ...response, items: [] });
     const { rerender } = render(<LocaleProvider><ObserveActivityTable preset="24h" queryContext="first" /></LocaleProvider>);

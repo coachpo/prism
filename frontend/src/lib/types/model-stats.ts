@@ -209,6 +209,12 @@ export type ModelConfigUpdate = ModelConfigMutationCommon & {
   openai_image_operations?: OpenAIImageOperations | null;
 };
 
+export interface ModelImageConflictDetails {
+  referring_model_ids: string[];
+  target_model_ids: string[];
+  terminal_targets: { id: number; endpoint_name: string; position: number }[];
+}
+
 export interface StatGroup {
   key: string;
   total_requests: number;

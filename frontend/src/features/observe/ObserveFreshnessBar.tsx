@@ -1,4 +1,5 @@
 import { useTimezone } from "@/hooks/useTimezone";
+import { coverageNotice } from "@/shared/coverageNotice";
 import { useLocale } from "@/i18n/useLocale";
 import type { DashboardNowResponse, UsageSummaryResponse } from "@/lib/api/observability";
 import type { FragmentState } from "@/features/observe/useObserveFragments";
@@ -36,7 +37,8 @@ export function ObserveFreshnessBar({
   const generatedAt = observePageGeneratedAt(nowFragment, summaryFragment);
   const health = nowFragment.data?.health;
 
-  const coverageIncomplete = summaryFragment.data?.coverage.complete === false;
+  const coverage = summaryFragment.data?.coverage;
+  const notice = coverageNotice(coverage, messages.honesty);
 
   return (
     <OperatorFreshnessBar
@@ -48,7 +50,9 @@ export function ObserveFreshnessBar({
           <OperatorMissingValue reason={copy.neverLoaded} />
         )
       }
-      basis={basis}
+      basis={notice && coverage
+        ? messages.observe.ingressUsageWindow(basis, format(coverage.from_time), format(coverage.to_time))
+        : basis}
       refresh={{ label: copy.refresh, onRefresh, pending: refreshing }}
       badges={
         <>
@@ -68,12 +72,7 @@ export function ObserveFreshnessBar({
               className="font-normal"
             />
           ) : null}
-          {coverageIncomplete ? (
-            <OperatorClippedBadge
-              label={messages.honesty.outsideRetention}
-              reason={messages.honesty.outsideRetentionReason}
-            />
-          ) : null}
+          {notice && <OperatorClippedBadge {...notice} />}
         </>
       }
     />

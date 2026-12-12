@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { toast } from "sonner";
+import { inlineEndpointNameError, useInlineNameSubmission } from "@/features/endpoints/inlineEndpointName";
 
 import { getStaticMessages } from "@/i18n/staticMessages";
 import { api } from "@/lib/api";
@@ -42,6 +43,7 @@ interface UseModelDetailConnectionSubmitInput
       | null,
   ) => void;
   setUpstreamModelIdError: (error: string | null) => void;
+  setEndpointNameError: (error: string | null) => void;
   setIsConnectionDialogOpen: (open: boolean) => void;
   applyTargets: (targets: import("@/lib/types").ModelAccessTarget[]) => void;
   commitConnection: CommitModelDetailConnection;
@@ -90,6 +92,7 @@ export function useModelDetailConnectionSubmit({
   customRequestParametersDraft,
   setCustomRequestParametersError,
   setUpstreamModelIdError,
+  setEndpointNameError,
   editingConnection,
   endpointSourceDefaultName,
   routingScheduleDraft,
@@ -99,11 +102,18 @@ export function useModelDetailConnectionSubmit({
   commitConnection,
 }: UseModelDetailConnectionSubmitInput) {
   const modelConfigId = id ? Number.parseInt(id, 10) : NaN;
+  const beginNameSubmission = useInlineNameSubmission(createMode === "new" ? newEndpointForm.name : null);
 
   const handleConnectionSubmit = useCallback(
     async (event: Pick<Event, "preventDefault">) => {
       event.preventDefault();
       if (!id || !Number.isFinite(modelConfigId)) return;
+      const nameIsCurrent = beginNameSubmission();
+      setEndpointNameError(null);
+      if (createMode === "new" && !newEndpointForm.name.trim()) {
+        setEndpointNameError(getStaticMessages().endpointsUi.nameRequired);
+        return;
+      }
 
       const upstreamModelIdIssue = validateUpstreamModelIdField(
         connectionForm.upstream_model_id,
@@ -182,6 +192,11 @@ export function useModelDetailConnectionSubmit({
         clearSharedReferenceData(undefined, revision);
         setIsConnectionDialogOpen(false);
       } catch (error) {
+        const nameError = createMode === "new" && inlineEndpointNameError(error);
+        if (nameError) {
+          if (nameIsCurrent()) setEndpointNameError(nameError);
+          return;
+        }
         if (isRoutingScheduleValidationError(error)) {
           const body = error.detail as Record<string, unknown>;
           setRoutingScheduleError({
@@ -218,6 +233,7 @@ export function useModelDetailConnectionSubmit({
     },
     [
       applyTargets,
+      beginNameSubmission,
       commitConnection,
       connectionForm,
       createMode,
@@ -234,6 +250,7 @@ export function useModelDetailConnectionSubmit({
       revision,
       selectedEndpointId,
       setCustomRequestParametersError,
+      setEndpointNameError,
       setIsConnectionDialogOpen,
       setRoutingScheduleError,
       setUpstreamModelIdError,

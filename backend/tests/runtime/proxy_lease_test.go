@@ -13,7 +13,7 @@ func TestRuntimeLeaseNonStreamInFlightExclusivity(t *testing.T) {
 	suffix := randomSuffix()
 	primaryUpstream := newBlockingScriptedUpstream(t, 1, http.StatusOK, map[string]any{"id": "chatcmpl-lease-non-stream-primary"})
 	secondaryUpstream := newScriptedUpstream(t, http.StatusOK, map[string]any{"id": "chatcmpl-lease-non-stream-secondary"})
-	strategyID := harness.seedAdaptiveStrategy(t, activeProfileID, "runtime-lease-non-stream-"+suffix)
+	strategyID := harness.seedLegacyStrategy(t, activeProfileID, "runtime-lease-non-stream-"+suffix, "round-robin")
 	route := seedSelectorRoute(t, harness, selectorRouteSeed{
 		profileID:  activeProfileID,
 		prefix:     "lease-non-stream",
@@ -77,7 +77,7 @@ func TestRuntimeLeaseRemainsHeldUntilResponseBodyCompletion(t *testing.T) {
 			profileID := harness.activeProfileID(t)
 			suffix := randomSuffix()
 			upstream := newHeaderFirstBlockingScriptedUpstream(t, http.StatusOK, map[string]any{"id": "chatcmpl-header-first-lease"})
-			strategyID := harness.seedAdaptiveStrategy(t, profileID, "runtime-header-first-lease-"+suffix)
+			strategyID := harness.seedLegacyStrategy(t, profileID, "runtime-header-first-lease-"+suffix, "round-robin")
 			route := seedSelectorRoute(t, harness, selectorRouteSeed{
 				profileID:  profileID,
 				prefix:     "header-first-lease",

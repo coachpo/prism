@@ -333,21 +333,6 @@ func (h *runtimeHarness) seedLegacyStrategyWithAutoRecovery(tb testing.TB, profi
 	return strategyID
 }
 
-func (h *runtimeHarness) seedAdaptiveStrategy(t *testing.T, profileID int, name string) int {
-	t.Helper()
-	routingPolicy := `{"kind":"adaptive","routing_objective":"minimize_latency","hedge":{"enabled":false,"delay_ms":1500,"max_additional_attempts":1},"circuit_breaker":{"failure_status_codes":[403,422,429,500,502,503,504,529]},"admission":{"respect_qps_limit":true,"respect_in_flight_limits":true}}`
-	return h.seedAdaptiveStrategyWithRoutingPolicy(t, profileID, name, routingPolicy)
-}
-
-func (h *runtimeHarness) seedAdaptiveStrategyWithRoutingPolicy(t *testing.T, profileID int, name string, routingPolicy string) int {
-	t.Helper()
-	_ = routingPolicy
-	if strings.Contains(name, "adaptive") {
-		t.Skip("adaptive routing was removed; Task 12 verifies unified access-target planning instead")
-	}
-	return h.seedLegacyStrategy(t, profileID, name, "round-robin")
-}
-
 // setModelOpenAIImageOperations authors the image dimension, optionally
 // clearing the text dimension so the row becomes image-only. The two writes are
 // one statement because ck_model_configs_openai_dimensions rejects a row with

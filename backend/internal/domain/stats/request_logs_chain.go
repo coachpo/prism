@@ -279,10 +279,6 @@ func ListIngressChains(ctx context.Context, exec queryExecutor, params ChainQuer
 	if requestSource.PurgeState == "running" || requestSource.PurgeState == "recovery_required" {
 		return ChainResponse{}, &HTTPError{StatusCode: 503, Code: "request_log_purge_in_progress", Detail: "request logs are temporarily unavailable while retention cleanup is publishing"}
 	}
-	params, requestActual, err := resolveChainQueryBoundsWithOwnerReads(ctx, exec, params, referenceNow, requestSource)
-	if err != nil {
-		return ChainResponse{}, err
-	}
 	requestGeneration, _ := strconv.ParseInt(requestSource.RetentionGeneration, 10, 64)
 	requestEpoch := requestSource.RevocationEpoch
 	if params.ChainLimit <= 0 {
@@ -309,37 +305,33 @@ func ListIngressChains(ctx context.Context, exec queryExecutor, params ChainQuer
 		return ChainResponse{}, &HTTPError{StatusCode: 422, Code: "chain_sort_unsupported", Detail: "Ingress chain sort_order must be asc or desc."}
 	}
 	params.SortOrder = sortOrder
-	cohortHash, err := chainCohortFingerprint(params)
+	rowCursor, err := readChainRowCursor(&params)
+	if err != nil {
+		return ChainResponse{}, err
+	}
+	requested := params
+	params, requestActual, err := resolveChainQueryBoundsWithOwnerReads(ctx, exec, params, referenceNow, requestSource)
+	if err != nil {
+		return ChainResponse{}, err
+	}
+	requested.CoveragePreset = params.CoveragePreset
+	cohortHash, rowHash, err := chainCursorFingerprints(requested)
 	if err != nil {
 		return ChainResponse{}, fmt.Errorf("fingerprint ingress-chain cohort: %w", err)
 	}
-	if params.RowCursor != nil && strings.TrimSpace(*params.RowCursor) != "" &&
-		params.ChainCursor != nil && strings.TrimSpace(*params.ChainCursor) != "" {
-		return ChainResponse{}, &HTTPError{StatusCode: 422, Code: "chain_row_cursor_conflict", Detail: "chain_cursor and row_cursor cannot be used together."}
-	}
-	var rowCursor *rowCursorPayload
-	if params.RowCursor != nil && strings.TrimSpace(*params.RowCursor) != "" {
-		decoded, err := decodeRowCursor(strings.TrimSpace(*params.RowCursor))
-		if err != nil {
-			return ChainResponse{}, &HTTPError{StatusCode: 400, Code: "row_cursor_invalid", Detail: "Retained-row cursor is invalid."}
-		}
-		exactIngress := ""
-		if params.IngressRequestID != nil {
-			exactIngress = strings.TrimSpace(*params.IngressRequestID)
-		}
-		if exactIngress == "" || decoded.ProfileID != params.ProfileID || decoded.IngressID != exactIngress || decoded.Limit != params.ChainRowLimit || decoded.CohortHash != cohortHash {
+	if rowCursor != nil {
+		if rowCursor.CohortHash != rowHash {
 			return ChainResponse{}, &HTTPError{StatusCode: 422, Code: "row_cursor_scope_mismatch", Detail: "Retained-row cursor does not match the exact ingress query scope."}
 		}
-		if decoded.RetentionEpoch != requestEpoch {
+		if rowCursor.RetentionEpoch != requestEpoch {
 			return ChainResponse{}, &HTTPError{StatusCode: 410, Code: "request_snapshot_revoked", Detail: "The retained-row snapshot was revoked; reload the first page."}
 		}
-		if decoded.RetentionGeneration != requestGeneration {
+		if rowCursor.RetentionGeneration != requestGeneration {
 			return ChainResponse{}, &HTTPError{StatusCode: 410, Code: "request_snapshot_stale", Detail: "The retained-row snapshot is stale; reload the first page."}
 		}
-		if err := applyChainCursorWindow(&params, decoded.WindowFrom, decoded.WindowTo); err != nil {
+		if err := applyChainCursorWindow(&params, rowCursor.WindowFrom, rowCursor.WindowTo); err != nil {
 			return ChainResponse{}, &HTTPError{StatusCode: 400, Code: "row_cursor_invalid", Detail: "Retained-row cursor window is invalid."}
 		}
-		rowCursor = &decoded
 	}
 	if params.ClientRuleID != nil {
 		rule, found, ruleErr := loadCompiledUserAgentRuleByID(ctx, exec, params.ProfileID, *params.ClientRuleID)
@@ -424,11 +416,16 @@ func ListIngressChains(ctx context.Context, exec queryExecutor, params ChainQuer
 	pageUpstreamAttempts := 0
 	pageRequestLogRows := 0
 	if len(ingresses) > 0 {
+		rowScope := rowCursorPayload{
+			Version: 1, ProfileID: params.ProfileID, Limit: params.ChainRowLimit, CohortHash: rowHash,
+			RetentionEpoch: requestEpoch, RetentionGeneration: requestGeneration,
+		}
+		rowScope.WindowFrom, rowScope.WindowTo = chainCursorWindow(params)
 		var loaded []ChainIngressItem
 		if rowCursor != nil {
 			// Exact row-cursor continuation keeps the precise single-chain
 			// path: per-ingress loaders plus the signed keyset page bound.
-			item, itemErr := loadExactChainIngressItem(ctx, exec, params, ingresses[0], params.ChainRowLimit, rowCursor, requestEpoch, requestGeneration, connectionCatalog)
+			item, itemErr := loadExactChainIngressItem(ctx, exec, params, ingresses[0], rowCursor, rowScope, connectionCatalog)
 			if itemErr != nil {
 				return ChainResponse{}, itemErr
 			}
@@ -436,7 +433,7 @@ func ListIngressChains(ctx context.Context, exec queryExecutor, params ChainQuer
 		} else {
 			// The default page loads finalized summaries, full-chain counts,
 			// and first retained-row pages as three batched statements.
-			batch, batchErr := loadChainIngressItemsBatch(ctx, exec, params, ingresses, params.ChainRowLimit, requestEpoch, requestGeneration, connectionCatalog)
+			batch, batchErr := loadChainIngressItemsBatch(ctx, exec, params, ingresses, rowScope, connectionCatalog)
 			if batchErr != nil {
 				return ChainResponse{}, batchErr
 			}
@@ -534,10 +531,8 @@ func loadExactChainIngressItem(
 	exec queryExecutor,
 	params ChainQueryParams,
 	ingress chainIngressRef,
-	rowLimit int,
 	rowCursor *rowCursorPayload,
-	retentionEpoch int64,
-	retentionGeneration int64,
+	rowScope rowCursorPayload,
 	connectionCatalog map[int]connectionRecord,
 ) (ChainIngressItem, error) {
 	ids := []string{ingress.IngressRequestID}
@@ -551,12 +546,12 @@ func loadExactChainIngressItem(
 	if err != nil {
 		return ChainIngressItem{}, err
 	}
-	page, err := loadRetainedRows(ctx, exec, params, ingress.IngressRequestID, rowLimit, rowCursor, connectionCatalog, rowsFrom, rowsTo)
+	page, err := loadRetainedRows(ctx, exec, params, ingress.IngressRequestID, rowScope.Limit, rowCursor, connectionCatalog, rowsFrom, rowsTo)
 	if err != nil {
 		return ChainIngressItem{}, err
 	}
 	counts := countsByIngress[ingress.IngressRequestID]
-	return assembleChainIngressItem(params, ingress, summaries[ingress.IngressRequestID], counts, page, rowLimit, retentionEpoch, retentionGeneration)
+	return assembleChainIngressItem(ingress, summaries[ingress.IngressRequestID], counts, page, rowScope)
 }
 
 // loadChainIngressItemsBatch loads a whole outer page with three batched
@@ -568,9 +563,7 @@ func loadChainIngressItemsBatch(
 	exec queryExecutor,
 	params ChainQueryParams,
 	ingresses []chainIngressRef,
-	rowLimit int,
-	retentionEpoch int64,
-	retentionGeneration int64,
+	rowScope rowCursorPayload,
 	connectionCatalog map[int]connectionRecord,
 ) ([]ChainIngressItem, error) {
 	ids := make([]string, 0, len(ingresses))
@@ -589,13 +582,13 @@ func loadChainIngressItemsBatch(
 	if err != nil {
 		return nil, err
 	}
-	pages, err := loadRetainedRowsBatch(ctx, exec, params, ids, rowLimit, connectionCatalog, rowsFrom, rowsTo)
+	pages, err := loadRetainedRowsBatch(ctx, exec, params, ids, rowScope.Limit, connectionCatalog, rowsFrom, rowsTo)
 	if err != nil {
 		return nil, err
 	}
 	items := make([]ChainIngressItem, 0, len(ingresses))
 	for _, ingress := range ingresses {
-		item, err := assembleChainIngressItem(params, ingress, summaries[ingress.IngressRequestID], countsByIngress[ingress.IngressRequestID], pages[ingress.IngressRequestID], rowLimit, retentionEpoch, retentionGeneration)
+		item, err := assembleChainIngressItem(ingress, summaries[ingress.IngressRequestID], countsByIngress[ingress.IngressRequestID], pages[ingress.IngressRequestID], rowScope)
 		if err != nil {
 			return nil, err
 		}
@@ -607,14 +600,11 @@ func loadChainIngressItemsBatch(
 // assembleChainIngressItem builds the public chain item from the loaded
 // summary, full-ingress counts, and bounded retained-row page.
 func assembleChainIngressItem(
-	params ChainQueryParams,
 	ingress chainIngressRef,
 	summary *FinalizedSummary,
 	counts retainedRowCounts,
 	page retainedRowsPage,
-	rowLimit int,
-	retentionEpoch int64,
-	retentionGeneration int64,
+	rowScope rowCursorPayload,
 ) (ChainIngressItem, error) {
 	item := ChainIngressItem{
 		IngressRequestID:       ingress.IngressRequestID,
@@ -647,24 +637,10 @@ func assembleChainIngressItem(
 	item.MatchedRowCount = counts.Matched
 	if page.HasMore && len(page.Rows) > 0 {
 		last := page.Rows[len(page.Rows)-1]
-		cohortHash, err := chainCohortFingerprint(params)
-		if err != nil {
-			return ChainIngressItem{}, fmt.Errorf("fingerprint retained-row cohort: %w", err)
-		}
-		windowFrom, windowTo := chainCursorWindow(params)
-		encoded, err := encodeRowCursor(rowCursorPayload{
-			Version:             1,
-			ProfileID:           params.ProfileID,
-			IngressID:           ingress.IngressRequestID,
-			OrderAt:             last.CreatedAt.UTC().Format(time.RFC3339Nano),
-			RequestLogID:        last.RequestLogID,
-			Limit:               rowLimit,
-			CohortHash:          cohortHash,
-			WindowFrom:          windowFrom,
-			WindowTo:            windowTo,
-			RetentionEpoch:      retentionEpoch,
-			RetentionGeneration: retentionGeneration,
-		})
+		rowScope.IngressID = ingress.IngressRequestID
+		rowScope.OrderAt = last.CreatedAt.UTC().Format(time.RFC3339Nano)
+		rowScope.RequestLogID = last.RequestLogID
+		encoded, err := encodeRowCursor(rowScope)
 		if err != nil {
 			return ChainIngressItem{}, err
 		}

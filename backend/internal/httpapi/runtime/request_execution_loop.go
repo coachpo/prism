@@ -2,9 +2,7 @@ package runtime
 
 import (
 	"context"
-	"time"
 
-	"github.com/coachpo/prism/backend/internal/domain/loadbalance"
 	"github.com/coachpo/prism/backend/internal/domain/safediag"
 )
 
@@ -20,7 +18,6 @@ type plannedLaunch struct {
 
 func (s *Service) executeRequest(ctx context.Context, method string, plan requestPlan, requestQuery string, bodySource *runtimeRequestBodySource) (executionResult, error) {
 	state := newRequestExecutionState(plan)
-	limits := requestExecutionLimitsForPlan(plan)
 	terminalAttempts := plan.orderedTerminalAttempts()
 	launches := make([]plannedLaunch, len(terminalAttempts), 2*len(terminalAttempts))
 	for index := range terminalAttempts {
@@ -34,37 +31,17 @@ func (s *Service) executeRequest(ctx context.Context, method string, plan reques
 		// launch and terminates with gateway 503 + typed
 		// attempt_budget_exhausted; it never constructs a 65th upstream row.
 		if state.launchedAttempts >= MaxLaunchedUpstreamAttempts {
-			result, err := state.budgetExhaustedResult(plan)
-			return result, err
-		}
-		if limits.remainingLaunchCapacity(state) <= 0 {
-			break
-		}
-		// Fixed safety cap: never launch the 65th upstream attempt.
-		if state.launchedAttempts >= MaxLaunchedUpstreamAttempts {
-			return state.attemptBudgetExhaustedResult(plan)
-		}
-		if !launches[cursor].lastResort && limits.shouldHedge(plan, state, index) {
-			hedged, err := s.executeHedgedRequest(ctx, method, plan, requestQuery, index, limits.HedgePolicy, bodySource, &state)
-			if err != nil {
-				return executionResult{}, err
-			}
-			state.recordHedgedResult(hedged)
-			if hedged.Winner != nil {
-				return s.executionResultForHedgedWinner(ctx, plan, state, hedged.Winner), nil
-			}
-			cursor += hedged.ConsumedConnections - 1
-			continue
+			return state.budgetExhaustedResult(plan)
 		}
 
-		lifecycle := runtimeAttemptLifecycle{LaunchOrdinal: state.nextLaunchOrdinal, AttemptTrigger: state.nextLaunchTrigger(plan, index, terminalAttempts[index])}
+		lifecycle := runtimeAttemptLifecycle{LaunchOrdinal: state.launchedAttempts + 1, AttemptTrigger: state.nextLaunchTrigger(terminalAttempts[index])}
 		outcome := s.executeSingleAttempt(ctx, method, plan, requestQuery, terminalAttempts[index], bodySource, lifecycle, launches[cursor].lastResort)
 		if outcome.RetryWaitDeferred {
 			// A deferred attempt can still report a ban expiry before the fallback pass.
 			launches = append(launches, plannedLaunch{index: index, lastResort: true})
 		}
 		hasLaterCandidate := cursor < len(launches)-1
-		result, done, err := s.handleSingleExecutionOutcome(ctx, plan, &state, outcome, hasLaterCandidate, limits.MaxAttempts)
+		result, done, err := s.handleSingleExecutionOutcome(ctx, plan, &state, outcome, hasLaterCandidate)
 		if err != nil {
 			return executionResult{}, err
 		}
@@ -72,18 +49,10 @@ func (s *Service) executeRequest(ctx context.Context, method string, plan reques
 			return result, nil
 		}
 	}
-	result, err := state.exhaustedResult(plan)
-	return result, err
+	return state.exhaustedResult(plan)
 }
 
-func (s *Service) executionResultForHedgedWinner(ctx context.Context, plan requestPlan, state requestExecutionState, winner *executionOutcome) executionResult {
-	if winner.Response.StatusCode >= 200 && winner.Response.StatusCode <= 299 && winner.Launched {
-		s.recordRuntimeSuccess(ctx, plan, winner.Connection, winner.TerminalAttempt.Strategy, winner.Attempt.ResponseHeadersLatencyMS, winner.Attempt.CompletedAt)
-	}
-	return state.result(plan, *winner)
-}
-
-func (s *Service) handleSingleExecutionOutcome(ctx context.Context, plan requestPlan, state *requestExecutionState, outcome executionOutcome, hasLaterCandidate bool, maxAttempts int) (executionResult, bool, error) {
+func (s *Service) handleSingleExecutionOutcome(ctx context.Context, plan requestPlan, state *requestExecutionState, outcome executionOutcome, hasNextCandidate bool) (executionResult, bool, error) {
 	if outcome.FatalError != nil {
 		return executionResult{}, false, outcome.FatalError
 	}
@@ -103,7 +72,6 @@ func (s *Service) handleSingleExecutionOutcome(ctx context.Context, plan request
 	if outcome.Launched {
 		state.recordLaunchedAttempt(outcome)
 	}
-	hasNextCandidate := hasLaterCandidate && state.launchedAttempts < maxAttempts
 	if outcome.Err != nil {
 		state.lastError = upstreamFailureClass(outcome.Err)
 		if outcome.Launched && !outcome.SuppressTransportFeedback {
@@ -148,169 +116,4 @@ func (s *Service) handleSingleExecutionOutcome(ctx context.Context, plan request
 		s.recordRuntimeSuccess(ctx, plan, outcome.Connection, outcome.TerminalAttempt.Strategy, outcome.Attempt.ResponseHeadersLatencyMS, outcome.Attempt.CompletedAt)
 	}
 	return state.result(plan, outcome), true, nil
-}
-
-func (s *Service) executeHedgedRequest(ctx context.Context, method string, plan requestPlan, requestQuery string, startIndex int, hedgePolicy loadbalance.RuntimeHedgePolicy, bodySource *runtimeRequestBodySource, state *requestExecutionState) (hedgedExecutionResult, error) {
-	terminalAttempts := plan.orderedTerminalAttempts()
-	totalCandidates := hedgePolicy.MaxAdditionalAttempts + 1
-	remainingConnections := len(terminalAttempts) - startIndex
-	if totalCandidates > remainingConnections {
-		totalCandidates = remainingConnections
-	}
-	if totalCandidates > MaxLaunchedUpstreamAttempts {
-		totalCandidates = MaxLaunchedUpstreamAttempts
-	}
-	if totalCandidates <= 0 {
-		return hedgedExecutionResult{}, nil
-	}
-
-	results := make(chan hedgedAttemptResult, totalCandidates)
-	cancelFuncs := make([]context.CancelCauseFunc, 0, totalCandidates)
-	inFlight := 0
-	launchedCandidates := 0
-	nextOrder := 0
-	// Immutable launch ordinals and hedge triggers are frozen at the launch
-	// site (Observe SPEC §3.5); the first hedged launch carries the trigger
-	// classified by the caller, later launches are hedge-triggered.
-	firstTrigger := attemptTriggerHedge
-	if state != nil && state.launchedAttempts == 0 {
-		firstTrigger = attemptTriggerInitial
-	}
-	nextOrdinal := 0
-	if state != nil {
-		nextOrdinal = state.nextLaunchOrdinal
-	}
-	launchAttempt := func(order int) {
-		attemptCtx, cancel := context.WithCancelCause(ctx)
-		cancelFuncs = append(cancelFuncs, cancel)
-		terminalAttempt := terminalAttempts[startIndex+order]
-		trigger := attemptTriggerHedge
-		if order == 0 {
-			trigger = firstTrigger
-		}
-		lifecycle := runtimeAttemptLifecycle{LaunchOrdinal: nextOrdinal + order, AttemptTrigger: trigger}
-		inFlight++
-		launchedCandidates++
-		go func() {
-			results <- hedgedAttemptResult{Order: order, Outcome: s.executeSingleAttempt(attemptCtx, method, plan, requestQuery, terminalAttempt, bodySource, lifecycle, false)}
-		}()
-	}
-	launchAttempt(0)
-	nextOrder = 1
-
-	timer := time.NewTimer(hedgePolicy.Delay)
-	defer func() {
-		if !timer.Stop() {
-			select {
-			case <-timer.C:
-			default:
-			}
-		}
-	}()
-
-	nonWinningAttempts := make([]executionAttempt, 0, totalCandidates)
-	result := hedgedExecutionResult{ConsumedConnections: launchedCandidates}
-	var winner *executionOutcome
-
-	for inFlight > 0 {
-		var timerCh <-chan time.Time
-		if winner == nil && nextOrder < totalCandidates {
-			timerCh = timer.C
-		}
-		select {
-		case <-timerCh:
-			launchAttempt(nextOrder)
-			nextOrder++
-			result.ConsumedConnections = launchedCandidates
-			if winner == nil && nextOrder < totalCandidates {
-				timer.Reset(hedgePolicy.Delay)
-			}
-		case attemptResult := <-results:
-			inFlight--
-			outcome := attemptResult.Outcome
-			if outcome.FatalError != nil {
-				for _, cancel := range cancelFuncs {
-					cancel(nil)
-				}
-				return hedgedExecutionResult{}, outcome.FatalError
-			}
-			if outcome.UnbannedRecord != nil {
-				s.recordRuntimeUnbanned(ctx, plan, outcome.Connection, *outcome.UnbannedRecord, s.nowUTC())
-			}
-			if outcome.Skipped {
-				continue
-			}
-			if outcome.AdmissionReason != "" {
-				result.AdmissionRejections++
-				result.LastAdmissionReason = outcome.AdmissionReason
-				result.RouteReason = runtimeAdmissionRouteReason(outcome.AdmissionReason)
-				if outcome.AdmissionState != nil {
-					s.recordRuntimeAdmissionRejected(ctx, plan, outcome.Connection, *outcome.AdmissionState, s.nowUTC())
-				}
-				continue
-			}
-			if outcome.Launched {
-				result.LaunchedAttempts++
-			}
-			if winner != nil {
-				if outcome.Response != nil && outcome.Attempt.Sampler == nil {
-					// Non-winner responses that are failover-eligible get the
-					// bounded sampler (which exclusively owns the failed-response
-					// body); other bodies are closed here.
-					if outcome.FailoverEligible && outcome.Launched {
-						s.startFailedResponseSampler(ctx, plan, &outcome)
-					}
-					if outcome.Attempt.Sampler == nil {
-						_ = outcome.Response.Body.Close()
-					}
-				}
-				if outcome.Launched {
-					nonWinningAttempts = append(nonWinningAttempts, outcome.Attempt)
-				}
-				continue
-			}
-			if outcome.Err != nil {
-				if outcome.Launched {
-					nonWinningAttempts = append(nonWinningAttempts, outcome.Attempt)
-				}
-				if !outcome.SuppressTransportFeedback {
-					result.LastError = upstreamFailureClass(outcome.Err)
-					s.recordRuntimeTransportFailure(ctx, plan, outcome.Connection, outcome.TerminalAttempt.Strategy, outcome.Attempt.CompletedAt)
-				}
-				continue
-			}
-			if outcome.FailoverEligible {
-				if outcome.Launched {
-					nonWinningAttempts = append(nonWinningAttempts, outcome.Attempt)
-				}
-				result.LastError = safediag.HTTPFallbackCode(outcome.Response.StatusCode)
-				s.recordRuntimeFailoverHTTPFailure(ctx, plan, outcome.Connection, outcome.TerminalAttempt.Strategy, outcome.Attempt.CompletedAt)
-				// Failover-eligible loser responses are sampled (sampler owns
-				// close); non-sampled bodies are closed here.
-				s.startFailedResponseSampler(ctx, plan, &outcome)
-				if len(nonWinningAttempts) > 0 && outcome.Attempt.Sampler != nil {
-					nonWinningAttempts[len(nonWinningAttempts)-1].Sampler = outcome.Attempt.Sampler
-				}
-				if outcome.Attempt.Sampler == nil && outcome.Response != nil {
-					_ = outcome.Response.Body.Close()
-				}
-				continue
-			}
-			winner = &outcome
-			for order, cancel := range cancelFuncs {
-				if order == attemptResult.Order {
-					continue
-				}
-				cancel(errHedgeLoserCanceled)
-			}
-		}
-	}
-
-	result.ConsumedConnections = launchedCandidates
-	result.Attempts = nonWinningAttempts
-	if winner != nil {
-		result.Winner = winner
-		result.Attempts = append(result.Attempts, winner.Attempt)
-	}
-	return result, nil
 }

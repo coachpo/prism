@@ -21,7 +21,7 @@ func (s *Service) writePassthroughProxyResponse(proxyWriter *runtimeDeferredComm
 		acceptedRowID = rowID
 		proxyWriter.Flush()
 	}
-	passthroughCapture, passthroughErr := proxyNonEventResponseAndCaptureByOperation(plan.RuntimeOperation, proxyWriter, execution.Response.Body, contentType, s.nowUTC, captureAuditBody)
+	passthroughCapture, passthroughErr := proxyPassthroughResponse(r.Context(), plan, proxyWriter, execution.Response.Body, contentType, s.nowUTC, captureAuditBody)
 	if passthroughErr != nil {
 		if !proxyWriter.Committed() {
 			writeError(proxyWriter.dst, http.StatusBadGateway, "", "Failed to read upstream response", nil)

@@ -61,6 +61,82 @@ describe("model setup recovery", () => {
     expect(models.create).toHaveBeenLastCalledWith(expect.objectContaining({ model_id: "daily-chat", initial_terminal_target: expect.objectContaining({ endpoint_id: 12, upstream_model_id: "daily-chat" }) }));
   });
 
+  it("uses localized validation for an empty initial service name", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click(await screen.findByRole("button", { name: "添加新服务" }));
+    await user.type(screen.getByRole("textbox", { name: /客户端模型名称/ }), "daily-chat");
+    await user.type(screen.getByLabelText("服务地址"), "https://example.invalid");
+    await user.click(screen.getByRole("button", { name: "创建并启用" }));
+    const name = screen.getByLabelText("服务名称");
+    expect(name).toHaveAttribute("aria-invalid", "true");
+    expect(name).toHaveAccessibleDescription("请为服务填写一个便于识别的名称");
+    expect(name).toHaveFocus();
+    expect(models.create).not.toHaveBeenCalled();
+  });
+
+  it("does not apply an old service name rejection to a corrected draft", async () => {
+    const user = userEvent.setup();
+    let reject!: (error: ApiError) => void;
+    vi.mocked(models.create).mockReturnValueOnce(new Promise<never>((_, fail) => { reject = fail; }));
+    renderDialog();
+    await user.click(await screen.findByRole("button", { name: "添加新服务" }));
+    await user.type(screen.getByRole("textbox", { name: /客户端模型名称/ }), "daily-chat");
+    const name = screen.getByLabelText("服务名称");
+    const address = screen.getByLabelText("服务地址");
+    await user.type(name, "old-name");
+    await user.type(address, "https://example.invalid");
+    await user.click(screen.getByRole("button", { name: "创建并启用" }));
+    expect(models.create).toHaveBeenCalledOnce();
+    await user.clear(name);
+    await user.type(name, "new");
+    await user.click(address);
+    await act(async () => reject(new ApiError("invalid", 422, {
+      field: "endpoint_create.name", reason: "name_too_long", limit: 6,
+    })));
+    expect(name).toHaveValue("new");
+    expect(name).toHaveAttribute("aria-invalid", "false");
+    expect(address).toHaveFocus();
+    expect(screen.queryByText("名称最多 6 个字符")).not.toBeInTheDocument();
+  });
+
+  it("marks the initial service name when composite creation rejects it", async () => {
+    const user = userEvent.setup();
+    vi.mocked(models.create).mockRejectedValueOnce(new ApiError("invalid", 422, {
+      field: "endpoint_create.name", reason: "name_too_long", limit: 64, detail: "internal detail",
+    }));
+    renderDialog();
+    await user.click(await screen.findByRole("button", { name: "添加新服务" }));
+    await user.type(screen.getByRole("textbox", { name: /客户端模型名称/ }), "daily-chat");
+    const name = screen.getByLabelText("服务名称");
+    await user.type(name, "draft");
+    await user.type(screen.getByLabelText("服务地址"), "https://example.invalid");
+    await user.click(screen.getByRole("button", { name: "创建并启用" }));
+    expect(name).toHaveAccessibleDescription("名称最多 64 个字符");
+    expect(name).toHaveAttribute("aria-invalid", "true");
+    await user.type(screen.getByRole("textbox", { name: /客户端模型名称/ }), "-v2");
+    expect(name).toHaveAccessibleDescription("名称最多 64 个字符");
+    await user.clear(name);
+    expect(screen.queryByText("名称最多 64 个字符")).not.toBeInTheDocument();
+  });
+
+  it("clears the inline field rejection when choosing an existing service", async () => {
+    const user = userEvent.setup();
+    vi.mocked(models.create).mockRejectedValueOnce(new ApiError("invalid", 422, {
+      field: "endpoint_create.name", reason: "name_too_long", limit: 3,
+    }));
+    renderDialog();
+    await user.click(await screen.findByRole("button", { name: "添加新服务" }));
+    await user.type(screen.getByRole("textbox", { name: /客户端模型名称/ }), "daily-chat");
+    const name = screen.getByLabelText("服务名称");
+    await user.type(name, "draft");
+    await user.type(screen.getByLabelText("服务地址"), "https://example.invalid");
+    await user.click(screen.getByRole("button", { name: "创建并启用" }));
+    expect(name).toHaveAccessibleDescription("名称最多 3 个字符");
+    await user.click(screen.getByRole("button", { name: "选择已有服务" }));
+    expect(screen.queryByText("名称最多 3 个字符")).not.toBeInTheDocument();
+  });
+
   it("reports a failed service read separately from an empty list and retries without losing input", async () => {
     const user = userEvent.setup();
     vi.mocked(endpoints.list).mockRejectedValueOnce(new Error("unavailable")).mockResolvedValueOnce([service]);

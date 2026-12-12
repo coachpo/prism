@@ -15,7 +15,7 @@ func TestRuntimeAdmissionUsesLocalStateOnly(t *testing.T) {
 	suffix := randomSuffix()
 	publicModelID := "phase2-admission-public-" + suffix
 	targetModelID := "phase2-admission-target-" + suffix
-	strategyID := harness.seedAdaptiveStrategy(t, profileID, "phase2-admission-"+suffix)
+	strategyID := harness.seedLegacyStrategy(t, profileID, "phase2-admission-"+suffix, "round-robin")
 	targetModelConfigID := harness.seedModel(t, profileID, "openai", targetModelID, "native", &strategyID)
 	publicModelConfigID := harness.seedModel(t, profileID, "openai", publicModelID, "proxy", nil)
 	harness.seedProxyTarget(t, publicModelConfigID, targetModelConfigID)

@@ -167,6 +167,12 @@ func TestChainRankingWindowBoundaryAndCursorBinding(t *testing.T) {
 		t.Fatalf("late finalization disappeared: %+v", first)
 	}
 	q.Set("chain_cursor", first["next_chain_cursor"].(string))
+	q.Set("to_time", at.Add(4*time.Minute).Format(time.RFC3339))
+	changed := s15GET[map[string]any](t, h, profile, "/api/stats/requests?"+q.Encode(), 422)
+	if changed["code"] != "chain_cursor_scope_mismatch" {
+		t.Fatalf("changed explicit bounds: %+v", changed)
+	}
+	q.Set("to_time", at.Add(3*time.Minute).Format(time.RFC3339))
 	q.Set("sort_by", "total_cost_user_currency_micros")
 	s15GET[map[string]any](t, h, profile, "/api/stats/requests?"+q.Encode(), 422)
 	q.Del("chain_cursor")

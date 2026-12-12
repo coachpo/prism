@@ -40,7 +40,7 @@ Usage reports preserve endpoint and key-name snapshots across rename and deletio
 
 [Audit](audit.md) stores per-family policy as request-time evidence. Body capture requires audit; image content is redacted. A request link is weak, not a retention dependency.
 
-[Events](management-api/load-balancing.md#events-and-incidents) preserve applicable policy thresholds at event time. Live state cannot establish which strategy applied in the past.
+[Events](management-api/load-balancing.md#events-and-incidents) preserve applicable policy thresholds at event time. [Timeline items](management-api/load-balancing.md#timeline-evidence) expose `policy_cycle_retry_attempt_limit` and `policy_ban_cumulative_retry_attempt_threshold`; [incident history](management-api/load-balancing.md#incidents) uses the unprefixed field names. Live state cannot establish which strategy applied in the past.
 
 [Retention work](log-retention.md) is global. Even the profile attached to a [legacy audit job](../backend/internal/platform/managementjobs/audit_delete.go) identifies the requester, not a row-level purge filter. Preserve checkpoint history. Boundary deletion counts exclude dropped partitions.
 

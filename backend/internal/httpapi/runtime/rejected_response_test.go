@@ -24,7 +24,7 @@ func TestLaunchAfterRequestScopedRejectionIsReroute(t *testing.T) {
 			state := newRequestExecutionState(plan)
 			test.outcome.Attempt = executionAttempt{Connection: rejectedResponseTestAttempts[0].Connection, LaunchOrdinal: 1, AttemptTrigger: attemptTriggerInitial}
 			state.recordLaunchedAttempt(test.outcome)
-			if got := state.nextLaunchTrigger(plan, 1, rejectedResponseTestAttempts[1]); got != test.want {
+			if got := state.nextLaunchTrigger(rejectedResponseTestAttempts[1]); got != test.want {
 				t.Fatalf("next launch trigger = %q, want %q", got, test.want)
 			}
 		})

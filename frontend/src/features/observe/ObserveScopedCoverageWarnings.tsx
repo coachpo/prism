@@ -107,7 +107,9 @@ export function ObserveScopedCoverageWarnings({
                 })}
               </ul>
             </div>
-          ) : null}
+          ) : (
+            <p>{messages.honesty.coverageUnconfirmedReason}</p>
+          )}
         </div>
       </OperatorCallout>
     );
