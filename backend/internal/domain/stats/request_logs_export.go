@@ -55,10 +55,10 @@ func ExportCSV(ctx context.Context, tx pgx.Tx, params ExportParams) (ExportResul
 	// Resolve the same owner-backed interval as the JSON attempt list and keep
 	// the CSV predicates on that exact interval inside this snapshot. Exact
 	// ingress selectors waive the 31-day cap, but keep the owner/default bound.
-	coverageParams := params.RequestLogListParams
+	coverageParams := &params.RequestLogListParams
 	if params.ChainQueryParams != nil {
 		chain := params.ChainQueryParams
-		coverageParams = RequestLogListParams{
+		coverageParams = &RequestLogListParams{
 			ProfileID:             chain.ProfileID,
 			IngressRequestID:      chain.IngressRequestID,
 			FromTime:              chain.FromTime,
@@ -67,10 +67,11 @@ func ExportCSV(ctx context.Context, tx pgx.Tx, params ExportParams) (ExportResul
 			CoverageRequestedFrom: chain.CoverageRequestedFrom,
 			CoverageRequestedTo:   chain.CoverageRequestedTo,
 			CoverageReferenceNow:  chain.CoverageReferenceNow,
+			Replay:                chain.Replay,
 		}
 	}
 	exactIngress := coverageParams.IngressRequestID != nil && strings.TrimSpace(*coverageParams.IngressRequestID) != ""
-	exactIngressUnbounded := requestLogExactIngressWithoutWindow(coverageParams)
+	exactIngressUnbounded := requestLogExactIngressWithoutWindow(*coverageParams)
 	requestedFrom := coverageParams.CoverageRequestedFrom
 	requestedTo := coverageParams.CoverageRequestedTo
 	if requestedFrom == nil {
@@ -82,7 +83,7 @@ func ExportCSV(ctx context.Context, tx pgx.Tx, params ExportParams) (ExportResul
 	if !exactIngress && requestedFrom != nil && requestedTo != nil && requestedTo.UTC().Sub(requestedFrom.UTC()) > exportMaxRangeDays*24*time.Hour {
 		return ExportResult{}, &HTTPError{StatusCode: 422, Code: "export_range_exceeded", Detail: "Export range must not exceed 31 days."}
 	}
-	coverage, err := resolveOrdinaryRequestLogCoverageWithCustomLimit(ctx, tx, coverageParams, exportMaxRangeDays*24*time.Hour)
+	coverage, err := bindRequestLogCoverage(ctx, tx, coverageParams, exportMaxRangeDays*24*time.Hour)
 	if err != nil {
 		return ExportResult{}, err
 	}
@@ -92,9 +93,19 @@ func ExportCSV(ctx context.Context, tx pgx.Tx, params ExportParams) (ExportResul
 		return ExportResult{}, &HTTPError{StatusCode: 422, Code: "export_range_exceeded", Detail: "Export range must not exceed 31 days."}
 	}
 	if params.ChainQueryParams != nil {
+		params.ChainQueryParams.requestFloor = coverageParams.requestFloor
 		if !exactIngressUnbounded {
 			params.ChainQueryParams.FromTime = &effectiveFrom
 			params.ChainQueryParams.ToTime = &effectiveTo
+		}
+		if chain := params.ChainQueryParams; chain.Replay == nil {
+			if chain.CoveragePreset != "all" && !exactIngressUnbounded {
+				chain.CoverageRequestedFrom = &coverage.RequestedFromTime
+				chain.CoverageRequestedTo = &coverage.RequestedToTime
+			}
+			if _, err := bindChainUsageCoverage(ctx, tx, chain, effectiveTo, exportMaxRangeDays*24*time.Hour); err != nil {
+				return ExportResult{}, err
+			}
 		}
 		params.SortBy = params.ChainQueryParams.SortBy
 		params.SortOrder = params.ChainQueryParams.SortOrder

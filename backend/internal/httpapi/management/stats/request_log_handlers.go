@@ -19,7 +19,7 @@ var requestLogIDPattern = regexp.MustCompile(`^[0-9]+$`)
 
 func (s *Service) handleListRequestLogs(w http.ResponseWriter, r *http.Request) {
 	responseutil.SetPrivateNoStoreHeaders(w)
-	response, err := pgxutil.InTxValue(r.Context(), s.pool, "stats", func(tx pgx.Tx) (any, error) {
+	response, err := pgxutil.InRepeatableReadTxValue(r.Context(), s.pool, "stats", func(tx pgx.Tx) (any, error) {
 		profile, err := profiledomain.ResolveEffectiveProfile(r.Context(), tx, r.Header.Get(profiledomain.ProfileIDHeader))
 		if err != nil {
 			return nil, err
@@ -28,62 +28,23 @@ func (s *Service) handleListRequestLogs(w http.ResponseWriter, r *http.Request) 
 		if view != "" && view != "ingress_chains" && view != "attempts" {
 			return nil, &statsdomain.HTTPError{StatusCode: http.StatusBadRequest, Detail: "view must be ingress_chains or attempts"}
 		}
-		var signedRequestBounds *statsdomain.QueryBounds
-		rawQueryContext := strings.TrimSpace(r.URL.Query().Get("query_context"))
-		// Observe final-selector deep links bind a signed query context in both
-		// views. Ordinary triage selectors deliberately stay outside this gate.
-		if rawQueryContext != "" || requestLogHasSignedCohortSelector(r) {
-			if rawQueryContext == "" {
-				return nil, &statsdomain.HTTPError{StatusCode: http.StatusUnprocessableEntity, Code: "query_context_required", Detail: "query_context is required with final filters"}
-			}
-			token, _, err := s.resolveQueryContextFromRequest(r)
-			if err != nil {
-				return nil, err
-			}
-			if token.ProfileID != profile.ID {
-				return nil, &statsdomain.HTTPError{StatusCode: http.StatusUnprocessableEntity, Code: "query_context_scope_mismatch", Detail: "query_context scope mismatch"}
-			}
-			requestBounds, boundsErr := statsdomain.QueryBoundsForDomain(token, "request_logs")
-			if boundsErr != nil {
-				return nil, &statsdomain.HTTPError{StatusCode: http.StatusUnprocessableEntity, Code: "invalid_query_context", Detail: "invalid query_context"}
-			}
-			signedRequestBounds = &requestBounds
+		now := s.nowUTC()
+		token, err := s.requestLogContext(r, tx, profile.ID, now)
+		if err != nil {
+			return nil, err
 		}
 		if view == "ingress_chains" {
-			params, parseErr := parseChainQueryParams(r, profile.ID)
+			params, parseErr := parseRequestChainRead(r, profile.ID, token, now)
 			if parseErr != nil {
 				return nil, parseErr
 			}
-			if signedRequestBounds != nil {
-				fromTime := signedRequestBounds.UsageFrom.UTC()
-				toTime := signedRequestBounds.UsageTo.UTC()
-				params.CoveragePreset = "custom"
-				params.CoverageRequestedFrom = &fromTime
-				params.CoverageRequestedTo = &toTime
-				params.FromTime = &fromTime
-				params.ToTime = &toTime
-			}
-			params.CoverageReferenceNow = s.nowUTC()
 			return statsdomain.ListIngressChains(r.Context(), tx, params)
 		}
-		params, err := parseRequestLogListParams(r, profile.ID, s.observabilitySigningKey(), s.nowUTC())
+		params, err := parseRequestLogListParams(r, profile.ID, token, now)
 		if err != nil {
 			return nil, err
 		}
 
-		// The signed context is authoritative for final-result deep links. Do
-		// not trust browser-supplied from_time/to_time values to widen or shift
-		// that cohort; the owner resolves the signed bounds against its actual
-		// coverage projection in the same transaction.
-		if signedRequestBounds != nil {
-			fromTime := signedRequestBounds.UsageFrom.UTC()
-			toTime := signedRequestBounds.UsageTo.UTC()
-			params.CoveragePreset = "custom"
-			params.CoverageRequestedFrom = &fromTime
-			params.CoverageRequestedTo = &toTime
-			params.FromTime = &fromTime
-			params.ToTime = &toTime
-		}
 		return statsdomain.ListRequestLogs(r.Context(), tx, params)
 	})
 	if err != nil {

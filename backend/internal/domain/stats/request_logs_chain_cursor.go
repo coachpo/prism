@@ -27,35 +27,45 @@ var errChainCursorVersionRetired = errors.New("chain cursor version retired")
 // it assembled rather than storing a secret-looking literal in source.
 var cursorDomainBytes = []byte{'p', 'r', 'i', 's', 'm', '-', 'c', 'h', 'a', 'i', 'n', '-', 'c', 'u', 'r', 's', 'o', 'r', '-', 'v', '1'}
 
+// A finalized selector can start before the earliest retained attempt. Keep
+// that independent lower bound on both continuations. The upper bound is the
+// shared requested end; signed Observe requests already freeze both domains.
+type chainUsageWindow struct {
+	From           time.Time `json:"f"`
+	SourceRevision string    `json:"s"`
+}
+
 type chainCursorPayload struct {
-	RankValue           *int64 `json:"rv,omitempty"`
-	RankGroup           string `json:"rg,omitempty"`
-	Version             int    `json:"v"`
-	ProfileID           int    `json:"p"`
-	OrderAt             string `json:"o"`
-	IngressID           string `json:"i"`
-	UsageEventID        int64  `json:"u"`
-	Limit               int    `json:"l"`
-	SortOrder           string `json:"s"`
-	CohortHash          string `json:"c"`
-	WindowFrom          string `json:"f,omitempty"`
-	WindowTo            string `json:"t,omitempty"`
-	RetentionEpoch      int64  `json:"r"`
-	RetentionGeneration int64  `json:"g"`
+	RankValue           *int64            `json:"rv,omitempty"`
+	RankGroup           string            `json:"rg,omitempty"`
+	Version             int               `json:"v"`
+	ProfileID           int               `json:"p"`
+	OrderAt             string            `json:"o"`
+	IngressID           string            `json:"i"`
+	UsageEventID        int64             `json:"u"`
+	Limit               int               `json:"l"`
+	SortOrder           string            `json:"s"`
+	CohortHash          string            `json:"c"`
+	WindowFrom          string            `json:"f,omitempty"`
+	WindowTo            string            `json:"t,omitempty"`
+	UsageWindow         *chainUsageWindow `json:"uw,omitempty"`
+	RetentionEpoch      int64             `json:"r"`
+	RetentionGeneration int64             `json:"g"`
 }
 
 type rowCursorPayload struct {
-	Version             int    `json:"v"`
-	ProfileID           int    `json:"p"`
-	IngressID           string `json:"i"`
-	OrderAt             string `json:"o"`
-	RequestLogID        string `json:"id"`
-	Limit               int    `json:"l"`
-	CohortHash          string `json:"c"`
-	WindowFrom          string `json:"f,omitempty"`
-	WindowTo            string `json:"t,omitempty"`
-	RetentionEpoch      int64  `json:"r"`
-	RetentionGeneration int64  `json:"g"`
+	Version             int               `json:"v"`
+	ProfileID           int               `json:"p"`
+	IngressID           string            `json:"i"`
+	OrderAt             string            `json:"o"`
+	RequestLogID        string            `json:"id"`
+	Limit               int               `json:"l"`
+	CohortHash          string            `json:"c"`
+	WindowFrom          string            `json:"f,omitempty"`
+	WindowTo            string            `json:"t,omitempty"`
+	UsageWindow         *chainUsageWindow `json:"uw,omitempty"`
+	RetentionEpoch      int64             `json:"r"`
+	RetentionGeneration int64             `json:"g"`
 }
 
 // encodeChainCursor signs and encodes an outer chain cursor.

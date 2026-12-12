@@ -9,43 +9,13 @@ import (
 	statsdomain "github.com/coachpo/prism/backend/internal/domain/stats"
 )
 
-func parseRequestLogListParams(r *http.Request, profileID int, observabilitySigningKey []byte, referenceNow time.Time) (statsdomain.RequestLogListParams, error) {
+func parseRequestLogListParams(r *http.Request, profileID int, token *statsdomain.QueryContextToken, referenceNow time.Time) (statsdomain.RequestLogListParams, error) {
 	if err := rejectUnsupportedRequestLogQueryKeys(r); err != nil {
 		return statsdomain.RequestLogListParams{}, err
 	}
-	// Observe signed-context deep link: query_context is required whenever any
-	// final_* selector is present, and the final cohort is always resolved
-	// through the authoritative finalized usage summary (never translated
-	// into ordinary filters).
-	rawContext := strings.TrimSpace(r.URL.Query().Get("query_context"))
-	hasFinalSelector := requestLogHasSignedCohortSelector(r)
-	var queryContextFrom, queryContextTo *time.Time
-	if rawContext != "" || hasFinalSelector {
-		if rawContext == "" {
-			return statsdomain.RequestLogListParams{}, &statsdomain.HTTPError{StatusCode: http.StatusUnprocessableEntity, Code: "query_context_required", Detail: "query_context is required with signed cohort selectors"}
-		}
-		token, err := statsdomain.VerifyQueryContext(rawContext, observabilitySigningKey, referenceNow)
-		if err != nil {
-			return statsdomain.RequestLogListParams{}, err
-		}
-		if token.ProfileID != profileID {
-			return statsdomain.RequestLogListParams{}, &statsdomain.HTTPError{StatusCode: http.StatusUnprocessableEntity, Detail: "query_context scope mismatch"}
-		}
-		requestBounds, err := statsdomain.QueryBoundsForDomain(token, "request_logs")
-		if err != nil {
-			return statsdomain.RequestLogListParams{}, &statsdomain.HTTPError{StatusCode: http.StatusUnprocessableEntity, Detail: "invalid query_context"}
-		}
-		from := requestBounds.UsageFrom.UTC()
-		to := requestBounds.UsageTo.UTC()
-		queryContextFrom = &from
-		queryContextTo = &to
-		// The two pricing cohort grammars must never select the same cohort
-		// (Requests SPEC §6.x): final_* pricing selectors are exclusive with
-		// the ordinary pricing_status/unpriced_reason filters.
-		if (r.URL.Query().Get("final_pricing_status") != "" || len(r.URL.Query()["final_unpriced_reason"]) > 0) &&
-			(r.URL.Query().Get("pricing_status") != "" || len(r.URL.Query()["unpriced_reason"]) > 0) {
-			return statsdomain.RequestLogListParams{}, &statsdomain.HTTPError{StatusCode: http.StatusUnprocessableEntity, Code: "conflicting_pricing_cohort", Detail: "final pricing selectors cannot be combined with ordinary pricing filters"}
-		}
+	replay, err := parseRequestLogReplay(r, token)
+	if err != nil {
+		return statsdomain.RequestLogListParams{}, err
 	}
 	fromTime, err := parseOptionalTime(r, "from_time")
 	if err != nil {
@@ -55,11 +25,13 @@ func parseRequestLogListParams(r *http.Request, profileID int, observabilitySign
 	if err != nil {
 		return statsdomain.RequestLogListParams{}, err
 	}
-	if queryContextFrom != nil && queryContextTo != nil {
-		from := queryContextFrom.UTC()
-		to := queryContextTo.UTC()
-		fromTime = &from
-		toTime = &to
+	coveragePreset := strings.TrimSpace(r.URL.Query().Get("time_range"))
+	if replay != nil {
+		// The CSV range cap and the rows it guards use the same frozen
+		// request window, never a caller-provided override or the usage window.
+		coveragePreset = replay.Requests.RequestedPreset
+		fromTime = &replay.Requests.UsageFrom
+		toTime = &replay.Requests.UsageTo
 	}
 	modelID, modelIDs, modelIDIsNull := parseRepeatedStringOrNull(r, "ingress_model_id")
 	resolvedTargetModelID, resolvedTargetModelIDs, resolvedTargetModelIDIsNull := parseRepeatedStringOrNull(r, "attempt_target_model_id")
@@ -114,10 +86,8 @@ func parseRequestLogListParams(r *http.Request, profileID int, observabilitySign
 	if err != nil {
 		return statsdomain.RequestLogListParams{}, err
 	}
-	_, streamOutcomes, streamOutcomeIsNull := parseRepeatedStringOrNull(r, "stream_outcome")
-	streamOutcomes = lowerSelectorValues(streamOutcomes)
-	if err := validateSelectorValues("stream_outcome", streamOutcomes,
-		"not_streaming", "completed", "gateway_timeout", "provider_incomplete", "client_disconnected", "upstream_read_error", "upstream_ended_without_terminal", "unknown"); err != nil {
+	streamOutcomes, streamOutcomeIsNull, err := parseStreamOutcomeSelector(r, "stream_outcome")
+	if err != nil {
 		return statsdomain.RequestLogListParams{}, err
 	}
 	_, streamErrorKinds, streamErrorKindIsNull := parseRepeatedStringOrNull(r, "stream_error_kind")
@@ -220,10 +190,8 @@ func parseRequestLogListParams(r *http.Request, profileID int, observabilitySign
 	if err != nil {
 		return statsdomain.RequestLogListParams{}, err
 	}
-	_, finalStreamOutcomes, finalStreamOutcomeIsNull := parseRepeatedStringOrNull(r, "final_stream_outcome")
-	finalStreamOutcomes = lowerSelectorValues(finalStreamOutcomes)
-	if err := validateSelectorValues("final_stream_outcome", finalStreamOutcomes,
-		"not_streaming", "completed", "gateway_timeout", "provider_incomplete", "client_disconnected", "upstream_read_error", "upstream_ended_without_terminal", "unknown"); err != nil {
+	finalStreamOutcomes, finalStreamOutcomeIsNull, err := parseStreamOutcomeSelector(r, "final_stream_outcome")
+	if err != nil {
 		return statsdomain.RequestLogListParams{}, err
 	}
 	_, finalStreamErrorKinds, finalStreamErrorKindIsNull := parseRepeatedStringOrNull(r, "final_stream_error_kind")
@@ -245,7 +213,6 @@ func parseRequestLogListParams(r *http.Request, profileID int, observabilitySign
 	if err := validateSelectorValues("attempt_result", attemptResults, "completed", "http_error", "stream_error", "transport_error", "cancelled", "client_disconnected", "unknown"); err != nil {
 		return statsdomain.RequestLogListParams{}, err
 	}
-	coveragePreset := strings.TrimSpace(r.URL.Query().Get("time_range"))
 	return statsdomain.RequestLogListParams{
 		ProfileID: profileID, IngressFinalResult: ingressFinalResult, ConfirmedFailover: confirmedFailover,
 		IngressRequestID: normalizedQueryString(r, "ingress_request_id"),
@@ -261,7 +228,7 @@ func parseRequestLogListParams(r *http.Request, profileID int, observabilitySign
 		EndpointID: endpointID, EndpointIDs: endpointIDs, EndpointIDIsNull: endpointIDIsNull,
 		TerminalTargetID: terminalTargetID, TerminalTargetIDs: terminalTargetIDs, TerminalTargetIDIsNull: terminalTargetIDIsNull,
 		ProxyAPIKeyID: proxyAPIKeyID, ClientRuleID: clientRuleID,
-		QueryContextFrom: queryContextFrom, QueryContextTo: queryContextTo,
+		Replay:      replay,
 		FinalResult: finalResult, FinalResults: finalResults, FinalOutcomeDetails: finalOutcomeDetails,
 		FinalStatusCodes: finalStatusCodes, FinalStatusCodeIsNull: finalStatusCodeIsNull,
 		FinalStreamOutcomes: finalStreamOutcomes, FinalStreamOutcomeIsNull: finalStreamOutcomeIsNull,
@@ -406,6 +373,14 @@ func collectRepeatedCommaValues(r *http.Request, key string) []string {
 		}
 	}
 	return result
+}
+
+func parseStreamOutcomeSelector(r *http.Request, key string) ([]string, bool, error) {
+	_, values, matchNull := parseRepeatedStringOrNull(r, key)
+	values = lowerSelectorValues(values)
+	err := validateSelectorValues(key, values, "not_streaming", "completed", "gateway_timeout", "provider_incomplete",
+		"client_disconnected", "upstream_read_error", "upstream_ended_without_terminal", "unknown")
+	return values, matchNull, err
 }
 
 func parseRepeatedStringOrNull(r *http.Request, key string) (*string, []string, bool) {

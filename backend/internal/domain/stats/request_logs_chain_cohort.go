@@ -5,6 +5,49 @@ import (
 	"strings"
 )
 
+func buildChainCohortWhere(params ChainQueryParams, outerAlias string) (string, []any) {
+	clauses := []string{
+		outerAlias + ".profile_id = $1",
+		outerAlias + ".ingress_request_id IS NOT NULL",
+	}
+	args := []any{params.ProfileID}
+	// The scanned relation carries the window itself so the totals read only
+	// the partitions the window covers. Every cohort branch below expresses
+	// the window again through an EXISTS, which selects the chains; this
+	// bound decides which of their rows are in reach. See chainWindowSlack.
+	cohortFrom, cohortTo := chainRetainedRowBounds(params)
+	clauses = append(clauses, chainRowBoundClauses(&args, outerAlias, cohortFrom, cohortTo)...)
+	if params.IngressRequestID != nil && strings.TrimSpace(*params.IngressRequestID) != "" {
+		args = append(args, strings.TrimSpace(*params.IngressRequestID))
+		clauses = append(clauses, fmt.Sprintf("%s.ingress_request_id = $%d", outerAlias, len(args)))
+	}
+	if params.Q != nil && strings.TrimSpace(*params.Q) != "" {
+		args = append(args, "%"+strings.TrimSpace(*params.Q)+"%")
+		clauses = append(clauses, fmt.Sprintf("%s.ingress_request_id ILIKE $%d", outerAlias, len(args)))
+	}
+	query := appendRetainedKeyFilter(strings.Join(clauses, " AND "), &args, params, outerAlias)
+	if hasChainRowFilter(params) {
+		query = appendChainRowCohortExists(query, &args, params, outerAlias)
+	} else if !usesFinalizedChainCohort(params) {
+		query = appendChainWindowCohortExists(query, &args, params, outerAlias)
+	}
+	if usesFinalizedChainCohort(params) {
+		query = appendChainFinalizedCohortExists(query, &args, params, outerAlias)
+	}
+	return query, args
+}
+
+// Never infer a chain's key from a sibling already outside request retention.
+func appendRetainedKeyFilter(query string, args *[]any, params ChainQueryParams, outerAlias string) string {
+	if params.ProxyAPIKeyID == nil || usesFinalizedChainCohort(params) {
+		return query
+	}
+	*args = append(*args, *params.ProxyAPIKeyID)
+	key := len(*args)
+	floor := chainRowBoundFragments(args, params.requestFloor, nil, "key_rows")[0]
+	return query + fmt.Sprintf(" AND EXISTS (SELECT 1 FROM request_logs key_rows WHERE key_rows.profile_id = %s.profile_id AND key_rows.ingress_request_id = %s.ingress_request_id AND key_rows.proxy_api_key_id_snapshot = $%d%s)", outerAlias, outerAlias, key, floor)
+}
+
 func hasChainRowFilter(params ChainQueryParams) bool {
 	return params.ModelID != nil || params.ResolvedTargetModelID != nil || params.EndpointID != nil ||
 		params.TerminalTargetID != nil || params.StatusFamily != nil || params.StatusCode != nil ||
@@ -31,8 +74,8 @@ func appendChainWindowCohortExists(query string, args *[]any, params ChainQueryP
 		"window_rows.profile_id = " + outerAlias + ".profile_id",
 		"window_rows.ingress_request_id = " + outerAlias + ".ingress_request_id",
 	}
-	if params.FromTime != nil {
-		*args = append(*args, params.FromTime.UTC())
+	if from := visibleWindowStart(params.FromTime, params.requestFloor); from != nil {
+		*args = append(*args, from.UTC())
 		clauses = append(clauses, fmt.Sprintf("window_rows.created_at >= $%d", len(*args)))
 	}
 	if params.ToTime != nil {
@@ -48,8 +91,8 @@ func buildChainRowMatchClauses(args *[]any, params ChainQueryParams, alias strin
 		*args = append(*args, value)
 		clauses = append(clauses, fmt.Sprintf(clause, len(*args)))
 	}
-	if params.FromTime != nil {
-		add(params.FromTime.UTC(), alias+".created_at >= $%d")
+	if from := visibleWindowStart(params.FromTime, params.requestFloor); from != nil {
+		add(from.UTC(), alias+".created_at >= $%d")
 	}
 	if params.ToTime != nil {
 		add(params.ToTime.UTC(), alias+".created_at < $%d")
@@ -155,7 +198,9 @@ func buildChainRowMatchPredicate(args *[]any, params ChainQueryParams, alias str
 	if len(clauses) == 0 {
 		return "FALSE"
 	}
-	return strings.Join(clauses, " AND ")
+	// A nonmatching sibling can lack the value which selected this chain.
+	// SQL UNKNOWN is not a match and cannot be scanned into a Go bool.
+	return "(" + strings.Join(clauses, " AND ") + ") IS TRUE"
 }
 
 func scopedChainRowStatusSQL(alias string) string {
@@ -167,67 +212,73 @@ func scopedChainRowStatusSQL(alias string) string {
 END`, alias, alias, alias, alias, alias)
 }
 
-// appendChainFinalizedCohortExists constrains a retained-row query to the
-// finalized usage event selectors. Final status/pricing/epoch facts remain
-// usage-owner facts; this helper never substitutes a request-log row for
-// those fields.
-func appendChainFinalizedCohortExists(query string, args *[]any, params ChainQueryParams, outerAlias string) string {
-	clauses := []string{
-		"final_rows.profile_id = " + outerAlias + ".profile_id",
-		"final_rows.ingress_request_id = " + outerAlias + ".ingress_request_id",
-	}
+func usesFinalizedChainCohort(params ChainQueryParams) bool {
+	return params.IngressFinalResult != nil || params.ConfirmedFailover != nil ||
+		params.PricingStatus != nil || len(params.UnpricedReasons) > 0 ||
+		params.ReportingCurrencyEpoch != nil ||
+		len(params.IngressFinalStatusCodes) > 0 || params.FinalTargetModelID != nil ||
+		params.CostSegmentKey != nil || len(params.FinalStreamOutcomes) > 0 || params.FinalStreamOutcomeIsNull ||
+		len(params.FinalStreamErrorKinds) > 0 || params.FinalStreamErrorKindIsNull
+}
+
+// Final selectors have exactly one owner: the usage event (ue). Use the same
+// predicates when walking events in page order and when selecting retained
+// chains for totals, ranking and CSV. Row selectors stay on request_logs.
+func finalizedChainClauses(args *[]any, params ChainQueryParams) []string {
+	var clauses []string
 	add := func(value any, clause string) {
 		*args = append(*args, value)
 		clauses = append(clauses, fmt.Sprintf(clause, len(*args)))
 	}
-	if params.FromTime != nil {
-		add(params.FromTime.UTC(), "final_rows.created_at >= $%d")
+	from, to, requireWinner := params.finalSelection()
+	// Attribution belongs to the event for a finalized cohort, but to
+	// retained rows for ordinary browsing. Legacy snapshots may differ.
+	if params.ProxyAPIKeyID != nil && usesFinalizedChainCohort(params) {
+		add(*params.ProxyAPIKeyID, "ue.proxy_api_key_id_snapshot = $%d")
 	}
-	if params.ToTime != nil {
-		add(params.ToTime.UTC(), "final_rows.created_at < $%d")
+	if requireWinner {
+		clauses = append(clauses, "ue.resolved_target_model_id IS NOT NULL", "ue.final_attempt_number IS NOT NULL")
+	}
+	if from != nil {
+		add(from.UTC(), "ue.created_at >= $%d")
+	}
+	if to != nil {
+		add(to.UTC(), "ue.created_at < $%d")
 	}
 	if params.IngressFinalResult != nil {
-		classifier := `CASE WHEN final_rows.status_code NOT BETWEEN 200 AND 299 THEN 'failed'
-			WHEN final_rows.stream_outcome = 'client_disconnected' THEN 'client_disconnected'
-			WHEN final_rows.stream_outcome IN ('provider_incomplete','upstream_read_error','gateway_timeout','upstream_ended_without_terminal','unknown') THEN 'failed'
-			ELSE 'completed' END`
-		add(*params.IngressFinalResult, classifier+" = $%d")
+		add(*params.IngressFinalResult, "("+finalizedUsageResultClassifierSQL+") = $%d")
 	}
 	if params.ConfirmedFailover != nil {
-		add(*params.ConfirmedFailover, "final_rows.failover_occurred = $%d")
+		add(*params.ConfirmedFailover, "ue.failover_occurred = $%d")
 	}
 	if params.FinalTargetModelID != nil && strings.TrimSpace(*params.FinalTargetModelID) != "" {
-		add(strings.TrimSpace(*params.FinalTargetModelID), "final_rows.resolved_target_model_id = $%d")
+		add(strings.TrimSpace(*params.FinalTargetModelID), "ue.resolved_target_model_id = $%d")
 	}
 	if params.PricingStatus != nil {
-		add(*params.PricingStatus, "final_rows.pricing_status = $%d")
+		add(*params.PricingStatus, "ue.pricing_status = $%d")
 	}
-	if len(params.UnpricedReasons) > 0 {
-		placeholders := make([]string, 0, len(params.UnpricedReasons))
-		for _, reason := range params.UnpricedReasons {
-			*args = append(*args, reason)
-			placeholders = append(placeholders, fmt.Sprintf("$%d", len(*args)))
-		}
-		clauses = append(clauses, "final_rows.unpriced_reason IN ("+strings.Join(placeholders, ",")+")")
-	}
+	appendStringSelector(&clauses, args, "ue.unpriced_reason", params.UnpricedReasons, false)
+	appendStringSelector(&clauses, args, "ue.stream_outcome", params.FinalStreamOutcomes, params.FinalStreamOutcomeIsNull)
+	appendStringSelector(&clauses, args, "NULLIF(ue.stream_error_kind, '')", params.FinalStreamErrorKinds, params.FinalStreamErrorKindIsNull)
+	appendIntSelector(&clauses, args, "ue.status_code", params.IngressFinalStatusCodes, false)
 	if params.ReportingCurrencyEpoch != nil && strings.TrimSpace(*params.ReportingCurrencyEpoch) != "" {
 		if *params.ReportingCurrencyEpoch == "__legacy_unknown__" {
-			clauses = append(clauses, "final_rows.reporting_currency_epoch IS NULL")
+			clauses = append(clauses, "ue.reporting_currency_epoch IS NULL")
 		} else {
-			add(*params.ReportingCurrencyEpoch, "final_rows.reporting_currency_epoch = $%d")
+			add(*params.ReportingCurrencyEpoch, "ue.reporting_currency_epoch = $%d")
 		}
-	}
-	if len(params.IngressFinalStatusCodes) > 0 {
-		placeholders := make([]string, 0, len(params.IngressFinalStatusCodes))
-		for _, code := range params.IngressFinalStatusCodes {
-			*args = append(*args, code)
-			placeholders = append(placeholders, fmt.Sprintf("$%d", len(*args)))
-		}
-		clauses = append(clauses, "final_rows.status_code IN ("+strings.Join(placeholders, ",")+")")
 	}
 	if params.CostSegmentKey != nil && strings.TrimSpace(*params.CostSegmentKey) != "" {
-		segment := strings.TrimSpace(*params.CostSegmentKey)
-		add(segment, canonicalCostSegmentKeySQLFor("final_rows")+" = $%d")
+		add(strings.TrimSpace(*params.CostSegmentKey), canonicalCostSegmentKeySQLFor("ue")+" = $%d")
 	}
-	return query + " AND EXISTS (SELECT 1 FROM usage_request_events final_rows WHERE " + strings.Join(clauses, " AND ") + ")"
+	return clauses
+}
+
+func appendChainFinalizedCohortExists(query string, args *[]any, params ChainQueryParams, outerAlias string) string {
+	clauses := []string{
+		"ue.profile_id = " + outerAlias + ".profile_id",
+		"ue.ingress_request_id = " + outerAlias + ".ingress_request_id",
+	}
+	clauses = append(clauses, finalizedChainClauses(args, params)...)
+	return query + " AND EXISTS (SELECT 1 FROM usage_request_events ue WHERE " + strings.Join(clauses, " AND ") + ")"
 }

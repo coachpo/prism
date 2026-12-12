@@ -65,11 +65,8 @@ func selectChainIngressSet(ctx context.Context, exec queryExecutor, params Chain
 // order. The retained-rows EXISTS keeps a usage event out of the page once its
 // request logs have been purged: the chain view only shows retained history.
 func selectFinalizedChainIngressPage(ctx context.Context, exec queryExecutor, params ChainQueryParams, cursor chainCursorPayload, hasCursor bool, sortOrder string, pageSize int) ([]chainIngressRef, error) {
-	query := `SELECT ingress_request_id, id, created_at FROM usage_request_events
-		WHERE profile_id = $1
-		AND EXISTS (SELECT 1 FROM request_logs retained_rows
-			WHERE retained_rows.profile_id = usage_request_events.profile_id
-			AND retained_rows.ingress_request_id = usage_request_events.ingress_request_id)`
+	query := `SELECT ingress_request_id, id, created_at FROM usage_request_events ue
+		WHERE profile_id = $1`
 	queryArgs := []any{params.ProfileID}
 	appendArg := func(value any) int {
 		queryArgs = append(queryArgs, value)
@@ -81,26 +78,22 @@ func selectFinalizedChainIngressPage(ctx context.Context, exec queryExecutor, pa
 	if params.Q != nil && strings.TrimSpace(*params.Q) != "" {
 		query = fmt.Sprintf("%s AND ingress_request_id ILIKE $%d", query, appendArg("%"+strings.TrimSpace(*params.Q)+"%"))
 	}
-	if params.ProxyAPIKeyID != nil {
-		// Proxy-key attribution is a retained-row fact for the ordinary
-		// cohort and a finalized fact for the finalized cohort. Each cohort
-		// keeps the relation it has always been filtered on; switching the
-		// spine must not silently re-scope a filter.
-		if usesFinalizedChainCohort(params) {
-			query = fmt.Sprintf("%s AND proxy_api_key_id_snapshot = $%d", query, appendArg(*params.ProxyAPIKeyID))
-		} else {
-			query = fmt.Sprintf("%s AND EXISTS (SELECT 1 FROM request_logs key_rows WHERE key_rows.profile_id = usage_request_events.profile_id AND key_rows.ingress_request_id = usage_request_events.ingress_request_id AND key_rows.proxy_api_key_id_snapshot = $%d)", query, appendArg(*params.ProxyAPIKeyID))
-		}
+	query = appendRetainedKeyFilter(query, &queryArgs, params, "ue")
+	if selectors := finalizedChainClauses(&queryArgs, params); len(selectors) > 0 {
+		query += " AND " + strings.Join(selectors, " AND ")
 	}
-	if params.FromTime != nil {
-		query = fmt.Sprintf("%s AND created_at >= $%d", query, appendArg(params.FromTime.UTC()))
-	}
-	if params.ToTime != nil {
-		query = fmt.Sprintf("%s AND created_at < $%d", query, appendArg(params.ToTime.UTC()))
-	}
-	query += buildFinalizedChainSelectorClauses(&queryArgs, params)
 	if hasChainRowFilter(params) {
-		query = appendChainRowCohortExists(query, &queryArgs, params, "usage_request_events")
+		query = appendChainRowCohortExists(query, &queryArgs, params, "ue")
+	} else if !usesFinalizedChainCohort(params) {
+		// The usage window may reach earlier than retained request evidence.
+		// Keep the same request-side membership as totals and CSV.
+		query = appendChainWindowCohortExists(query, &queryArgs, params, "ue")
+	} else {
+		from, to := chainRetainedRowBounds(params)
+		window := chainRowBoundFragments(&queryArgs, from, to, "retained_rows")[0]
+		query += ` AND EXISTS (SELECT 1 FROM request_logs retained_rows
+			WHERE retained_rows.profile_id = ue.profile_id
+			AND retained_rows.ingress_request_id = ue.ingress_request_id` + window + `)`
 	}
 	if hasCursor {
 		queryArgs = append(queryArgs, cursor.OrderAt, cursor.IngressID)
@@ -128,72 +121,6 @@ func selectFinalizedChainIngressPage(ctx context.Context, exec queryExecutor, pa
 		return nil, fmt.Errorf("iterate chain ingress set: %w", err)
 	}
 	return ingresses, nil
-}
-
-// buildFinalizedChainSelectorClauses renders the finalized cohort selectors
-// against the bare `usage_request_events` scope.
-func buildFinalizedChainSelectorClauses(args *[]any, params ChainQueryParams) string {
-	query := ""
-	appendArg := func(value any) int {
-		*args = append(*args, value)
-		return len(*args)
-	}
-	if params.IngressFinalResult != nil {
-		// Shared finalized classifier (Observe SPEC §3.2): final_result is
-		// derived, never a stored column.
-		classifier := `CASE WHEN status_code NOT BETWEEN 200 AND 299 THEN 'failed'
-			WHEN stream_outcome = 'client_disconnected' THEN 'client_disconnected'
-			WHEN stream_outcome IN ('provider_incomplete','upstream_read_error','gateway_timeout','upstream_ended_without_terminal','unknown') THEN 'failed'
-			ELSE 'completed' END`
-		query = fmt.Sprintf("%s AND %s = $%d", query, classifier, appendArg(*params.IngressFinalResult))
-	}
-	if params.ConfirmedFailover != nil {
-		query = fmt.Sprintf("%s AND failover_occurred = $%d", query, appendArg(*params.ConfirmedFailover))
-	}
-	if params.FinalTargetModelID != nil && strings.TrimSpace(*params.FinalTargetModelID) != "" {
-		query = fmt.Sprintf("%s AND resolved_target_model_id = $%d", query, appendArg(strings.TrimSpace(*params.FinalTargetModelID)))
-	}
-	if params.PricingStatus != nil {
-		query = fmt.Sprintf("%s AND pricing_status = $%d", query, appendArg(*params.PricingStatus))
-	}
-	if len(params.UnpricedReasons) > 0 {
-		placeholders := make([]string, 0, len(params.UnpricedReasons))
-		for _, reason := range params.UnpricedReasons {
-			placeholders = append(placeholders, fmt.Sprintf("$%d", appendArg(reason)))
-		}
-		query += " AND unpriced_reason IN (" + strings.Join(placeholders, ",") + ")"
-	}
-	if params.ReportingCurrencyEpoch != nil && strings.TrimSpace(*params.ReportingCurrencyEpoch) != "" {
-		if *params.ReportingCurrencyEpoch == "__legacy_unknown__" {
-			query += " AND reporting_currency_epoch IS NULL"
-		} else {
-			query = fmt.Sprintf("%s AND reporting_currency_epoch = $%d", query, appendArg(*params.ReportingCurrencyEpoch))
-		}
-	}
-	if usesFinalizedChainCohort(params) && len(params.StreamOutcomes) > 0 {
-		// stream_outcome is a retained-row selector that the finalized cohort
-		// additionally applies to the finalized event. Narrower than the
-		// totals, which reach it only through the row EXISTS; preserved as-is
-		// because widening it is a cohort change, not a performance one.
-		placeholders := make([]string, 0, len(params.StreamOutcomes))
-		for _, outcome := range params.StreamOutcomes {
-			placeholders = append(placeholders, fmt.Sprintf("$%d", appendArg(outcome)))
-		}
-		query += " AND stream_outcome IN (" + strings.Join(placeholders, ",") + ")"
-	}
-	if len(params.IngressFinalStatusCodes) > 0 {
-		placeholders := make([]string, 0, len(params.IngressFinalStatusCodes))
-		for _, code := range params.IngressFinalStatusCodes {
-			placeholders = append(placeholders, fmt.Sprintf("$%d", appendArg(code)))
-		}
-		query += " AND status_code IN (" + strings.Join(placeholders, ",") + ")"
-	}
-	if params.CostSegmentKey != nil && strings.TrimSpace(*params.CostSegmentKey) != "" {
-		query = fmt.Sprintf("%s AND %s = $%d", query, canonicalCostSegmentKeySQLFor(""), appendArg(strings.TrimSpace(*params.CostSegmentKey)))
-	}
-	// Upstream status is a retained-row selector, not a finalized usage fact;
-	// it arrives through the ingress-level row EXISTS instead.
-	return query
 }
 
 // orphanChainSpan is the created_at range the retained-only lookup has to
@@ -245,28 +172,29 @@ func selectOrphanChainIngressPage(ctx context.Context, exec queryExecutor, param
 	candidates := `SELECT DISTINCT rl.ingress_request_id
 			FROM request_logs rl
 			WHERE rl.profile_id = $1 AND rl.ingress_request_id IS NOT NULL`
-	candidates += chainRowBoundFragments(&queryArgs, spanFrom, spanTo, "rl")[0]
+	candidates += chainRowBoundFragments(&queryArgs, visibleWindowStart(spanFrom, params.requestFloor), spanTo, "rl")[0]
 	if params.IngressRequestID != nil && strings.TrimSpace(*params.IngressRequestID) != "" {
 		candidates = fmt.Sprintf("%s AND rl.ingress_request_id = $%d", candidates, appendArg(strings.TrimSpace(*params.IngressRequestID)))
 	}
 	if params.Q != nil && strings.TrimSpace(*params.Q) != "" {
 		candidates = fmt.Sprintf("%s AND rl.ingress_request_id ILIKE $%d", candidates, appendArg("%"+strings.TrimSpace(*params.Q)+"%"))
 	}
-	if params.ProxyAPIKeyID != nil {
-		candidates = fmt.Sprintf("%s AND EXISTS (SELECT 1 FROM request_logs key_rows WHERE key_rows.profile_id = rl.profile_id AND key_rows.ingress_request_id = rl.ingress_request_id AND key_rows.proxy_api_key_id_snapshot = $%d)", candidates, appendArg(*params.ProxyAPIKeyID))
-	}
+	candidates = appendRetainedKeyFilter(candidates, &queryArgs, params, "rl")
 	if hasChainRowFilter(params) {
 		candidates = appendChainRowCohortExists(candidates, &queryArgs, params, "rl")
 	}
 
-	windowClause := chainRowBoundFragments(&queryArgs, params.FromTime, params.ToTime, "chain_rows")[0]
+	windowClause := chainRowBoundFragments(&queryArgs, visibleWindowStart(params.FromTime, params.requestFloor), params.ToTime, "chain_rows")[0]
+	// Only retention removes the usage event's authority. A completion
+	// outside the requested time range must still exclude an orphan.
+	usageClause := chainRowBoundFragments(&queryArgs, params.usageFloor, nil, "ue")[0]
 	query := `SELECT candidates.ingress_request_id, MIN(chain_rows.created_at) AS order_at
 		FROM (` + candidates + `) AS candidates
 		JOIN request_logs chain_rows
 			ON chain_rows.profile_id = $1
 			AND chain_rows.ingress_request_id = candidates.ingress_request_id` + windowClause + `
 		WHERE NOT EXISTS (SELECT 1 FROM usage_request_events ue
-			WHERE ue.profile_id = $1 AND ue.ingress_request_id = candidates.ingress_request_id)
+			WHERE ue.profile_id = $1 AND ue.ingress_request_id = candidates.ingress_request_id` + usageClause + `)
 		GROUP BY candidates.ingress_request_id`
 	if hasCursor {
 		queryArgs = append(queryArgs, cursor.OrderAt, cursor.IngressID)

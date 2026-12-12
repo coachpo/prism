@@ -4,7 +4,19 @@ import (
 	"time"
 )
 
+// RequestLogReplay binds the retained rows and the finalized cohort to
+// independent windows from the same verified Observe context.
+type RequestLogReplay struct {
+	Scope                 string
+	Requests              QueryBounds
+	Usage                 QueryBounds
+	RequestSourceRevision string
+	RequestFreshness      string
+}
+
 type RequestLogListParams struct {
+	requestFloor                *time.Time
+	usageFloor                  *time.Time
 	ProfileID                   int
 	IngressRequestID            *string
 	IngressFinalResult          *string
@@ -46,8 +58,7 @@ type RequestLogListParams struct {
 	// any final_* selector is present the query_context must have been
 	// validated and the final cohort is resolved through usage_request_events
 	// (the authoritative finalized ingress summary), never from retained rows.
-	QueryContextFrom            *time.Time
-	QueryContextTo              *time.Time
+	Replay                      *RequestLogReplay
 	FinalResult                 *string
 	FinalResults                []string
 	FinalOutcomeDetails         []string
@@ -91,7 +102,6 @@ type RequestLogListParams struct {
 	// selected preset and to read the matching actual-coverage snapshot. HTTP
 	// callers pass the service clock; direct domain callers may leave it zero.
 	CoverageReferenceNow time.Time
-	Coverage             *QueryCoverage
 	// SortBy/SortOrder carry the attempt-view sort grammar. HTTP callers pass
 	// validated values; an empty SortBy keeps the created_at default.
 	SortBy    string

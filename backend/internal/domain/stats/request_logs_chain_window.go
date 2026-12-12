@@ -26,10 +26,41 @@ import (
 // anyway.
 const chainWindowSlack = 24 * time.Hour
 
-// chainCohortRowBounds returns the created_at bounds for retained rows of the
-// cohort's chains. Both results are nil when the query carries no window (an
-// exact-ingress read resolved against the whole retained domain).
+// The finalized page and its totals/CSV must select the same usage events.
+// Retained row predicates keep the independently sealed request window.
+func (params ChainQueryParams) finalSelection() (from, to *time.Time, requireWinner bool) {
+	from, to = params.FromTime, params.ToTime
+	floor := params.usageFloor
+	if replay := params.Replay; replay != nil {
+		from, to = &replay.Usage.UsageFrom, &replay.Usage.UsageTo
+		floor = replay.Usage.UsageRetentionFrom
+		requireWinner = replay.Scope == ScopeFinal && usesFinalizedChainCohort(params)
+	} else if params.usageWindow != nil {
+		from = &params.usageWindow.From
+	}
+	// Exact lookups and empty intersections need not carry an effective
+	// request window, but they never waive the usage retention policy.
+	return visibleWindowStart(from, floor), to, requireWinner
+}
+
+// The ranking's finalized cohort can use the scan slack for a late event,
+// but not to resurrect an event still waiting for physical reclamation.
 func chainCohortRowBounds(params ChainQueryParams) (*time.Time, *time.Time) {
+	from, to := chainScanBounds(params)
+	floor := params.usageFloor
+	if params.Replay != nil {
+		floor = params.Replay.Usage.UsageRetentionFrom
+	}
+	return visibleWindowStart(from, floor), to
+}
+
+// Slack can widen a search interval but cannot cross a retention floor.
+func chainRetainedRowBounds(params ChainQueryParams) (*time.Time, *time.Time) {
+	from, to := chainScanBounds(params)
+	return visibleWindowStart(from, params.requestFloor), to
+}
+
+func chainScanBounds(params ChainQueryParams) (*time.Time, *time.Time) {
 	var from, to *time.Time
 	if params.FromTime != nil {
 		lower := params.FromTime.UTC().Add(-chainWindowSlack)
@@ -123,11 +154,14 @@ func applyChainStatementWorkMem(ctx context.Context, exec queryExecutor) {
 	_, _ = exec.Exec(ctx, "SET LOCAL work_mem = '"+chainStatementWorkMem+"'")
 }
 
-// Ranked pages and their finalized facts use the identical retained reach as
-// the cohort/totals/export, even when finalization crosses a window edge.
-func chainItemRowBounds(params ChainQueryParams, ingresses []chainIngressRef) (*time.Time, *time.Time) {
+// A chain can straddle either dataset's floor. Read only retained attempts
+// without suppressing a still-visible event predating the first such attempt.
+func chainItemRowBounds(params ChainQueryParams, ingresses []chainIngressRef) (rowsFrom, rowsTo, summaryFrom *time.Time) {
+	var from *time.Time
 	if isChainRanking(params.SortBy) {
-		return chainCohortRowBounds(params)
+		from, rowsTo = chainScanBounds(params)
+	} else {
+		from, rowsTo = chainPageRowBounds(ingresses)
 	}
-	return chainPageRowBounds(ingresses)
+	return visibleWindowStart(from, params.requestFloor), rowsTo, visibleWindowStart(from, params.usageFloor)
 }

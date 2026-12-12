@@ -51,6 +51,16 @@ func resolveChainQueryBoundsFromActual(params ChainQueryParams, referenceNow tim
 }
 
 func resolveChainQueryBoundsFromActualWithCustomLimit(params ChainQueryParams, referenceNow time.Time, source RetentionFloorEpochSource, actual ActualCoverageProjection, maxCustomRange time.Duration) (ChainQueryParams, error) {
+	params.requestFloor = effectiveCoverageFloor(source)
+	if replay := params.Replay; replay != nil {
+		if source.SourceRevision != replay.RequestSourceRevision {
+			return ChainQueryParams{}, &HTTPError{StatusCode: 410, Code: "dataset_snapshot_revoked", Detail: "query_context snapshot has been revoked"}
+		}
+		// The sealed interval may be empty or longer than a custom range.
+		// Neither a new wall clock nor later appends can change it.
+		params.FromTime, params.ToTime = &replay.Requests.UsageFrom, &replay.Requests.UsageTo
+		return params, nil
+	}
 	// An exact ingress selector is already index-bounded. Without an explicit
 	// window, resolve it against the retained owner domain instead of silently
 	// applying the interactive 24-hour browse default.
@@ -78,25 +88,52 @@ func resolveChainQueryBoundsFromActualWithCustomLimit(params ChainQueryParams, r
 	return params, nil
 }
 
-// populateChainCoverage keeps the chain envelope on the same owner projections
-// as ordinary Requests and Observe. The JSON fields are intentionally raw so
-// the domain-specific coverage contracts can evolve without a second chain
-// policy or a browser-computed range. The request-domain owner reads are
-// passed in preloaded by the caller so no projection is read twice per page.
-func populateChainCoverage(ctx context.Context, exec queryExecutor, params ChainQueryParams, now time.Time, requestSource RetentionFloorEpochSource, requestActual ActualCoverageProjection, response *ChainResponse) error {
-	usageSource, err := LoadRetentionSourceProjection(ctx, exec, "usage_request_events", now)
+type chainUsageCoverage struct {
+	source RetentionFloorEpochSource
+	actual ActualCoverageProjection
+	bounds QueryBounds
+}
+
+// Resolve once before selecting the page. A usage event and its first
+// retained attempt can have different timestamps, so clipping both at the
+// request owner would hide the first qualifying ingress in a fresh window.
+func bindChainUsageCoverage(ctx context.Context, exec queryExecutor, params *ChainQueryParams, now time.Time, maxRange time.Duration) (chainUsageCoverage, error) {
+	source, err := loadReadableUsageSource(ctx, exec, now)
+	if err != nil {
+		return chainUsageCoverage{}, err
+	}
+	params.usageFloor = effectiveCoverageFloor(source)
+	actual, err := LoadActualCoverageProjection(ctx, exec, source)
+	if err != nil {
+		return chainUsageCoverage{}, err
+	}
+	bounds, err := chainCoverageBounds(*params, now, source, actual, "usage_request_events", maxRange)
+	if err != nil {
+		return chainUsageCoverage{}, err
+	}
+	if params.Replay == nil && params.FromTime != nil {
+		if frozen := params.usageWindow; frozen != nil {
+			if frozen.SourceRevision != source.SourceRevision {
+				return chainUsageCoverage{}, &HTTPError{StatusCode: 410, Code: "request_snapshot_stale", Detail: "The ingress-chain snapshot is stale; reload the first page."}
+			}
+			bindChainCoverageStart(&bounds, frozen.From.UTC())
+		} else {
+			params.usageWindow = &chainUsageWindow{From: bounds.UsageFrom, SourceRevision: source.SourceRevision}
+		}
+	}
+	return chainUsageCoverage{source: source, actual: actual, bounds: bounds}, nil
+}
+
+func populateChainCoverage(params ChainQueryParams, now time.Time, requestSource RetentionFloorEpochSource, requestActual ActualCoverageProjection, usage chainUsageCoverage, response *ChainResponse) error {
+	bounds, err := chainCoverageBounds(params, now, requestSource, requestActual, "request_logs", 30*24*time.Hour)
 	if err != nil {
 		return err
 	}
-	usageActual, err := LoadActualCoverageProjection(ctx, exec, usageSource)
+	requestCoverage, err := chainCoverageProjectionFromOwner(bounds, requestSource, requestActual, "request_logs")
 	if err != nil {
 		return err
 	}
-	requestCoverage, err := chainCoverageProjectionFromOwner(params, now, requestSource, requestActual, "request_logs")
-	if err != nil {
-		return err
-	}
-	usageCoverage, err := chainCoverageProjectionFromOwner(params, now, usageSource, usageActual, "usage_request_events")
+	usageCoverage, err := chainCoverageProjectionFromOwner(usage.bounds, usage.source, usage.actual, "usage_request_events")
 	if err != nil {
 		return err
 	}
@@ -107,22 +144,32 @@ func populateChainCoverage(ctx context.Context, exec queryExecutor, params Chain
 	return nil
 }
 
-func chainCoverageProjectionFromOwner(params ChainQueryParams, now time.Time, source RetentionFloorEpochSource, actual ActualCoverageProjection, domain string) (json.RawMessage, error) {
+func chainCoverageBounds(params ChainQueryParams, now time.Time, source RetentionFloorEpochSource, actual ActualCoverageProjection, domain string, maxRange time.Duration) (QueryBounds, error) {
+	if replay := params.Replay; replay != nil {
+		if domain == "usage_request_events" {
+			return replay.Usage, nil
+		}
+		return replay.Requests, nil
+	}
 	// Relative windows use the original page's reference instant on continuation.
 	if params.ToTime != nil {
 		now = params.ToTime.UTC()
 	}
 	preset, fromTime, toTime, err := normalizeActualCoveragePreset(params.CoveragePreset, params.CoverageRequestedFrom, params.CoverageRequestedTo, now)
 	if err != nil {
-		return nil, err
+		return QueryBounds{}, err
 	}
-	bounds, err := ResolveQueryBoundsFromActualCoverage(preset, fromTime, toTime, now, source, actual)
+	bounds, err := resolveQueryBoundsFromActualCoverageWithCustomLimit(preset, fromTime, toTime, now, source, actual, maxRange)
 	if err != nil {
-		return nil, err
+		return QueryBounds{}, err
 	}
 	if domain == "request_logs" && params.FromTime != nil && (params.ChainCursor != nil || params.RowCursor != nil) {
 		bindChainCoverageStart(&bounds, params.FromTime.UTC())
 	}
+	return bounds, nil
+}
+
+func chainCoverageProjectionFromOwner(bounds QueryBounds, source RetentionFloorEpochSource, actual ActualCoverageProjection, domain string) (json.RawMessage, error) {
 	requestedFrom := bounds.RequestedFrom
 	if requestedFrom == nil {
 		resolved := bounds.UsageFrom.UTC()

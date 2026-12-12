@@ -1,12 +1,32 @@
 package stats
 
 import (
-	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	statsdomain "github.com/coachpo/prism/backend/internal/domain/stats"
 )
+
+func parseRequestChainRead(r *http.Request, profileID int, token *statsdomain.QueryContextToken, now time.Time) (statsdomain.ChainQueryParams, error) {
+	params, err := parseChainQueryParams(r, profileID)
+	if err != nil {
+		return params, err
+	}
+	replay, err := parseRequestLogReplay(r, token)
+	if err != nil {
+		return params, err
+	}
+	params.CoverageReferenceNow = now
+	if replay != nil {
+		params.Replay = replay
+		params.CoveragePreset = replay.Requests.RequestedPreset
+		params.CoverageRequestedFrom, params.CoverageRequestedTo = replay.Requests.RequestedFrom, replay.Requests.RequestedTo
+		params.FromTime, params.ToTime = &replay.Requests.UsageFrom, &replay.Requests.UsageTo
+	}
+	return params, nil
+}
 
 // For ingress chains, row-scoped filters
 // select the ingress cohort server-side before pagination.
@@ -117,12 +137,11 @@ func parseChainQueryParams(r *http.Request, profileID int) (statsdomain.ChainQue
 	params.UnpricedReasons = repeatableQueryValues(r, "unpriced_reason")
 	params.StreamOutcomes = repeatableQueryValues(r, "stream_outcome")
 	params.StreamErrorKinds = repeatableQueryValues(r, "stream_error_kind")
-	if values := repeatableQueryValues(r, "final_stream_outcome"); len(values) > 0 {
-		params.StreamOutcomes = values
+	params.FinalStreamOutcomes, params.FinalStreamOutcomeIsNull, err = parseStreamOutcomeSelector(r, "final_stream_outcome")
+	if err != nil {
+		return statsdomain.ChainQueryParams{}, err
 	}
-	if values := repeatableQueryValues(r, "final_stream_error_kind"); len(values) > 0 {
-		params.StreamErrorKinds = values
-	}
+	_, params.FinalStreamErrorKinds, params.FinalStreamErrorKindIsNull = parseRepeatedStringOrNull(r, "final_stream_error_kind")
 	params.UpstreamStatusCodes, err = repeatableQueryInts(r, "upstream_status_code")
 	if err != nil {
 		return statsdomain.ChainQueryParams{}, err
@@ -169,8 +188,8 @@ func parseChainQueryParams(r *http.Request, profileID int) (statsdomain.ChainQue
 	params.ChainCursor = normalizedQueryString(r, "chain_cursor")
 	params.RowCursor = normalizedQueryString(r, "row_cursor")
 	if rawAnchor := strings.TrimSpace(r.URL.Query().Get("anchor_request_log_id")); rawAnchor != "" {
-		var anchor int64
-		if _, err := fmt.Sscanf(rawAnchor, "%d", &anchor); err != nil || anchor <= 0 {
+		anchor, err := strconv.ParseInt(rawAnchor, 10, 64)
+		if err != nil || anchor <= 0 || !requestLogIDPattern.MatchString(rawAnchor) {
 			return statsdomain.ChainQueryParams{}, &statsdomain.HTTPError{StatusCode: http.StatusBadRequest, Code: "anchor_invalid", Detail: "anchor_request_log_id must be a positive decimal string."}
 		}
 		params.AnchorRequestLogID = &anchor

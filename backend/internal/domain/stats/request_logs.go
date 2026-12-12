@@ -110,16 +110,10 @@ func ListRequestLogs(ctx context.Context, exec queryExecutor, params RequestLogL
 	if offset < 0 {
 		offset = 0
 	}
-	var coverage QueryCoverage
-	var err error
 	exactIngressUnbounded := requestLogExactIngressWithoutWindow(params)
-	if params.Coverage != nil {
-		coverage = *params.Coverage
-	} else {
-		coverage, err = resolveOrdinaryRequestLogCoverage(ctx, exec, params)
-		if err != nil {
-			return RequestLogListResponse{}, err
-		}
+	coverage, err := bindRequestLogCoverage(ctx, exec, &params, 30*24*time.Hour)
+	if err != nil {
+		return RequestLogListResponse{}, err
 	}
 	// The coverage owner is authoritative for the effective query interval.
 	// Keep the SQL predicate and the response projection on the same snapshot;
@@ -375,8 +369,8 @@ func buildRequestLogBrowseWhere(params RequestLogListParams) (string, []any) {
 		args = append(args, strings.TrimSpace(*params.PricingSelectionState))
 		clauses = append(clauses, fmt.Sprintf("pricing_selection_state = $%d", len(args)))
 	}
-	if params.FromTime != nil {
-		args = append(args, params.FromTime.UTC())
+	if from := visibleWindowStart(params.FromTime, params.requestFloor); from != nil {
+		args = append(args, from.UTC())
 		clauses = append(clauses, fmt.Sprintf("created_at >= $%d", len(args)))
 	}
 	if params.ToTime != nil {
@@ -404,7 +398,7 @@ func buildRequestLogBrowseWhere(params RequestLogListParams) (string, []any) {
 		args = append(args, *params.TerminalTargetID)
 		clauses = append(clauses, fmt.Sprintf("connection_id = $%d", len(args)))
 	}
-	if params.ProxyAPIKeyID != nil {
+	if params.ProxyAPIKeyID != nil && !params.hasIngressKeySelector() {
 		args = append(args, *params.ProxyAPIKeyID)
 		clauses = append(clauses, fmt.Sprintf("proxy_api_key_id_snapshot = $%d", len(args)))
 	}
@@ -415,8 +409,14 @@ func buildRequestLogBrowseWhere(params RequestLogListParams) (string, []any) {
 	return strings.Join(clauses, " AND "), args
 }
 
+// Ingress error links carry the usage event's key, including in their base
+// filters. Legacy attempts can have different or missing key snapshots.
+func (params RequestLogListParams) hasIngressKeySelector() bool {
+	return params.ProxyAPIKeyID != nil && params.Replay != nil && params.Replay.Scope == ScopeIngress
+}
+
 func hasFinalizedCohortSelectors(params RequestLogListParams) bool {
-	return params.IngressFinalResult != nil || params.ConfirmedFailover != nil ||
+	return params.hasIngressKeySelector() || params.IngressFinalResult != nil || params.ConfirmedFailover != nil ||
 		params.FinalResult != nil || len(params.FinalResults) > 0 || len(params.FinalOutcomeDetails) > 0 ||
 		len(params.FinalStatusCodes) > 0 || params.FinalStatusCodeIsNull ||
 		len(params.FinalStreamOutcomes) > 0 || params.FinalStreamOutcomeIsNull ||
@@ -496,15 +496,27 @@ const (
 	normalizedUsageTerminalTargetIDSQL      = "(CASE WHEN ue.connection_id > 0 THEN ue.connection_id END)"
 )
 
-// resolveOrdinaryRequestLogCoverage resolves Requests against the Requests
-// actual-coverage owner. Retention policy/floor rows only provide deletion
-// boundaries; they never provide an actual lower bound for `all` or a
-// complete claim for 7d/30d.
-func resolveOrdinaryRequestLogCoverage(ctx context.Context, exec queryExecutor, params RequestLogListParams) (QueryCoverage, error) {
-	return resolveOrdinaryRequestLogCoverageWithCustomLimit(ctx, exec, params, 30*24*time.Hour)
+func visibleWindowStart(from, floor *time.Time) *time.Time {
+	if floor != nil && (from == nil || from.Before(*floor)) {
+		return floor
+	}
+	return from
 }
 
-func resolveOrdinaryRequestLogCoverageWithCustomLimit(ctx context.Context, exec queryExecutor, params RequestLogListParams, maxCustomRange time.Duration) (QueryCoverage, error) {
+func loadReadableUsageSource(ctx context.Context, exec queryExecutor, now time.Time) (RetentionFloorEpochSource, error) {
+	source, err := LoadRetentionSourceProjection(ctx, exec, "usage_request_events", now)
+	if err != nil {
+		return RetentionFloorEpochSource{}, err
+	}
+	if source.PurgeState == "running" || source.PurgeState == "recovery_required" {
+		return RetentionFloorEpochSource{}, &HTTPError{StatusCode: 503, Code: "usage_purge_in_progress", Detail: "observability data is temporarily unavailable while retention cleanup is publishing"}
+	}
+	return source, nil
+}
+
+// Bind any final-event predicate to its own retention floor, without
+// clipping the independent window used to select retained request rows.
+func bindRequestLogCoverage(ctx context.Context, exec queryExecutor, params *RequestLogListParams, maxCustomRange time.Duration) (QueryCoverage, error) {
 	referenceNow := time.Now().UTC()
 	if !params.CoverageReferenceNow.IsZero() {
 		referenceNow = params.CoverageReferenceNow.UTC()
@@ -515,6 +527,28 @@ func resolveOrdinaryRequestLogCoverageWithCustomLimit(ctx context.Context, exec 
 	}
 	if source.PurgeState == "running" || source.PurgeState == "recovery_required" {
 		return QueryCoverage{}, &HTTPError{StatusCode: 503, Code: "request_log_purge_in_progress", Detail: "request logs are temporarily unavailable while retention cleanup is publishing"}
+	}
+	// Exact ingress lookups omit the browse window, not the retention floor.
+	params.requestFloor = effectiveCoverageFloor(source)
+	// Unsigned triage can join the usage owner without a query context.
+	if params.Replay == nil && hasFinalizedCohortSelectors(*params) {
+		usage, err := loadReadableUsageSource(ctx, exec, referenceNow)
+		if err != nil {
+			return QueryCoverage{}, err
+		}
+		params.usageFloor = effectiveCoverageFloor(usage)
+	}
+	if replay := params.Replay; replay != nil {
+		// Check the owner again inside the row-read transaction. An append does
+		// not revoke the signed evidence, but a retention publication does.
+		if source.SourceRevision != replay.RequestSourceRevision {
+			return QueryCoverage{}, &HTTPError{StatusCode: 410, Code: "dataset_snapshot_revoked", Detail: "query_context snapshot has been revoked"}
+		}
+		// A signed "all" may be longer than a custom browse range or empty.
+		// Its owner already resolved both bounds and any gaps at issuance.
+		return QueryCoverageFromActualBounds(replay.Requests, source, ActualCoverageProjection{
+			Freshness: replay.RequestFreshness,
+		}), nil
 	}
 	actual, err := LoadActualCoverageProjection(ctx, exec, source)
 	if err != nil {
@@ -546,7 +580,7 @@ func resolveOrdinaryRequestLogCoverageWithCustomLimit(ctx context.Context, exec 
 func requestLogExactIngressWithoutWindow(params RequestLogListParams) bool {
 	return params.IngressRequestID != nil && strings.TrimSpace(*params.IngressRequestID) != "" &&
 		strings.TrimSpace(params.CoveragePreset) == "" && params.CoverageRequestedFrom == nil && params.CoverageRequestedTo == nil &&
-		params.FromTime == nil && params.ToTime == nil && params.QueryContextFrom == nil && params.QueryContextTo == nil
+		params.FromTime == nil && params.ToTime == nil && params.Replay == nil
 }
 
 // buildFinalizedCohortExistsClause selects ingresses whose authoritative
@@ -559,6 +593,10 @@ func buildFinalizedCohortExistsClause(params RequestLogListParams, args *[]any) 
 		"ue.profile_id = request_logs.profile_id",
 		"ue.ingress_request_id = request_logs.ingress_request_id",
 	}
+	if params.hasIngressKeySelector() {
+		*args = append(*args, *params.ProxyAPIKeyID)
+		clauses = append(clauses, fmt.Sprintf("ue.proxy_api_key_id_snapshot = $%d", len(*args)))
+	}
 	if params.IngressFinalResult != nil && strings.TrimSpace(*params.IngressFinalResult) != "" {
 		*args = append(*args, strings.TrimSpace(*params.IngressFinalResult))
 		clauses = append(clauses, fmt.Sprintf("(%s) = $%d", finalizedUsageResultClassifierSQL, len(*args)))
@@ -567,13 +605,18 @@ func buildFinalizedCohortExistsClause(params RequestLogListParams, args *[]any) 
 		*args = append(*args, *params.ConfirmedFailover)
 		clauses = append(clauses, fmt.Sprintf("ue.failover_occurred = $%d", len(*args)))
 	}
-	if params.QueryContextFrom != nil {
-		*args = append(*args, params.QueryContextFrom.UTC())
+	if replay := params.Replay; replay != nil {
+		// Apply the same eligibility as LoadUsageErrors to the usage event,
+		// not the retained attempts: a winner can have earlier failed rows.
+		if replay.Scope == ScopeFinal {
+			clauses = append(clauses, "ue.resolved_target_model_id IS NOT NULL", "ue.final_attempt_number IS NOT NULL")
+		}
+		from := visibleWindowStart(&replay.Usage.UsageFrom, replay.Usage.UsageRetentionFrom)
+		*args = append(*args, *from, replay.Usage.UsageTo)
+		clauses = append(clauses, fmt.Sprintf("ue.created_at >= $%d AND ue.created_at < $%d", len(*args)-1, len(*args)))
+	} else if params.usageFloor != nil {
+		*args = append(*args, *params.usageFloor)
 		clauses = append(clauses, fmt.Sprintf("ue.created_at >= $%d", len(*args)))
-	}
-	if params.QueryContextTo != nil {
-		*args = append(*args, params.QueryContextTo.UTC())
-		clauses = append(clauses, fmt.Sprintf("ue.created_at < $%d", len(*args)))
 	}
 	if len(params.FinalModelIDs) > 0 || params.FinalModelIDIsNull {
 		appendStringSelector(&clauses, args, "ue.resolved_target_model_id", params.FinalModelIDs, params.FinalModelIDIsNull)

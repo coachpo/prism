@@ -197,66 +197,6 @@ func (s *Service) handleUsageSummary(w http.ResponseWriter, r *http.Request) {
 	responseutil.WriteJSON(w, http.StatusOK, response)
 }
 
-// resolveQueryContextFromRequest verifies the signed token and re-derives the
-// effective bounds from it (the token is the single time/consistency input).
-func (s *Service) resolveQueryContextFromRequest(r *http.Request) (statsdomain.QueryContextToken, statsdomain.QueryBounds, error) {
-	raw := strings.TrimSpace(r.URL.Query().Get("query_context"))
-	if raw == "" {
-		return statsdomain.QueryContextToken{}, statsdomain.QueryBounds{}, &statsdomain.HTTPError{StatusCode: 422, Detail: "query_context is required"}
-	}
-	token, err := statsdomain.VerifyQueryContext(raw, s.observabilitySigningKey(), s.nowUTC())
-	if err != nil {
-		return statsdomain.QueryContextToken{}, statsdomain.QueryBounds{}, err
-	}
-	if strings.TrimSpace(token.RetentionEpoch) == "" || len(token.Domains) == 0 {
-		return token, statsdomain.QueryBounds{}, &statsdomain.HTTPError{StatusCode: http.StatusUnprocessableEntity, Code: "invalid_query_context", Detail: "invalid query_context"}
-	}
-	currentSources, sourceErr := pgxutil.InReadOnlyTxValue(r.Context(), s.pool, "stats query-context protection", func(tx pgx.Tx) (map[string]statsdomain.RetentionFloorEpochSource, error) {
-		result := make(map[string]statsdomain.RetentionFloorEpochSource, len(token.Domains))
-		for _, domain := range []string{"request_logs", "usage_request_events", "loadbalance_events"} {
-			source, err := statsdomain.LoadRetentionSourceProjection(r.Context(), tx, domain, s.nowUTC())
-			if err != nil {
-				return nil, err
-			}
-			result[domain] = source
-		}
-		return result, nil
-	})
-	if sourceErr != nil {
-		return token, statsdomain.QueryBounds{}, sourceErr
-	}
-	for _, domain := range []string{"request_logs", "usage_request_events", "loadbalance_events"} {
-		source := currentSources[domain]
-		snapshot, ok := token.Domains[domain]
-		if !ok || snapshot.Domain != domain || snapshot.RetentionEpoch != source.RetentionEpoch || snapshot.SourceRevision != source.SourceRevision || snapshot.FenceGeneration != source.FenceGeneration {
-			return token, statsdomain.QueryBounds{}, &statsdomain.HTTPError{StatusCode: http.StatusGone, Code: "dataset_snapshot_revoked", Detail: "query_context snapshot has been revoked"}
-		}
-		if source.PurgeState == "running" || source.PurgeState == "recovery_required" {
-			return token, statsdomain.QueryBounds{}, &statsdomain.HTTPError{StatusCode: http.StatusServiceUnavailable, Code: domainPurgeInProgressCode(domain), Detail: "observability data is temporarily unavailable while retention cleanup is publishing"}
-		}
-	}
-	scope, err := statsdomain.NormalizeScope(token.Scope)
-	if err != nil {
-		return token, statsdomain.QueryBounds{}, &statsdomain.HTTPError{StatusCode: 422, Code: "invalid_query_context", Detail: "invalid query_context scope"}
-	}
-	token.Scope = scope
-	domain := "usage_request_events"
-	if scope == statsdomain.ScopeRouteAttempt {
-		domain = "request_logs"
-	}
-	bounds, err := statsdomain.QueryBoundsForDomain(token, domain)
-	if err != nil {
-		return token, statsdomain.QueryBounds{}, &statsdomain.HTTPError{StatusCode: 422, Code: "invalid_query_context", Detail: "invalid query_context"}
-	}
-	return token, bounds, nil
-}
-
-// observabilitySigningKey returns the domain-separated HMAC subkey used to
-// sign query contexts and cursors.
-func (s *Service) observabilitySigningKey() []byte {
-	return statsdomain.DeriveQuerySigningKey(s.secretEncryptionKey)
-}
-
 // handleUsageSeries returns the single main chart for a query context.
 func (s *Service) handleUsageSeries(w http.ResponseWriter, r *http.Request) {
 	if err := rejectQueryKeys(r, "query_context", "metric", "group_by", "interval", "series_limit"); err != nil {

@@ -65,6 +65,16 @@ type ChainQueryParams struct {
 	// CoverageReferenceNow keeps the preset, SQL bounds, and owner projection
 	// on the same server clock. Zero means use the domain wall clock.
 	CoverageReferenceNow time.Time
+	requestFloor         *time.Time
+	usageWindow          *chainUsageWindow
+	usageFloor           *time.Time
+	// Scope and both sealed windows participate in the cursor fingerprint.
+	// Omit the field for ordinary browsing so its cursor identity is stable.
+	Replay                     *RequestLogReplay `json:",omitempty"`
+	FinalStreamOutcomes        []string          `json:",omitempty"`
+	FinalStreamOutcomeIsNull   bool              `json:",omitempty"`
+	FinalStreamErrorKinds      []string          `json:",omitempty"`
+	FinalStreamErrorKindIsNull bool              `json:",omitempty"`
 }
 
 // ChainIngressItem is one outer-page item.
@@ -332,6 +342,7 @@ func ListIngressChains(ctx context.Context, exec queryExecutor, params ChainQuer
 		if err := applyChainCursorWindow(&params, rowCursor.WindowFrom, rowCursor.WindowTo); err != nil {
 			return ChainResponse{}, &HTTPError{StatusCode: 400, Code: "row_cursor_invalid", Detail: "Retained-row cursor window is invalid."}
 		}
+		params.usageWindow = rowCursor.UsageWindow
 	}
 	if params.ClientRuleID != nil {
 		rule, found, ruleErr := loadCompiledUserAgentRuleByID(ctx, exec, params.ProfileID, *params.ClientRuleID)
@@ -376,7 +387,13 @@ func ListIngressChains(ctx context.Context, exec queryExecutor, params ChainQuer
 			return ChainResponse{}, &HTTPError{StatusCode: 400, Code: "chain_cursor_invalid", Detail: "Ingress-chain cursor window is invalid."}
 		}
 		cursor = decoded
+		params.usageWindow = cursor.UsageWindow
 		hasCursor = true
+	}
+
+	usageCoverage, err := bindChainUsageCoverage(ctx, exec, &params, referenceNow, 30*24*time.Hour)
+	if err != nil {
+		return ChainResponse{}, err
 	}
 
 	// Build the ingest set from usage events with retained coverage.
@@ -419,6 +436,7 @@ func ListIngressChains(ctx context.Context, exec queryExecutor, params ChainQuer
 		rowScope := rowCursorPayload{
 			Version: 1, ProfileID: params.ProfileID, Limit: params.ChainRowLimit, CohortHash: rowHash,
 			RetentionEpoch: requestEpoch, RetentionGeneration: requestGeneration,
+			UsageWindow: params.usageWindow,
 		}
 		rowScope.WindowFrom, rowScope.WindowTo = chainCursorWindow(params)
 		var loaded []ChainIngressItem
@@ -472,6 +490,11 @@ func ListIngressChains(ctx context.Context, exec queryExecutor, params ChainQuer
 			RetentionEpoch: requestSource.RetentionEpoch, RetentionGeneration: requestSource.RetentionGeneration,
 			PurgeState: requestSource.PurgeState, SourceRevision: requestSource.SourceRevision,
 		}
+		if replay := params.Replay; replay != nil {
+			coverage.Complete = replay.Requests.Complete && replay.RequestFreshness == "fresh"
+			coverage.Gaps = append(coverage.Gaps, replay.Requests.Gaps...)
+			coverage.RetentionFromTime = replay.Requests.UsageRetentionFrom
+		}
 		response.DatasetCoverage = DatasetCoverage{RequestLogs: &coverage}
 	}
 	if hasMore && len(items) > 0 {
@@ -490,6 +513,7 @@ func ListIngressChains(ctx context.Context, exec queryExecutor, params ChainQuer
 			CohortHash:          cohortHash,
 			WindowFrom:          windowFrom,
 			WindowTo:            windowTo,
+			UsageWindow:         params.usageWindow,
 			RetentionEpoch:      requestEpoch,
 			RetentionGeneration: requestGeneration,
 		})
@@ -498,7 +522,7 @@ func ListIngressChains(ctx context.Context, exec queryExecutor, params ChainQuer
 		}
 		response.NextChainCursor = &encoded
 	}
-	if err := populateChainCoverage(ctx, exec, params, referenceNow, requestSource, requestActual, &response); err != nil {
+	if err := populateChainCoverage(params, referenceNow, requestSource, requestActual, usageCoverage, &response); err != nil {
 		return ChainResponse{}, err
 	}
 	// Metric ranking already scans the complete retained cohort. Its totals
@@ -537,10 +561,14 @@ func loadExactChainIngressItem(
 ) (ChainIngressItem, error) {
 	ids := []string{ingress.IngressRequestID}
 	// One chain, so the page span is this chain's own start plus the slack.
-	rowsFrom, rowsTo := chainItemRowBounds(params, []chainIngressRef{ingress})
-	summaries, err := loadFinalizedSummaries(ctx, exec, params.ProfileID, ids, rowsFrom, rowsTo)
-	if err != nil {
-		return ChainIngressItem{}, err
+	rowsFrom, rowsTo, summaryFrom := chainItemRowBounds(params, []chainIngressRef{ingress})
+	var summary *FinalizedSummary
+	if ingress.UsageEventID != 0 {
+		summaries, err := loadFinalizedSummaries(ctx, exec, params.ProfileID, ids, summaryFrom, rowsFrom, rowsTo)
+		if err != nil {
+			return ChainIngressItem{}, err
+		}
+		summary = summaries[ingress.IngressRequestID]
 	}
 	countsByIngress, err := loadRetainedRowCountsBatch(ctx, exec, params, ids, rowsFrom, rowsTo)
 	if err != nil {
@@ -551,7 +579,7 @@ func loadExactChainIngressItem(
 		return ChainIngressItem{}, err
 	}
 	counts := countsByIngress[ingress.IngressRequestID]
-	return assembleChainIngressItem(ingress, summaries[ingress.IngressRequestID], counts, page, rowScope)
+	return assembleChainIngressItem(ingress, summary, counts, page, rowScope)
 }
 
 // loadChainIngressItemsBatch loads a whole outer page with three batched
@@ -567,14 +595,20 @@ func loadChainIngressItemsBatch(
 	connectionCatalog map[int]connectionRecord,
 ) ([]ChainIngressItem, error) {
 	ids := make([]string, 0, len(ingresses))
+	finalizedIDs := make([]string, 0, len(ingresses))
 	for _, ingress := range ingresses {
 		ids = append(ids, ingress.IngressRequestID)
+		// A retained-only chain may still have an expired event on disk.
+		// The page's slack window must not bring that summary back.
+		if ingress.UsageEventID != 0 {
+			finalizedIDs = append(finalizedIDs, ingress.IngressRequestID)
+		}
 	}
 	// All three statements are bounded by the span this page actually covers
 	// instead of the whole retained history: the ingress IDs alone cannot
 	// prune partitions, and at retention scale planning dominates them.
-	rowsFrom, rowsTo := chainItemRowBounds(params, ingresses)
-	summaries, err := loadFinalizedSummaries(ctx, exec, params.ProfileID, ids, rowsFrom, rowsTo)
+	rowsFrom, rowsTo, summaryFrom := chainItemRowBounds(params, ingresses)
+	summaries, err := loadFinalizedSummaries(ctx, exec, params.ProfileID, finalizedIDs, summaryFrom, rowsFrom, rowsTo)
 	if err != nil {
 		return nil, err
 	}
@@ -696,50 +730,6 @@ func fillChainTotals(ctx context.Context, exec queryExecutor, params ChainQueryP
 	response.RetainedRequestLogRowTotal = requestLogRowTotal
 	response.LegacyUnknownRowTotal = legacyUnknownTotal
 	return nil
-}
-
-func buildChainCohortWhere(params ChainQueryParams, outerAlias string) (string, []any) {
-	clauses := []string{
-		outerAlias + ".profile_id = $1",
-		outerAlias + ".ingress_request_id IS NOT NULL",
-	}
-	args := []any{params.ProfileID}
-	// The scanned relation carries the window itself so the totals read only
-	// the partitions the window covers. Every cohort branch below expresses
-	// the window again through an EXISTS, which selects the chains; this
-	// bound decides which of their rows are in reach. See chainWindowSlack.
-	cohortFrom, cohortTo := chainCohortRowBounds(params)
-	clauses = append(clauses, chainRowBoundClauses(&args, outerAlias, cohortFrom, cohortTo)...)
-	if params.ProxyAPIKeyID != nil {
-		args = append(args, *params.ProxyAPIKeyID)
-		clauses = append(clauses, fmt.Sprintf("EXISTS (SELECT 1 FROM request_logs key_rows WHERE key_rows.profile_id = %s.profile_id AND key_rows.ingress_request_id = %s.ingress_request_id AND key_rows.proxy_api_key_id_snapshot = $%d)", outerAlias, outerAlias, len(args)))
-	}
-	if params.IngressRequestID != nil && strings.TrimSpace(*params.IngressRequestID) != "" {
-		args = append(args, strings.TrimSpace(*params.IngressRequestID))
-		clauses = append(clauses, fmt.Sprintf("%s.ingress_request_id = $%d", outerAlias, len(args)))
-	}
-	if params.Q != nil && strings.TrimSpace(*params.Q) != "" {
-		args = append(args, "%"+strings.TrimSpace(*params.Q)+"%")
-		clauses = append(clauses, fmt.Sprintf("%s.ingress_request_id ILIKE $%d", outerAlias, len(args)))
-	}
-	query := strings.Join(clauses, " AND ")
-	if hasChainRowFilter(params) {
-		query = appendChainRowCohortExists(query, &args, params, outerAlias)
-	} else if !usesFinalizedChainCohort(params) {
-		query = appendChainWindowCohortExists(query, &args, params, outerAlias)
-	}
-	if usesFinalizedChainCohort(params) {
-		query = appendChainFinalizedCohortExists(query, &args, params, outerAlias)
-	}
-	return query, args
-}
-
-func usesFinalizedChainCohort(params ChainQueryParams) bool {
-	return params.IngressFinalResult != nil || params.ConfirmedFailover != nil ||
-		params.PricingStatus != nil || len(params.UnpricedReasons) > 0 ||
-		params.ReportingCurrencyEpoch != nil ||
-		len(params.IngressFinalStatusCodes) > 0 || params.FinalTargetModelID != nil ||
-		params.CostSegmentKey != nil
 }
 
 func boolPtr(value bool) *bool { return &value }

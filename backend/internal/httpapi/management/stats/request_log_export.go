@@ -57,57 +57,22 @@ func (s *Service) handleExportRequestLogs(w http.ResponseWriter, r *http.Request
 		if view != "ingress_chains" && view != "attempts" {
 			return statsdomain.ExportResult{}, &statsdomain.HTTPError{StatusCode: http.StatusBadRequest, Detail: "view must be ingress_chains or attempts"}
 		}
-		var signedRequestBounds *statsdomain.QueryBounds
-		rawQueryContext := strings.TrimSpace(r.URL.Query().Get("query_context"))
-		if rawQueryContext != "" || requestLogHasSignedCohortSelector(r) {
-			if rawQueryContext == "" {
-				return statsdomain.ExportResult{}, &statsdomain.HTTPError{StatusCode: http.StatusUnprocessableEntity, Code: "query_context_required", Detail: "query_context is required with final filters"}
-			}
-			token, _, resolveErr := s.resolveQueryContextFromRequest(r)
-			if resolveErr != nil {
-				return statsdomain.ExportResult{}, resolveErr
-			}
-			if token.ProfileID != profile.ID {
-				return statsdomain.ExportResult{}, &statsdomain.HTTPError{StatusCode: http.StatusUnprocessableEntity, Code: "query_context_scope_mismatch", Detail: "query_context scope mismatch"}
-			}
-			requestBounds, boundsErr := statsdomain.QueryBoundsForDomain(token, "request_logs")
-			if boundsErr != nil {
-				return statsdomain.ExportResult{}, &statsdomain.HTTPError{StatusCode: http.StatusUnprocessableEntity, Code: "invalid_query_context", Detail: "invalid query_context"}
-			}
-			signedRequestBounds = &requestBounds
-		}
-		if view == "ingress_chains" {
-			chainParams, parseErr := parseChainQueryParams(r, profile.ID)
-			if parseErr != nil {
-				return statsdomain.ExportResult{}, parseErr
-			}
-			if signedRequestBounds != nil {
-				fromTime := signedRequestBounds.UsageFrom.UTC()
-				toTime := signedRequestBounds.UsageTo.UTC()
-				chainParams.CoveragePreset = "custom"
-				chainParams.CoverageRequestedFrom = &fromTime
-				chainParams.CoverageRequestedTo = &toTime
-				chainParams.FromTime = &fromTime
-				chainParams.ToTime = &toTime
-			}
-			chainParams.CoverageReferenceNow = s.nowUTC()
-			exportParams := statsdomain.ExportParams{ChainQueryParams: &chainParams, View: view}
-			return statsdomain.ExportCSV(r.Context(), tx, exportParams)
-		}
-		params, err := parseRequestLogListParams(r, profile.ID, s.observabilitySigningKey(), s.nowUTC())
+		now := s.nowUTC()
+		token, err := s.requestLogContext(r, tx, profile.ID, now)
 		if err != nil {
 			return statsdomain.ExportResult{}, err
 		}
-		// Signed final-result selectors bind the export to the same per-domain
-		// owner window as the JSON attempt list; browser bounds cannot widen it.
-		if signedRequestBounds != nil {
-			fromTime := signedRequestBounds.UsageFrom.UTC()
-			toTime := signedRequestBounds.UsageTo.UTC()
-			params.CoveragePreset = "custom"
-			params.CoverageRequestedFrom = &fromTime
-			params.CoverageRequestedTo = &toTime
-			params.FromTime = &fromTime
-			params.ToTime = &toTime
+		if view == "ingress_chains" {
+			chainParams, parseErr := parseRequestChainRead(r, profile.ID, token, now)
+			if parseErr != nil {
+				return statsdomain.ExportResult{}, parseErr
+			}
+			exportParams := statsdomain.ExportParams{ChainQueryParams: &chainParams, View: view}
+			return statsdomain.ExportCSV(r.Context(), tx, exportParams)
+		}
+		params, err := parseRequestLogListParams(r, profile.ID, token, now)
+		if err != nil {
+			return statsdomain.ExportResult{}, err
 		}
 		exportParams := statsdomain.ExportParams{RequestLogListParams: params, View: view}
 		return statsdomain.ExportCSV(r.Context(), tx, exportParams)

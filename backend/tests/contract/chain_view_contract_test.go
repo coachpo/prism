@@ -31,6 +31,17 @@ func TestChainViewRejectsOffsetPaginationAliases(t *testing.T) {
 	}
 }
 
+func TestChainViewRequiresDecimalAnchor(t *testing.T) {
+	h := newS15ContractHarness(t)
+	profile := modelLoadDefaultProfileID(t, h)
+	const query = "/api/stats/requests?view=ingress_chains&anchor_request_log_id="
+	for _, anchor := range []string{"42suffix", "1.5", "+42", "9223372036854775808", "0"} {
+		problem := s15GET[map[string]any](t, h, profile, query+url.QueryEscape(anchor), http.StatusBadRequest)
+		assertErrorCode(t, problem, "anchor_invalid")
+	}
+	s15GET[map[string]any](t, h, profile, query+"9007199254740993", http.StatusOK)
+}
+
 func TestChainViewOrdinarySetCoversRequestOnlyIngressesAndSkipsNullIngress(t *testing.T) {
 	harness := newS15ContractHarness(t)
 	profileID := modelLoadDefaultProfileID(t, harness)

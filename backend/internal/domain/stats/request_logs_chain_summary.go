@@ -22,10 +22,9 @@ func finalizedSummaryJoinSQL(retainedRowWindow string) string {
 			SELECT request_logs.id
 			FROM request_logs
 			WHERE request_logs.profile_id = ue.profile_id
+			  AND (ue.final_attempt_number IS NULL OR request_logs.attempt_number = ue.final_attempt_number)
 			  AND request_logs.ingress_request_id = ue.ingress_request_id` + retainedRowWindow + `
 			ORDER BY
-				(ue.final_attempt_number IS NOT NULL
-					AND request_logs.attempt_number = ue.final_attempt_number) DESC,
 				(request_logs.is_winner IS TRUE) DESC,
 				request_logs.created_at DESC,
 				request_logs.id DESC
@@ -260,16 +259,19 @@ func (scan *finalizedSummaryScan) assemble() *FinalizedSummary {
 // (DISTINCT ON ingress ORDER BY id DESC), matching the historical per-ingress
 // `ORDER BY id DESC LIMIT 1` lookup exactly. Ingresses without finalized
 // evidence are absent from the returned map.
-func loadFinalizedSummaries(ctx context.Context, exec queryExecutor, profileID int, ingressIDs []string, rowsFrom, rowsTo *time.Time) (map[string]*FinalizedSummary, error) {
+func loadFinalizedSummaries(ctx context.Context, exec queryExecutor, profileID int, ingressIDs []string, usageFrom, rowsFrom, rowsTo *time.Time) (map[string]*FinalizedSummary, error) {
 	summaries := make(map[string]*FinalizedSummary, len(ingressIDs))
 	if len(ingressIDs) == 0 {
 		return summaries, nil
 	}
 	queryArgs := []any{profileID, ingressIDs}
-	windows := chainRowBoundFragments(&queryArgs, rowsFrom, rowsTo, "ue", "request_logs")
+	// A kept rejection can predate the final event. Its link is governed
+	// by request retention alone; an expired known winner has no substitute.
+	usageWindow := chainRowBoundFragments(&queryArgs, usageFrom, rowsTo, "ue")[0]
+	requestWindow := chainRowBoundFragments(&queryArgs, rowsFrom, rowsTo, "request_logs")[0]
 	query := `SELECT DISTINCT ON (ue.ingress_request_id) ue.ingress_request_id,
-			` + finalizedSummarySelectList + finalizedSummaryJoinSQL(windows[1]) + `
-		WHERE ue.profile_id = $1 AND ue.ingress_request_id = ANY($2)` + windows[0] + `
+			` + finalizedSummarySelectList + finalizedSummaryJoinSQL(requestWindow) + `
+		WHERE ue.profile_id = $1 AND ue.ingress_request_id = ANY($2)` + usageWindow + `
 		ORDER BY ue.ingress_request_id ASC, ue.id DESC`
 	rows, err := exec.Query(ctx, query, queryArgs...)
 	if err != nil {

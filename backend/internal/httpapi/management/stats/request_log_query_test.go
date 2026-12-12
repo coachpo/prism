@@ -2,6 +2,7 @@ package stats
 
 import (
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"reflect"
@@ -15,12 +16,18 @@ func signedRequestLogQueryContext(t *testing.T, profileID int, key []byte, now t
 	t.Helper()
 	token := statsdomain.QueryContextToken{
 		SchemaVersion:   1,
+		RetentionEpoch:  "1",
 		Scope:           statsdomain.ScopeRouteAttempt,
 		ProfileID:       profileID,
 		RequestedPreset: "24h",
 		UsageFrom:       from.Add(-30 * 24 * time.Hour).Format(time.RFC3339Nano),
 		UsageTo:         to.Add(-30 * 24 * time.Hour).Format(time.RFC3339Nano),
 		Domains: map[string]statsdomain.QueryContextDomainSnapshot{
+			"usage_request_events": {
+				Domain:   "usage_request_events",
+				FromTime: from.Add(-time.Hour),
+				ToTime:   to,
+			},
 			"request_logs": {
 				Domain:   "request_logs",
 				FromTime: from,
@@ -35,6 +42,14 @@ func signedRequestLogQueryContext(t *testing.T, profileID int, key []byte, now t
 		t.Fatal(err)
 	}
 	return signed
+}
+
+func parseRequestLogTestQuery(r *http.Request, key []byte, now time.Time) (statsdomain.RequestLogListParams, error) {
+	token, err := requestLogQueryToken(r, 1, key, now)
+	if err != nil {
+		return statsdomain.RequestLogListParams{}, err
+	}
+	return parseRequestLogListParams(r, 1, token, now)
 }
 
 func TestParseRequestLogListParamsSupportsRepeatedCommaAndNullSelectors(t *testing.T) {
@@ -70,7 +85,7 @@ func TestParseRequestLogListParamsSupportsRepeatedCommaAndNullSelectors(t *testi
 	query.Set("attempt_result", "http_error,transport_error,__null__")
 
 	request := httptest.NewRequest("GET", "/api/stats/requests?"+query.Encode(), nil)
-	params, err := parseRequestLogListParams(request, 1, key, now)
+	params, err := parseRequestLogTestQuery(request, key, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +140,7 @@ func TestParseRequestLogListParamsSupportsRepeatedCommaAndNullSelectors(t *testi
 
 func TestParseRequestLogListParamsRequiresContextForAttemptSelectors(t *testing.T) {
 	request := httptest.NewRequest("GET", "/api/stats/requests?view=attempts&attempt_trigger=failover", nil)
-	_, err := parseRequestLogListParams(request, 1, []byte("key"), time.Now().UTC())
+	_, err := parseRequestLogTestQuery(request, []byte("key"), time.Now().UTC())
 	var httpErr *statsdomain.HTTPError
 	if !errors.As(err, &httpErr) || httpErr.StatusCode != 422 || httpErr.Code != "query_context_required" {
 		t.Fatalf("error = %#v", err)
@@ -143,7 +158,7 @@ func TestParseRequestLogListParamsBindsContextWithoutSelectors(t *testing.T) {
 		"to_time":       {"2020-01-02T00:00:00Z"},
 	}
 	request := httptest.NewRequest("GET", "/api/stats/requests?"+query.Encode(), nil)
-	params, err := parseRequestLogListParams(request, 1, key, now)
+	params, err := parseRequestLogTestQuery(request, key, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +173,7 @@ func TestParseRequestLogListParamsRejectsInvalidListMember(t *testing.T) {
 	context := signedRequestLogQueryContext(t, 1, key, now, now.Add(-time.Hour), now)
 	query := url.Values{"query_context": {context}, "attempt_result": {"http_error,not-a-result"}}
 	request := httptest.NewRequest("GET", "/api/stats/requests?"+query.Encode(), nil)
-	_, err := parseRequestLogListParams(request, 1, key, now)
+	_, err := parseRequestLogTestQuery(request, key, now)
 	var httpErr *statsdomain.HTTPError
 	if !errors.As(err, &httpErr) || httpErr.StatusCode != 422 {
 		t.Fatalf("error = %#v", err)
@@ -192,7 +207,7 @@ func TestParseFinalizedCohortExclusionRejectsMalformedOrUnboundedSelectors(t *te
 		"stream_error_kind",
 	} {
 		request := httptest.NewRequest("GET", "/api/stats/requests?view=attempts&query_context="+url.QueryEscape(context)+"&final_exclude="+url.QueryEscape(raw), nil)
-		_, err := parseRequestLogListParams(request, 1, key, now)
+		_, err := parseRequestLogTestQuery(request, key, now)
 		var httpErr *statsdomain.HTTPError
 		if !errors.As(err, &httpErr) || httpErr.StatusCode != 422 {
 			t.Fatalf("final_exclude=%q error = %#v", raw, err)
@@ -205,7 +220,7 @@ func TestTriageSelectorsRemainUnsigned(t *testing.T) {
 	if requestLogHasSignedCohortSelector(request) {
 		t.Fatal("ordinary triage selectors unexpectedly require query_context")
 	}
-	params, err := parseRequestLogListParams(request, 1, []byte("key"), time.Now().UTC())
+	params, err := parseRequestLogTestQuery(request, []byte("key"), time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
 	}
