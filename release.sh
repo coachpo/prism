@@ -30,7 +30,7 @@ Behavior:
   5. Commit, tag, and push one root-repo release.
 
 Dry-run notes:
-  - previews the monorepo release flow without changing files
+  - still checks the target tag on origin and may use Git credentials
   - skips clean/main/current-origin guards so the flow can be inspected from feature branches
 EOF
 }
