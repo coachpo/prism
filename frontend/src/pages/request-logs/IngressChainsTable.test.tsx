@@ -217,7 +217,7 @@ function renderTable(chains: ChainIngressItem[]) {
       onLoadMoreRows={() => {}}
       onSelectRow={() => {}}
       loading={false}
-      retentionClipped={false}
+      coverageIncomplete={false}
       visibleColumns={[
         "time",
         "result",
@@ -239,6 +239,13 @@ function renderTable(chains: ChainIngressItem[]) {
 }
 
 describe("IngressChainsTable route attribution", () => {
+  it("does not attribute missing attempts to retention from counts alone", async () => {
+    renderTable([{ ...chain, expected_attempt_count: 3, chain_complete: false }]);
+    const summary = await screen.findByTestId("chain-summary-ingress-abc");
+    expect(summary).toHaveTextContent("部分处理记录缺失");
+    expect(summary).not.toHaveTextContent(/超出保留期|已删除历史/);
+  });
+
   it("separates final model from the actual outlet and explains both attempts", async () => {
     const user = userEvent.setup();
     renderTable([chain]);

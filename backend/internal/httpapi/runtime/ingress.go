@@ -184,7 +184,7 @@ func canStreamIncomingRequestBody(plan requestPlan, operation RuntimeOperation) 
 // Streaming-first keeps downstream response passthrough as the default while
 // buffering request bodies only for the cases that still need replayable or
 // rewritable bytes: body-based model extraction, model rewrite safety, or any
-// multi-connection plan that may fail over or hedge.
+// multi-connection plan that may fail over or reroute.
 func (s *Service) handlePlannedProxy(w http.ResponseWriter, r *http.Request, plan requestPlan, bodySource *runtimeRequestBodySource) {
 	startedAt := s.nowUTC()
 	execution, err := s.executeRequest(r.Context(), r.Method, plan, r.URL.RawQuery, bodySource)

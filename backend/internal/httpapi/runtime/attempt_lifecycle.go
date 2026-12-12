@@ -11,7 +11,6 @@ import (
 const (
 	attemptTriggerInitial         = "initial"
 	attemptTriggerRetrySameTarget = "retry_same_target"
-	attemptTriggerHedge           = "hedge"
 	attemptTriggerFailover        = "failover"
 	attemptTriggerReroute         = "reroute"
 
@@ -40,7 +39,7 @@ type runtimeAttemptLifecycle struct {
 // for new upstream rows.
 func validateAttemptTrigger(trigger string) bool {
 	switch trigger {
-	case attemptTriggerInitial, attemptTriggerRetrySameTarget, attemptTriggerHedge, attemptTriggerFailover, attemptTriggerReroute:
+	case attemptTriggerInitial, attemptTriggerRetrySameTarget, attemptTriggerFailover, attemptTriggerReroute:
 		return true
 	default:
 		return false

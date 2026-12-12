@@ -89,7 +89,7 @@ func buildRuntimeRequestLogRow(plan requestPlan, request *http.Request, telemetr
 // applyRuntimeRequestRowFailureFields derives the scoped failure projection
 // for one upstream row (Requests SPEC §3.2-§3.4/§4.2/§4.5). Success rows keep
 // failure fields empty; transport rows keep upstream status null; cancelled
-// Hedge losers carry a typed neutral cancellation without failure detail.
+// attempts carry a typed neutral cancellation without failure detail.
 // Every new failed row is ineligible for pricing (Pricing SPEC §3.4: non-2xx
 // is never priced/unpriced).
 func applyRuntimeRequestRowFailureFields(requestLog *requestLogInsert, telemetry runtimeTelemetryEnvelopeContext, attempt runtimeTelemetryAttemptContext) {
@@ -98,8 +98,6 @@ func applyRuntimeRequestRowFailureFields(requestLog *requestLogInsert, telemetry
 	requestLog.PricingEvidenceTrust = runtimePricingEvidenceTrust
 	switch {
 	case attemptFacts.AttemptResult == attemptResultCancelled:
-		// Expected Hedge-loser arbitration: typed neutral cancellation, no
-		// failure detail, no HTTP status.
 		requestLog.AttemptResult = stringPtr(attemptResultCancelled)
 		requestLog.UpstreamStatusCode = nil
 		return

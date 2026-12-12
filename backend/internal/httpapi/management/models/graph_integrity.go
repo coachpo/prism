@@ -175,6 +175,52 @@ func ensureOpenAIAcceptedFormatChangeAllowed(ctx context.Context, exec queryExec
 	return nil
 }
 
+// An image change alters the requirement on outgoing targets and the
+// capability offered to incoming models. Check both directions even when
+// the first one conflicts: a switch from generation to editing can break both.
+func ensureOpenAIImageOperationsChangeAllowed(ctx context.Context, exec queryExecutor, next modelRecord, targets []accessTargetRecord) error {
+	referrers, err := listAccessTargetReferrers(ctx, exec, next.ProfileID, next.ID, nil)
+	if err != nil {
+		return err
+	}
+	incoming := []string{}
+	outgoing := []string{}
+	type terminalConflict struct {
+		ID           int    `json:"id"`
+		EndpointName string `json:"endpoint_name"`
+		Position     int    `json:"position"`
+	}
+	terminals := []terminalConflict{}
+	for _, parent := range referrers {
+		if modelrouting.OpenAIImageCapabilityUncovered(parent.OpenAIImageOperations, next.OpenAIImageOperations) {
+			incoming = append(incoming, parent.ModelID)
+		}
+	}
+	for _, target := range targets {
+		if model := target.TargetModel; model != nil && modelrouting.OpenAIImageCapabilityUncovered(next.OpenAIImageOperations, model.OpenAIImageOperations) {
+			outgoing = append(outgoing, model.ModelID)
+		}
+		if conn := target.Connection; conn != nil && modelrouting.OpenAIImageCapabilityUncovered(next.OpenAIImageOperations, conn.OpenAIImageCapability) {
+			terminals = append(terminals, terminalConflict{ID: conn.ID, EndpointName: conn.Endpoint.Name, Position: target.Position})
+		}
+	}
+	if len(incoming)+len(outgoing)+len(terminals) == 0 {
+		return nil
+	}
+	return &domainError{
+		StatusCode: http.StatusConflict,
+		Detail:     "Cannot change openai_image_operations: existing targets would leave image operations uncovered",
+		Fields: map[string]any{
+			"code": "openai_image_operations_conflict",
+			"details": map[string]any{
+				"referring_model_ids": incoming,
+				"target_model_ids":    outgoing,
+				"terminal_targets":    terminals,
+			},
+		},
+	}
+}
+
 func modelTargetIDsFromResolved(targets []resolvedAccessTarget) []int {
 	seen := map[int]struct{}{}
 	items := make([]int, 0)

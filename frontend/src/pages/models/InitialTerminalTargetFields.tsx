@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { InlineEndpointNameField } from "@/features/endpoints/InlineEndpointNameField";
 import {
   Field,
   FieldDescription,
@@ -84,19 +85,13 @@ export function InitialTerminalTargetFields({
       </div>
       {inlineEndpoint ? (
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          <Field className="gap-1.5">
-            <FieldLabel htmlFor="create-target-inline-name">
-              {copy.endpointNameLabel}
-            </FieldLabel>
-            <Input
-              id="create-target-inline-name"
-              value={inlineName}
-              aria-required="true"
-              aria-invalid={invalidField === "create-target-inline-name"}
-              onChange={(event) => setInlineName(event.target.value)}
-            />
-            {invalidField === "create-target-inline-name" ? <FieldError>{fieldError}</FieldError> : null}
-          </Field>
+          <InlineEndpointNameField
+            id="create-target-inline-name"
+            label={copy.endpointNameLabel}
+            value={inlineName}
+            error={invalidField === "create-target-inline-name" ? fieldError : null}
+            onChange={setInlineName}
+          />
           <Field className="gap-1.5">
             <FieldLabel htmlFor="create-target-inline-url">
               {copy.endpointBaseUrlLabel}

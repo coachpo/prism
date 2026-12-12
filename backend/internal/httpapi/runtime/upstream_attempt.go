@@ -29,7 +29,6 @@ type executionOutcome struct {
 	RetryDecision             gatewayrouting.RetryDecision
 	FailoverEligible          bool
 	RerouteEligible           bool
-	Definitive                bool
 	SuppressTransportFeedback bool
 	FatalError                error
 }
@@ -144,26 +143,19 @@ func (s *Service) executeSingleAttempt(ctx context.Context, method string, plan 
 			outcome.Attempt.ResponseHeaders = response.Header.Clone()
 			outcome.Attempt.ResponseHeadersReceived = true
 		}
-		if s.isHedgeLoserCancellation(ctx, requestErr) {
-			outcome.Attempt.StatusCode = hedgeCanceledAttemptStatusCode
-			outcome.Attempt.AttemptResult = attemptResultCancelled
-			outcome.SuppressTransportFeedback = true
-		}
 	}
 	retryPolicy := gatewayrouting.RetryPolicy{FailoverStatusCodes: terminalAttempt.Strategy.FailoverStatusCodes(), RerouteStatusCodes: terminalAttempt.Strategy.RerouteStatusCodes}
 	if requestErr != nil {
 		requestContextErr := ctx.Err()
 		outcome.RetryDecision = retryPolicy.ClassifyTransportError(requestContextErr, requestErr)
 		outcome.FailoverEligible = outcome.RetryDecision.Retryable
-		outcome.Definitive = !outcome.FailoverEligible
 		if requestContextErr != nil {
 			outcome.SuppressTransportFeedback = true
-			if launched && outcome.Attempt.AttemptResult == "" {
-				outcome.Attempt.StatusCode = hedgeCanceledAttemptStatusCode
+			if launched {
+				outcome.Attempt.StatusCode = canceledAttemptStatusCode
 				outcome.Attempt.AttemptResult = attemptResultCancelled
 			}
-		}
-		if launched && outcome.Attempt.AttemptResult == "" {
+		} else if launched {
 			// Bounded, safe transport diagnostic formed at the failure site.
 			diagnostic := safeTransportDiagnostic(requestErr)
 			outcome.Attempt.Diagnostics = &diagnostic
@@ -174,7 +166,6 @@ func (s *Service) executeSingleAttempt(ctx context.Context, method string, plan 
 	outcome.RetryDecision = retryPolicy.ClassifyHTTPStatus(response.StatusCode)
 	outcome.FailoverEligible = outcome.RetryDecision.Retryable
 	outcome.RerouteEligible = outcome.RetryDecision.Reroutable
-	outcome.Definitive = !outcome.FailoverEligible && !outcome.RerouteEligible
 	if launched && (outcome.FailoverEligible || outcome.RerouteEligible) {
 		outcome.Attempt.AttemptResult = attemptResultHTTPError
 	}

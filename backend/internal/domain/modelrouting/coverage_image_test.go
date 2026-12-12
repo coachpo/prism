@@ -182,22 +182,22 @@ func TestOpenAIImageRelationGateIgnoresModelsWithoutImages(t *testing.T) {
 	both := providerauth.OpenAIImageCapabilityGenerationsAndEdits
 	generations := providerauth.OpenAIImageCapabilityGenerations
 
-	if openAIImageCapabilityUncovered(nil, nil) {
+	if OpenAIImageCapabilityUncovered(nil, nil) {
 		t.Fatal("expected a source without images to impose no image requirement")
 	}
-	if openAIImageCapabilityUncovered(nil, &generations) {
+	if OpenAIImageCapabilityUncovered(nil, &generations) {
 		t.Fatal("expected a target that serves images anyway to stay valid")
 	}
-	if openAIImageCapabilityUncovered(stringPointer(""), &generations) {
+	if OpenAIImageCapabilityUncovered(stringPointer(""), &generations) {
 		t.Fatal("expected an empty source image dimension to impose no requirement")
 	}
-	if openAIImageCapabilityUncovered(&generations, &both) {
+	if OpenAIImageCapabilityUncovered(&generations, &both) {
 		t.Fatal("expected a wider target to cover a narrower source")
 	}
-	if !openAIImageCapabilityUncovered(&both, &generations) {
+	if !OpenAIImageCapabilityUncovered(&both, &generations) {
 		t.Fatal("expected a narrower target to leave edits uncovered")
 	}
-	if !openAIImageCapabilityUncovered(&generations, nil) {
+	if !OpenAIImageCapabilityUncovered(&generations, nil) {
 		t.Fatal("expected a target without an image dimension to leave images uncovered")
 	}
 }

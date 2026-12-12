@@ -55,14 +55,14 @@ The only prebuilt app image is `ghcr.io/coachpo/prism`, published for `linux/arm
 
 ### Local development
 
-Run from the repository root with Go 1.26.12 or newer and Docker with Compose. Full mode also requires Node.js 24 or newer and pnpm 10.30.1. Backend and frontend live in this monorepo under `backend/` and `frontend/`.
+Run from the repository root with Go 1.26.12 or newer and Docker with Compose. Full mode also requires Node.js 24 or newer and either pnpm 10.30.1 or Corepack. Without a `pnpm` command, the launcher uses `corepack pnpm` in `frontend/` to honor the version pinned in `package.json`.
 
 ```bash
 ./start.sh full      # backend + frontend dev server + PostgreSQL
 ./start.sh headless  # backend + PostgreSQL only
 ```
 
-The launcher serves the frontend on port `5173`, runs PostgreSQL on `15432`, and defaults the backend to `8000`. It reads the root `.env`, preserves the selected bootstrap file, and uses its configured backend port. Full mode keeps browser requests same-origin through Vite. See [CONTRIBUTING.md](CONTRIBUTING.md) for source-tree workflows.
+The launcher serves the frontend on port `5173`, runs PostgreSQL on `15432` by default, and uses the bootstrap backend port (default `8000`). Full mode keeps browser requests same-origin through Vite. Choose separate ports for the services you start. Set `PRISM_DATABASE_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` or `PRISM_CONFIG_PATH=~/prism/config.json` in the root `.env` or the shell before first start. Shell values take precedence. An existing bootstrap must match the [local database settings](docs/operations.md#local-tooling-and-build-workflow).
 
 ## Configuration
 

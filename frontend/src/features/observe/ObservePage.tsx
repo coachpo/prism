@@ -44,6 +44,7 @@ import { WindowKpiGrid } from "@/features/observe/WindowKpiGrid";
 import { SetupCard } from "@/features/observe/SetupCard";
 import { useSetupCoordinator } from "@/features/observe/useSetupCoordinator";
 import { useLocale } from "@/i18n/useLocale";
+import { coverageNotice } from "@/shared/coverageNotice";
 import {
   OperatorCallout,
   OperatorPageHeader,
@@ -190,6 +191,7 @@ function ObservePageContent() {
   );
 
   const fragments = useObserveFragments(preset);
+  const usageNotice = coverageNotice(fragments.queryContext.data?.usage_coverage, messages.honesty);
   const analysisContext = useObserveAnalysisContext(preset, scope);
   const setup = useSetupCoordinator();
   const chartState = useMemo(
@@ -300,12 +302,12 @@ function ObservePageContent() {
 
       <ObserveControlBar preset={preset} onPresetChange={setPreset} />
 
-      {view !== "trend" && fragments.queryContext.data?.usage_coverage.complete === false ? (
+      {view !== "trend" && usageNotice ? (
         <OperatorCallout
           intent="warning"
           title={messages.observe.retentionCoverageTitle}
         >
-          <p>{messages.observe.retentionCoverageDescription}</p>
+          <p>{messages.observe.retentionCoverageDescription(usageNotice.reason)}</p>
           <Link
             className="mt-2 inline-flex text-sm font-medium text-primary underline-offset-4 hover:underline"
             to="/system/settings?scope=instance&section=retention"

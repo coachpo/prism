@@ -1,6 +1,7 @@
 import { useTimezone } from "@/hooks/useTimezone";
 import { useLocale } from "@/i18n/useLocale";
 import { formatTimezoneOffset } from "@/lib/timezone";
+import { coverageNotice } from "@/shared/coverageNotice";
 import {
   OperatorClippedBadge,
   OperatorFreshnessBar,
@@ -38,10 +39,7 @@ export function RequestLogAuditWindowBar({
   const { format, timezone } = useTimezone();
   const copy = messages.requestLogs;
   const window = deriveRequestLogAuditWindow(requestCreatedAt);
-  const retentionClipped = coverage
-    ? coverage.gaps.length > 0 ||
-      coverage.effective_from_time > coverage.requested_from_time
-    : false;
+  const notice = coverageNotice(coverage, messages.honesty);
 
   return (
     <OperatorFreshnessBar
@@ -84,24 +82,7 @@ export function RequestLogAuditWindowBar({
           copy.auditWindowUnavailable
         )
       }
-      badges={
-        <>
-          {retentionClipped ? (
-            <OperatorClippedBadge
-              data-testid="audit-coverage-retention-badge"
-              label={messages.honesty.outsideRetention}
-              reason={messages.honesty.outsideRetentionReason}
-            />
-          ) : null}
-          {coverage?.complete === false ? (
-            <OperatorClippedBadge
-              data-testid="audit-coverage-incomplete-badge"
-              label={messages.honesty.coverageIncomplete}
-              reason={messages.honesty.coverageIncompleteReason}
-            />
-          ) : null}
-        </>
-      }
+      badges={notice && <OperatorClippedBadge {...notice} />}
     />
   );
 }

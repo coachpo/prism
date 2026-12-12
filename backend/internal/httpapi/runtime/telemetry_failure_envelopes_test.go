@@ -143,71 +143,64 @@ func TestRuntimeZeroLaunchFailureTelemetryKeepsActualIdentityNull(t *testing.T) 
 	})
 }
 
-func TestRuntimeNormalFailoverAndHedgeTelemetryUseWinnerActualIdentity(t *testing.T) {
-	for _, secondTrigger := range []string{attemptTriggerFailover, attemptTriggerHedge} {
-		t.Run(secondTrigger, func(t *testing.T) {
-			completedAt := time.Date(2026, time.August, 27, 14, 0, 0, 0, time.UTC)
-			service := &Service{now: func() time.Time { return completedAt }}
-			startedAt := completedAt.Add(-time.Second)
-			request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
-			selectedID := 404
-			plan := c1TelemetryPlan("entry-a", selectedID)
-			attempts := []executionAttempt{
-				c1HTTPFailureAttempt(1, attemptTriggerInitial, "target-b", selectedID, 41, http.StatusServiceUnavailable, completedAt.Add(-700*time.Millisecond)),
-				c1SuccessfulAttempt(2, secondTrigger, "target-c", 505, 52, completedAt),
-			}
-			resolvedTarget := "target-c"
-			response := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header)}
-			responseCompletedAt := completedAt
-			resultConnection := attempts[1].Connection
-			resultConnection.UpstreamModelID = stringPtr("must-not-use-result-connection")
-			envelope := service.buildRuntimeTelemetryEnvelope(plan, executionResult{
-				Response:              response,
-				Connection:            resultConnection,
-				ResolvedTargetModelID: &resolvedTarget,
-				AttemptCount:          2,
-				Attempts:              attempts,
-				WinnerOrdinal:         2,
-			}, request, startedAt, runtimeResponseCapture{
-				CompletedAt:   &responseCompletedAt,
-				StreamOutcome: runtimeStreamOutcomeNotStreaming,
-			})
+func TestRuntimeFailoverTelemetryUsesWinnerActualIdentity(t *testing.T) {
+	completedAt := time.Date(2026, time.August, 27, 14, 0, 0, 0, time.UTC)
+	service := &Service{now: func() time.Time { return completedAt }}
+	startedAt := completedAt.Add(-time.Second)
+	request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	selectedID := 404
+	plan := c1TelemetryPlan("entry-a", selectedID)
+	attempts := []executionAttempt{
+		c1HTTPFailureAttempt(1, attemptTriggerInitial, "target-b", selectedID, 41, http.StatusServiceUnavailable, completedAt.Add(-700*time.Millisecond)),
+		c1SuccessfulAttempt(2, attemptTriggerFailover, "target-c", 505, 52, completedAt),
+	}
+	resolvedTarget := "target-c"
+	response := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header)}
+	responseCompletedAt := completedAt
+	resultConnection := attempts[1].Connection
+	resultConnection.UpstreamModelID = stringPtr("must-not-use-result-connection")
+	envelope := service.buildRuntimeTelemetryEnvelope(plan, executionResult{
+		Response:              response,
+		Connection:            resultConnection,
+		ResolvedTargetModelID: &resolvedTarget,
+		AttemptCount:          2,
+		Attempts:              attempts,
+		WinnerOrdinal:         2,
+	}, request, startedAt, runtimeResponseCapture{
+		CompletedAt:   &responseCompletedAt,
+		StreamOutcome: runtimeStreamOutcomeNotStreaming,
+	})
 
-			if len(envelope.RequestLogs) != 2 {
-				t.Fatalf("expected two attempt rows, got %d", len(envelope.RequestLogs))
-			}
-			assertC1AttemptIdentity(t, envelope.RequestLogs[0], "target-b", selectedID, 41, selectedID)
-			assertC1AttemptIdentity(t, envelope.RequestLogs[1], "target-c", 505, 52, selectedID)
-			if envelope.RequestLogs[0].IsWinner == nil || *envelope.RequestLogs[0].IsWinner {
-				t.Fatalf("first attempt must be loser, got %+v", envelope.RequestLogs[0].IsWinner)
-			}
-			if envelope.RequestLogs[1].IsWinner == nil || !*envelope.RequestLogs[1].IsWinner {
-				t.Fatalf("second attempt must be winner, got %+v", envelope.RequestLogs[1].IsWinner)
-			}
+	if len(envelope.RequestLogs) != 2 {
+		t.Fatalf("expected two attempt rows, got %d", len(envelope.RequestLogs))
+	}
+	assertC1AttemptIdentity(t, envelope.RequestLogs[0], "target-b", selectedID, 41, selectedID)
+	assertC1AttemptIdentity(t, envelope.RequestLogs[1], "target-c", 505, 52, selectedID)
+	if envelope.RequestLogs[0].IsWinner == nil || *envelope.RequestLogs[0].IsWinner {
+		t.Fatalf("first attempt must be loser, got %+v", envelope.RequestLogs[0].IsWinner)
+	}
+	if envelope.RequestLogs[1].IsWinner == nil || !*envelope.RequestLogs[1].IsWinner {
+		t.Fatalf("second attempt must be winner, got %+v", envelope.RequestLogs[1].IsWinner)
+	}
 
-			usage := envelope.UsageEvent
-			if usage.ModelID != "entry-a" || usage.ResolvedTargetModelID == nil || *usage.ResolvedTargetModelID != "target-c" {
-				t.Fatalf("expected entry-a -> winner target-c, got requested=%q resolved=%+v", usage.ModelID, usage.ResolvedTargetModelID)
-			}
-			if usage.UpstreamModelID == nil || *usage.UpstreamModelID != "upstream-target-c" {
-				t.Fatalf("expected winner upstream snapshot, got %+v", usage.UpstreamModelID)
-			}
-			if usage.ConnectionID == nil || *usage.ConnectionID != 505 || usage.EndpointID == nil || *usage.EndpointID != 52 {
-				t.Fatalf("expected winner actual identity 505/52, got connection=%+v endpoint=%+v", usage.ConnectionID, usage.EndpointID)
-			}
-			if usage.SelectedTerminalTargetID == nil || *usage.SelectedTerminalTargetID != selectedID {
-				t.Fatalf("expected planning-primary %d, got %+v", selectedID, usage.SelectedTerminalTargetID)
-			}
-			if usage.FinalAttemptNumber == nil || *usage.FinalAttemptNumber != 2 || usage.FinalAttemptTrigger == nil || *usage.FinalAttemptTrigger != secondTrigger {
-				t.Fatalf("expected winner ordinal/trigger 2/%s, got %+v/%+v", secondTrigger, usage.FinalAttemptNumber, usage.FinalAttemptTrigger)
-			}
-			if secondTrigger == attemptTriggerFailover && !usage.FailoverOccurred {
-				t.Fatal("expected failover evidence")
-			}
-			if secondTrigger == attemptTriggerHedge && !usage.HedgeOccurred {
-				t.Fatal("expected hedge evidence")
-			}
-		})
+	usage := envelope.UsageEvent
+	if usage.ModelID != "entry-a" || usage.ResolvedTargetModelID == nil || *usage.ResolvedTargetModelID != "target-c" {
+		t.Fatalf("expected entry-a -> winner target-c, got requested=%q resolved=%+v", usage.ModelID, usage.ResolvedTargetModelID)
+	}
+	if usage.UpstreamModelID == nil || *usage.UpstreamModelID != "upstream-target-c" {
+		t.Fatalf("expected winner upstream snapshot, got %+v", usage.UpstreamModelID)
+	}
+	if usage.ConnectionID == nil || *usage.ConnectionID != 505 || usage.EndpointID == nil || *usage.EndpointID != 52 {
+		t.Fatalf("expected winner actual identity 505/52, got connection=%+v endpoint=%+v", usage.ConnectionID, usage.EndpointID)
+	}
+	if usage.SelectedTerminalTargetID == nil || *usage.SelectedTerminalTargetID != selectedID {
+		t.Fatalf("expected planning-primary %d, got %+v", selectedID, usage.SelectedTerminalTargetID)
+	}
+	if usage.FinalAttemptNumber == nil || *usage.FinalAttemptNumber != 2 || usage.FinalAttemptTrigger == nil || *usage.FinalAttemptTrigger != attemptTriggerFailover {
+		t.Fatalf("expected winner ordinal/trigger 2/%s, got %+v/%+v", attemptTriggerFailover, usage.FinalAttemptNumber, usage.FinalAttemptTrigger)
+	}
+	if !usage.FailoverOccurred {
+		t.Fatal("expected failover evidence")
 	}
 }
 

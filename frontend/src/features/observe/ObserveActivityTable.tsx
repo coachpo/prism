@@ -12,6 +12,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useTimezone } from "@/hooks/useTimezone";
+import { coverageNotice } from "@/shared/coverageNotice";
 import { useLocale } from "@/i18n/useLocale";
 import {
   observe,
@@ -120,19 +121,26 @@ function ActivityTableSkeleton({ label }: { label: string }) {
   );
 }
 
-export function ObserveActivityTable({
-  onPresetChange,
-  preset,
-  queryContext,
-  contextError,
-  onContextRetry,
-}: {
+interface ActivityTableProps {
   onPresetChange?: (preset: ObservePreset) => void;
   preset: ObservePreset;
   queryContext: string | null;
   contextError?: string | null;
   onContextRetry?: () => void;
-}) {
+}
+
+export function ObserveActivityTable(props: ActivityTableProps) {
+  // Only a refresh of the same window can reuse its last successful read.
+  return <ActivityWindow key={props.preset} {...props} />;
+}
+
+function ActivityWindow({
+  onPresetChange,
+  preset,
+  queryContext,
+  contextError,
+  onContextRetry,
+}: ActivityTableProps) {
   const { track } = useObserveReadCycle();
   const abortRef = useRef<AbortController | null>(null);
   const { formatNumber, messages } = useLocale();
@@ -307,7 +315,8 @@ export function ObserveActivityTable({
     fragment.data !== null &&
     !fragment.stale;
 
-  if (items.length === 0 && fragment.phase === "empty" && !fragment.reading) {
+  if (items.length === 0 && fragment.phase === "empty" && !fragment.reading && !replaceFailureVisible) {
+    const notice = coverageNotice(fragment.data.coverage, messages.honesty);
     return (
       <div className="flex flex-col gap-2 px-[var(--density-card-pad-x)]">
         <ObserveFragmentStamp generatedAt={fragment.data.generated_at} from={fragment.data.coverage.from_time} to={fragment.data.coverage.to_time} stale={fragment.stale || Boolean(contextError)} />
@@ -321,11 +330,11 @@ export function ObserveActivityTable({
         {/* 这一视图没有指标与分组控件，空态的下一步只能是它真有的那一个：
             把时间窗放宽。已经在最长的窗口时不给按钮，只说清楚为什么。 */}
         <OperatorEmptyState
-          title={messages.observe.noData}
+          title={notice ? messages.observe.activityNoneReturned : messages.observe.noData}
           description={
-            widerPreset
+            notice?.reason ?? (widerPreset
               ? messages.observe.activityAdjustWindowHint
-              : messages.observe.activityWidestWindowHint
+              : messages.observe.activityWidestWindowHint)
           }
           action={
             widerPreset && onPresetChange ? (

@@ -100,6 +100,41 @@ func signChainCursor(raw []byte) []byte {
 	return mac.Sum(nil)
 }
 
+func readChainRowCursor(params *ChainQueryParams) (*rowCursorPayload, error) {
+	if params.RowCursor == nil || strings.TrimSpace(*params.RowCursor) == "" {
+		return nil, nil
+	}
+	if params.ChainCursor != nil && strings.TrimSpace(*params.ChainCursor) != "" {
+		return nil, &HTTPError{StatusCode: 422, Code: "chain_row_cursor_conflict", Detail: "chain_cursor and row_cursor cannot be used together."}
+	}
+	cursor, err := decodeRowCursor(strings.TrimSpace(*params.RowCursor))
+	if err != nil {
+		return nil, &HTTPError{StatusCode: 400, Code: "row_cursor_invalid", Detail: "Retained-row cursor is invalid."}
+	}
+	if params.IngressRequestID == nil || cursor.IngressID != strings.TrimSpace(*params.IngressRequestID) || cursor.ProfileID != params.ProfileID || cursor.Limit != params.ChainRowLimit {
+		return nil, &HTTPError{StatusCode: 422, Code: "row_cursor_scope_mismatch", Detail: "Retained-row cursor does not match the exact ingress query scope."}
+	}
+	// With no explicit window an exact lookup has no SQL bounds, whereas
+	// browsing freezes the default 24h. Adding the row's required ingress
+	// selector must not turn a bounded browse into an all-history lookup.
+	if cursor.WindowFrom != "" && params.CoveragePreset == "" && params.FromTime == nil && params.ToTime == nil {
+		params.CoveragePreset = "24h"
+	}
+	return &cursor, nil
+}
+
+// A row cursor signs its ingress ID separately. An outer browse request has
+// no such selector, but its continuation must supply the exact ID.
+func chainCursorFingerprints(params ChainQueryParams) (outer, rows string, err error) {
+	outer, err = chainCohortFingerprint(params)
+	if err != nil || params.IngressRequestID == nil {
+		return outer, outer, err
+	}
+	params.IngressRequestID = nil
+	rows, err = chainCohortFingerprint(params)
+	return outer, rows, err
+}
+
 func chainCohortFingerprint(params ChainQueryParams) (string, error) {
 	identity := params
 	identity.Cursor = nil
@@ -110,11 +145,14 @@ func chainCohortFingerprint(params ChainQueryParams) (string, error) {
 	identity.ChainRowLimit = 0
 	identity.ClientRulePattern = nil
 	identity.CoverageReferenceNow = time.Time{}
-	identity.CoveragePreset = ""
+	// Bind the caller's window selection, not the clock-dependent SQL bounds.
+	// The signed cursor carries those effective instants across page turns.
+	if identity.CoveragePreset != "custom" {
+		identity.FromTime = nil
+		identity.ToTime = nil
+	}
 	identity.CoverageRequestedFrom = nil
 	identity.CoverageRequestedTo = nil
-	identity.FromTime = nil
-	identity.ToTime = nil
 	if identity.Q != nil {
 		trimmed := strings.TrimSpace(*identity.Q)
 		identity.Q = &trimmed
@@ -151,9 +189,12 @@ func applyChainCursorWindow(params *ChainQueryParams, fromRaw string, toRaw stri
 	}
 	from = from.UTC()
 	to = to.UTC()
-	params.CoveragePreset = "custom"
-	params.CoverageRequestedFrom = &from
-	params.CoverageRequestedTo = &to
+	// Preserve the caller's preset: a frozen "all" window can legitimately
+	// exceed the custom range limit. The effective start may also be clipped,
+	// and must not replace the requested start in coverage notices.
+	if params.CoveragePreset == "custom" {
+		params.CoverageRequestedTo = &to
+	}
 	params.FromTime = &from
 	params.ToTime = &to
 	return nil

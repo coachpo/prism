@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/coachpo/prism/backend/tests/testsupport/containername"
 )
 
@@ -52,6 +54,177 @@ func TestStartShHeadlessPreservesExistingBootstrap(t *testing.T) {
 	assertLauncherOutputLine(t, run, fmt.Sprintf("Backend:  http://localhost:%d", launcherBackendPort))
 	assertLauncherOutputLine(t, run, "Config:   "+configPath)
 	assertStartupBootstrapFileStatePreserved(t, configPath, before)
+}
+
+func TestStartShEnvironment(t *testing.T) {
+	for _, mode := range []string{"headless", "full"} {
+		t.Run(mode, func(t *testing.T) {
+			cmd := isolatedLauncherCommand(t, mode)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("launcher: %v: %s", err, out)
+			}
+			for _, marker := range []string{"database-matches", "config-matches"} {
+				if !strings.Contains(string(out), marker) {
+					t.Errorf("missing %s", marker)
+				}
+			}
+			ports, err := os.ReadFile(filepath.Join(cmd.Dir, "ports"))
+			if err != nil || !bytes.Contains(ports, []byte("-tiTCP:25432")) || bytes.Contains(ports, []byte("-tiTCP:15432")) {
+				t.Errorf("port checks: %s, err=%v", ports, err)
+			}
+			if mode == "full" && (!bytes.Contains(out, []byte("frontend: pnpm install")) || !bytes.Contains(out, []byte("frontend: pnpm exec vite"))) {
+				t.Errorf("Corepack did not run install and Vite from frontend/")
+			}
+		})
+	}
+	t.Run("database name keeps its leading slash in pgx", func(t *testing.T) {
+		cmd := isolatedLauncherCommand(t, "headless")
+		cmd.Env = append(cmd.Env, "POSTGRES_DB=/postgres", "CHECK_DB_NAME=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("launcher: %v", err)
+		}
+		_, rest, found := strings.Cut(string(out), "database-location=")
+		if !found {
+			t.Fatal("missing database location")
+		}
+		location, _, _ := strings.Cut(rest, "\n")
+		cfg, err := pgxpool.ParseConfig("postgres://fixture:fixture@" + location)
+		if err != nil {
+			t.Fatal("pgx rejected local database location")
+		}
+		if cfg.ConnConfig.Database != "/postgres" {
+			t.Errorf("pgx selected %q instead of /postgres", cfg.ConnConfig.Database)
+		}
+	})
+	t.Run("diagnostic settings stay private to preflight", func(t *testing.T) {
+		cmd := isolatedLauncherCommand(t, "headless")
+		cmd.Env = append(cmd.Env, "PRISM_PRINT_EFFECTIVE_STARTUP_SETTINGS=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil || bytes.Contains(out, []byte("postgres://")) || !bytes.Contains(out, []byte("database-matches")) {
+			t.Fatalf("backend ran in print-settings mode or exposed a URL: %v", err)
+		}
+	})
+	t.Run("literal UTF-8 and quoted environment values", func(t *testing.T) {
+		cmd := isolatedLauncherCommand(t, "headless")
+		env := "PRISM_CONFIG_PATH='~/O\\'Neil/config.json'\nPOSTGRES_DB=\"dir\\\\next\"\n"
+		if err := os.WriteFile(filepath.Join(cmd.Dir, ".env"), []byte(env), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd.Env = append(cmd.Env, "POSTGRES_USER=用户", "POSTGRES_PASSWORD=fixture", "CHECK_ESCAPES=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("launcher: %v", err)
+		}
+		for _, marker := range []string{"utf8-matches", "backslash-matches", "apostrophe-matches"} {
+			if !bytes.Contains(out, []byte(marker)) {
+				t.Errorf("missing %s", marker)
+			}
+		}
+	})
+	for _, test := range []struct{ mode, port string }{{"headless", "8000"}, {"full", "5173"}} {
+		t.Run("port conflict "+test.mode, func(t *testing.T) {
+			cmd := isolatedLauncherCommand(t, test.mode)
+			cmd.Env = append(cmd.Env, "PRISM_DATABASE_PORT="+test.port)
+			out, err := cmd.CombinedOutput()
+			if err == nil || !bytes.Contains(out, []byte("PRISM_DATABASE_PORT")) {
+				t.Fatalf("launcher did not reject a port collision: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(cmd.Dir, "down")); !os.IsNotExist(err) {
+				t.Fatal("port conflict took down Compose")
+			}
+		})
+	}
+	t.Run("bootstrap mismatch does not take down Compose", func(t *testing.T) {
+		cmd := isolatedLauncherCommand(t, "headless")
+		cmd.Env = append(cmd.Env, "PRISM_DATABASE_PORT=15433", "BOOTSTRAP_MISMATCH=1")
+		out, err := cmd.CombinedOutput()
+		if bytes.Contains(out, []byte("postgres://")) {
+			t.Fatal("database mismatch diagnostic exposed a connection URL")
+		}
+		if err == nil || !bytes.Contains(out, []byte("database.url")) {
+			t.Fatalf("expected a database mismatch diagnostic, got %v: %s", err, out)
+		}
+		if _, err := os.Stat(filepath.Join(cmd.Dir, "down")); !os.IsNotExist(err) {
+			t.Fatal("launcher ran compose down on failed preflight")
+		}
+	})
+}
+
+// Run the actual launcher with an isolated PATH: the backend CI job need not
+// install Node, and the fixture never uses a developer's Compose project.
+func isolatedLauncherCommand(t *testing.T, mode string) *exec.Cmd {
+	t.Helper()
+	root, bin := t.TempDir(), t.TempDir()
+	link := func(source, target string) {
+		t.Helper()
+		if err := os.Symlink(source, target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(path, contents string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(contents), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link(filepath.Join(launcherRepoRoot(t), "start.sh"), filepath.Join(root, "start.sh"))
+	for _, name := range []string{"bash", "dirname", "env", "cat", "rm", "sleep", "pgrep"} {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		link(path, filepath.Join(bin, name))
+	}
+	for _, dir := range []string{"backend", "frontend"} {
+		if err := os.Mkdir(filepath.Join(root, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := "PRISM_CONFIG_PATH='~/Prism test/config.json' # local\nPRISM_DATABASE_PORT=\"25432\"  \nPOSTGRES_USER=ignored\nPOSTGRES_PASSWORD='p@ss:/#%'\nPOSTGRES_DB=local-db\n"
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte(env), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(bin, "go"), "#!/bin/sh\nexit 0\n")
+	write(filepath.Join(bin, "lsof"), "#!/bin/sh\necho \"$1\" >> ports\n")
+	write(filepath.Join(bin, "docker"), `#!/bin/sh
+case "$*" in
+  *"ps -q postgres") echo fixture ;;
+  *" down "*) : > down ;;
+  inspect*) echo healthy ;;
+esac
+`)
+	write(filepath.Join(root, "backend/prism-backend"), `#!/bin/sh
+if [ "$PRISM_PRINT_EFFECTIVE_STARTUP_SETTINGS" = 1 ]; then
+    if [ -n "$BOOTSTRAP_MISMATCH" ]; then DATABASE_URL="mismatch"; fi
+    printf 'PRISM_CONFIG_PATH=%s\nSERVER_HOST=localhost\nSERVER_PORT=8000\nDATABASE_URL=%s\n' "$PRISM_CONFIG_PATH" "$DATABASE_URL"
+elif [ "$CHECK_DB_NAME" = 1 ]; then
+    printf 'database-location=%s\n' "${DATABASE_URL#*@}"
+elif [ "$CHECK_ESCAPES" = 1 ]; then
+    case "$DATABASE_URL" in postgres://%E7%94%A8%E6%88%B7:*) echo utf8-matches ;; esac
+    case "$DATABASE_URL" in */dir%5Cnext\?*) echo backslash-matches ;; esac
+    [ "$PRISM_CONFIG_PATH" = "$HOME/O'Neil/config.json" ] && echo apostrophe-matches
+    exit 0
+else
+    [ "$DATABASE_URL" = 'postgres://operator:p%40ss%3A%2F%23%25@localhost:25432/local-db?sslmode=disable' ] && echo database-matches
+    [ "$PRISM_CONFIG_PATH" = "$HOME/Prism test/config.json" ] && echo config-matches
+fi
+`)
+	write(filepath.Join(bin, "corepack"), `#!/bin/sh
+case "$PWD" in */frontend) echo "frontend: $*" ;; esac
+`)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, "./start.sh", mode)
+	cmd.Dir = root
+	cmd.Env = []string{"PATH=" + bin, "PRISM_DATABASE_COMPOSE_PROJECT=isolated", "POSTGRES_USER=operator"}
+	for _, entry := range os.Environ() {
+		if strings.HasPrefix(entry, "HOME=") {
+			cmd.Env = append(cmd.Env, entry)
+		}
+	}
+	return cmd
 }
 
 type startShLauncherRun struct {
@@ -200,6 +373,8 @@ func startShLauncher(t *testing.T, mode, configPath string, timeout time.Duratio
 	command.Env = append(os.Environ(),
 		"PRISM_CONFIG_PATH="+configPath,
 		"PRISM_DATABASE_COMPOSE_PROJECT="+run.composeProject,
+		fmt.Sprintf("PRISM_DATABASE_PORT=%d", launcherDatabasePort),
+		"POSTGRES_USER=prism", "POSTGRES_PASSWORD=prism", "POSTGRES_DB=prism",
 	)
 	if err := command.Start(); err != nil {
 		cancel()
@@ -409,7 +584,7 @@ func assertLauncherBootstrapConfig(t *testing.T, configPath string) {
 		t.Fatalf("expected launcher bootstrap server 0.0.0.0:%d, got %+v", launcherBackendPort, payload.Server)
 	}
 	if payload.Database.URL != launcherDatabaseURL {
-		t.Fatalf("expected launcher bootstrap database URL %q, got %q", launcherDatabaseURL, payload.Database.URL)
+		t.Fatal("launcher bootstrap database URL differs from the disposable Compose database")
 	}
 	if strings.Contains(string(raw), `"transport"`) {
 		t.Fatal("expected launcher bootstrap to omit the removed runtime.transport section")

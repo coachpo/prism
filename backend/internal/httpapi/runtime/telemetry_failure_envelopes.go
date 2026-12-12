@@ -204,7 +204,7 @@ func finalTargetEntryTriggerForAttempts(attempts []executionAttempt, connectionI
 		return nil
 	}
 	switch first.AttemptTrigger {
-	case attemptTriggerInitial, attemptTriggerFailover, attemptTriggerHedge, attemptTriggerReroute:
+	case attemptTriggerInitial, attemptTriggerFailover, attemptTriggerReroute:
 		return stringPtr(first.AttemptTrigger)
 	default:
 		return stringPtr(attemptResultUnknown)
@@ -223,8 +223,6 @@ func applyRuntimeFailureRoutingEvidence(usageEvent *usageEventInsert, attempts [
 		switch attempt.AttemptTrigger {
 		case attemptTriggerRetrySameTarget:
 			usageEvent.SameTargetRetryOccurred = true
-		case attemptTriggerHedge:
-			usageEvent.HedgeOccurred = true
 		case attemptTriggerFailover:
 			usageEvent.FailoverOccurred = true
 		}

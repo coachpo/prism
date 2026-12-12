@@ -3,10 +3,12 @@ package runtime
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -158,6 +160,79 @@ func TestNonStreamOperationsCannotUseSSEHooks(t *testing.T) {
 				t.Fatalf("expected %s to skip SSE parser dispatch even when forced streaming", operation.Name)
 			}
 		})
+	}
+}
+
+func TestGeminiArrayFirstPayloadExcludesMetadata(t *testing.T) {
+	operation := mustResolveRuntimeOperation(t, http.MethodPost, "/v1beta/models/test:streamGenerateContent").Operation
+	plan := requestPlan{RuntimeOperation: operation, IsStreamingRequest: true}
+	const metadata = `{"responseId":"id","modelVersion":"m","usageMetadata":{"promptTokenCount":7,"totalTokenCount":7}}`
+	for _, part := range []string{"", `{"text":"answer"}`, `{"thought":true,"text":"thinking"}`, `{"functionCall":{"name":"lookup"}}`} {
+		body := "[" + metadata
+		if part != "" {
+			body += `,{"candidates":[{"content":{"parts":[` + part + `]}}]}`
+		}
+		var tick int64
+		now := func() time.Time { tick++; return time.Unix(tick, 0) }
+		got, err := proxyPassthroughResponse(t.Context(), plan, io.Discard, strings.NewReader(body+"]"), "application/json", now, false)
+		if err != nil || got.Usage.TotalTokens == nil || *got.Usage.TotalTokens != 7 {
+			t.Fatalf("lost usage or failed to pass response: %v", err)
+		}
+		if part == "" {
+			if got.FirstMeaningfulPayloadAt != nil {
+				t.Error("metadata-only response reported a first payload")
+			}
+		} else if got.FirstMeaningfulPayloadAt == nil || !got.FirstMeaningfulPayloadAt.Equal(time.Unix(2, 0)) {
+			t.Errorf("first %s attributed to %v, want the second element", part, got.FirstMeaningfulPayloadAt)
+		}
+	}
+}
+
+func TestGeminiStreamPassthroughCapture(t *testing.T) {
+	operation := mustResolveRuntimeOperation(t, http.MethodPost, "/v1beta/models/test:streamGenerateContent").Operation
+	plan := requestPlan{RuntimeOperation: operation, IsStreamingRequest: true}
+	const snapshot = `{"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":4}}`
+	for _, tc := range []struct {
+		name, body, outcome string
+		wantUsage           bool
+	}{
+		{"single object", "  " + snapshot, runtimeStreamOutcomeNotStreaming, true},
+		{"complete array", "[" + snapshot + "]", runtimeStreamOutcomeCompleted, true},
+		{"empty stream", "  ", runtimeStreamOutcomeUpstreamEndedWithoutTerminal, false},
+		{"provider error", "[" + snapshot + `,{"error":{"code":503}}]`, runtimeStreamOutcomeProviderIncomplete, false},
+		{"null error", "[" + snapshot + `,{"error":null}]`, runtimeStreamOutcomeCompleted, true},
+		{"empty error", "[" + snapshot + `,{"error":"  "}]`, runtimeStreamOutcomeCompleted, true},
+		{"text error", "[" + snapshot + `,{"error":"quota exhausted"}]`, runtimeStreamOutcomeProviderIncomplete, false},
+		{"typed error", "[" + snapshot + `,{"type":"error"}]`, runtimeStreamOutcomeProviderIncomplete, false},
+		{"truncated", "[" + snapshot, runtimeStreamOutcomeUpstreamEndedWithoutTerminal, false},
+		{"invalid element", "[" + snapshot + ",!" + strings.Repeat("x", 8192), runtimeStreamOutcomeUpstreamEndedWithoutTerminal, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var forwarded bytes.Buffer
+			reader := iotest.OneByteReader(strings.NewReader(tc.body))
+			got, err := proxyPassthroughResponse(t.Context(), plan, &forwarded, reader, "application/json", time.Now, true)
+			if err != nil || forwarded.String() != tc.body || string(got.AuditBody) != tc.body || got.StreamOutcome != tc.outcome || got.Usage.hasValues() != tc.wantUsage {
+				t.Fatalf("outcome=%s usage=%+v forwarded=%d audit=%d err=%v", got.StreamOutcome, got.Usage, forwarded.Len(), len(got.AuditBody), err)
+			}
+		})
+	}
+	rejected := "[" + snapshot + `,{"usageMetadata":{"promptTokenCount":7,"totalTokenCount":1}}]`
+	invalid, err := proxyPassthroughResponse(t.Context(), plan, io.Discard, strings.NewReader(rejected), "application/json", time.Now, false)
+	if err != nil || invalid.UsageSource != "normalization_rejected" || invalid.extractedUsage().hasValues() {
+		t.Errorf("invalid final snapshot: source=%s usage=%v err=%v", invalid.UsageSource, invalid.extractedUsage().hasValues(), err)
+	}
+	reader := io.MultiReader(strings.NewReader("["+snapshot+"]"), iotest.ErrReader(io.ErrUnexpectedEOF))
+	got, err := proxyPassthroughResponse(t.Context(), plan, io.Discard, reader, "application/json", time.Now, false)
+	if err != io.ErrUnexpectedEOF || got.StreamOutcome != runtimeStreamOutcomeUpstreamReadError || got.Usage.hasValues() {
+		t.Fatalf("trusted interrupted response: %+v, err=%v", got, err)
+	}
+	got, err = proxyPassthroughResponse(t.Context(), plan, io.Discard, iotest.ErrReader(io.ErrUnexpectedEOF), "application/json", time.Now, false)
+	if err != io.ErrUnexpectedEOF || got.StreamOutcome != runtimeStreamOutcomeUpstreamReadError {
+		t.Errorf("initial read failure: outcome=%s, err=%v", got.StreamOutcome, err)
+	}
+	got, err = proxyPassthroughResponse(t.Context(), plan, failingWriter{err: io.ErrClosedPipe}, strings.NewReader("["+snapshot+"]"), "application/json", time.Now, true)
+	if err != io.ErrClosedPipe || got.StreamOutcome != runtimeStreamOutcomeClientDisconnected || got.AuditBodyObserved != 0 {
+		t.Errorf("initial write failure: outcome=%s audit=%d err=%v", got.StreamOutcome, got.AuditBodyObserved, err)
 	}
 }
 

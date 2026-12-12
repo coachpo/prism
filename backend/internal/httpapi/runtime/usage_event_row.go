@@ -182,8 +182,6 @@ func applyRuntimeUsageEventFinalizedFields(usageEvent *usageEventInsert, plan re
 		switch attempt.AttemptTrigger {
 		case attemptTriggerRetrySameTarget:
 			usageEvent.SameTargetRetryOccurred = true
-		case attemptTriggerHedge:
-			usageEvent.HedgeOccurred = true
 		case attemptTriggerFailover:
 			usageEvent.FailoverOccurred = true
 		}
@@ -213,13 +211,8 @@ func applyRuntimeUsageEventFinalizedFields(usageEvent *usageEventInsert, plan re
 			usageEvent.FinalTargetEntryTrigger = optionalTrimmedStringPointer(winnerAttempt.AttemptTrigger)
 		}
 	}
-	if !usageEvent.SameTargetRetryOccurred && !usageEvent.HedgeOccurred && !usageEvent.FailoverOccurred {
-		// New writer rows always carry authoritative triggers for launched
-		// attempts; a single-attempt ingress is complete evidence.
-		usageEvent.RoutingEvidenceComplete = boolPtr(telemetry.winnerOrdinal > 0 || len(telemetry.attempts) > 0)
-	} else {
-		usageEvent.RoutingEvidenceComplete = boolPtr(true)
-	}
+	// A single launched attempt is complete evidence even without a retry.
+	usageEvent.RoutingEvidenceComplete = boolPtr(telemetry.winnerOrdinal > 0 || len(telemetry.attempts) > 0)
 
 	// Ingress wall-clock only from authoritative finalized evidence.
 	if !telemetry.ingressStartedAt.IsZero() && !telemetry.requestCompletedAt.IsZero() {

@@ -150,27 +150,31 @@ func (capture *sseCompletedResponseCapture) consumePayload(payloadBytes []byte, 
 	if err := json.Unmarshal(payloadBytes, &payload); err != nil {
 		return
 	}
-	if capture.firstPayloadAt == nil && payloadHasMeaningfulStreamContent(payload) {
-		firstPayloadAt := observedAt
-		capture.firstPayloadAt = &firstPayloadAt
-	}
+	observation := capture.streamHooks.collectOutputEvent(capture.currentEvent, payload)
+	capture.observeOutput(observation, observedAt, capture.firstPayloadAt == nil && payloadHasMeaningfulStreamContent(payload))
 	if terminalSignal := capture.streamHooks.terminalSignal(capture.currentEvent, payload); terminalSignal != sseTerminalSignalNone {
 		completedAt := observedAt
 		capture.completedAt = &completedAt
 		capture.terminalSignal = terminalSignal
 	}
 	capture.streamHooks.mergeUsage(&capture.usage, capture.currentEvent, payload)
-	observation := capture.streamHooks.collectOutputEvent(capture.currentEvent, payload)
+	if usage := capture.usage.canonicalizedForRuntimeUsage(capture.streamHooks.UsageRule); usage.hasValues() {
+		if usageBody := buildUsageBodyFromResponseUsage(usage); len(usageBody) > 0 {
+			capture.completedResponse = usageBody
+		}
+	}
+}
+
+func (capture *sseCompletedResponseCapture) observeOutput(observation operationStreamOutputObservation, observedAt time.Time, meaningful bool) {
+	if capture.firstPayloadAt == nil && meaningful {
+		firstPayloadAt := observedAt
+		capture.firstPayloadAt = &firstPayloadAt
+	}
 	if observation.ReasoningObserved {
 		capture.outputDelivery.reasoningObserved = true
 	}
 	if observation.VisibleOutput {
 		capture.outputDelivery.observe(observedAt)
-	}
-	if usage := capture.usage.canonicalizedForRuntimeUsage(capture.streamHooks.UsageRule); usage.hasValues() {
-		if usageBody := buildUsageBodyFromResponseUsage(usage); len(usageBody) > 0 {
-			capture.completedResponse = usageBody
-		}
 	}
 }
 

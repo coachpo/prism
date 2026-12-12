@@ -71,7 +71,7 @@ An OpenAI model or Terminal Target must declare at least one of the two dimensio
 
 An owner with no accepted text operations may display `full` text coverage because none is unserved. This proves neither image support nor a valid cross-mode relation; backend gates remain authoritative. Authoring preserves the destination owner's absent text mode rather than supplying a default.
 
-Image coverage is **containment**, not text mode equality. A Terminal Target must serve every image operation its owner model accepts and may serve more. Graph authoring can reject narrower coverage with `422 target_openai_image_uncovered` in `routing_plan_issues`; owner-scoped Terminal Target writes reject it with `422` and a validation detail. On creation, omitted image capability defaults from the owner.
+Image coverage is **containment**, not text mode equality. A Model Target or Terminal Target must serve every image operation its owner model accepts and may serve more. Authoring a narrower Model Target returns `400` with `target_openai_image_uncovered` in `routing_plan_issues`. A narrower initial Terminal Target in a composite create returns `422` with that issue; owner-scoped Terminal Target writes return `422` and a validation detail. On creation, an omitted Terminal Target image capability defaults from the owner. A [model update](management-api/models.md#update-model) that breaks an existing relation returns `409`.
 
 The image dimension has no separate startup check. Its authoring gate requires owner coverage, its runtime gate checks the requested image operation, and its diagnostics can describe partial coverage in an inspected graph. The `openai_text_mode_check` startup guard checks text equality only.
 
@@ -154,7 +154,7 @@ The gateway extracts token usage from upstream responses and logs canonical disj
 | `gemini.count_tokens` | `{"totalTokens": N}` or `{"total_tokens": N}`, with optional `cachedContentTokenCount` or `cache_read_input_tokens` | Top-level count as base `input_tokens` and `total_tokens`; optional cached count is retained as cache-read input; `output_tokens` = null. Pricing selects the applicable input card and charges observed input/cache components only; absent output is zero for this operation. |
 
 **Streaming responses:**
-The gateway accumulates SSE chunks during streaming and extracts usage from operation-specific terminal events:
+The gateway observes native stream events as it forwards the response. Usage comes from the operation-specific records below:
 
 | Canonical operation name | Usage events | Extraction |
 | --- | --- | --- |
@@ -163,12 +163,14 @@ The gateway accumulates SSE chunks during streaming and extracts usage from oper
 | `openai.images.generations` | `image_generation.completed` event with a `usage` object | Same canonical disjoint fields as non-streaming image usage; `image_generation.partial_image` events carry no usage |
 | `openai.images.edits` | `image_edit.completed` event with a `usage` object | Same canonical disjoint fields as non-streaming image usage; `image_edit.partial_image` events carry no usage |
 | `anthropic.messages` | `message_start` usage plus cumulative `message_delta.usage`: output tokens always, and input, cache-read, and cache-creation counts only when they raise the values already seen | Base input, cache-read input, cache-creation input, and final base output stay separate |
-| `gemini.stream_generate_content` | Stream terminal or final chunk carrying `usageMetadata` | Same canonical disjoint fields as Gemini non-stream `usageMetadata` |
+| `gemini.stream_generate_content` | SSE data events (`alt=sse`) or a JSON array of response objects. For an array, the last element carrying top-level `usageMetadata` supplies the cumulative snapshot. A null or non-object snapshot invalidates earlier counts. An interrupted or malformed array or an explicit provider error supplies no final usage. | Same canonical disjoint fields as Gemini non-stream `usageMetadata`; snapshots are not summed |
 
 Image operations are priced through the ordinary `PER_1M` token pipeline because GPT image models return a token `usage` object. The pricing template has no per-component slot for the text/image input split, so both kinds of input token are priced at the single `input_price`; an image template's `input_price` must therefore be authored as a weighted rate. Models that return no usage at all (the DALL-E family) record `MISSING_TOKEN_USAGE` and stay unpriced.
 
 If token data cannot be extracted from the provider response, runtime usage token fields are logged as `null`. Completed streams that lack required usage keep `MISSING_TOKEN_USAGE`; interrupted or no-terminal streams with missing required tokens use `STREAM_USAGE_UNAVAILABLE` when their classified stream outcome made terminal usage unavailable. Aggregate `cached_tokens` is derived-only from cache-read plus cache-creation input tokens and is not a persisted runtime component.
 
 A Gemini `usageMetadata` payload whose provider total falls below the canonical disjoint component sum, or that yields a negative component, is rejected rather than silently treated as absent: the telemetry envelope records `usage_source = normalization_rejected` and the backend emits a `runtime usage normalization rejected upstream payload` warning.
+
+For Gemini JSON arrays, each reported token count and the derived total must be integers in the range 0–2,147,483,647. An invalid final snapshot leaves token counts and cost null without preventing the request and usage records from being stored.
 
 ---

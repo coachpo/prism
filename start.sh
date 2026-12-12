@@ -5,16 +5,17 @@ ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BACKEND_DIR="$ROOT_DIR/backend"
 FRONTEND_DIR="$ROOT_DIR/frontend"
 
-DATABASE_PORT=15432
 DEFAULT_BACKEND_PORT=8000
 BACKEND_PORT="$DEFAULT_BACKEND_PORT"
 FRONTEND_PORT=5173
-DATABASE_URL="postgres://prism:prism@localhost:${DATABASE_PORT}/prism?sslmode=disable"
 ORIGINAL_PATH="$PATH"
 
 load_dotenv_file() {
     local env_file="$1"
     local line
+    local double_quoted='^"(([^"\\]|\\.)*)"[[:space:]]*(#.*)?$'
+    local single_quoted="^'(([^'\\\\]|\\\\.)*)'[[:space:]]*(#.*)?$"
+    local quoted i char escaped_apostrophe="\\\\'" apostrophe="'"
 
     if [[ ! -f "$env_file" ]]; then
         return 0
@@ -55,15 +56,28 @@ load_dotenv_file() {
             continue
         fi
 
-        if [[ "$value" =~ ^\"(.*)\"$ ]]; then
+        if [[ "$value" =~ $double_quoted ]]; then
+            # Consume an escape once: a literal backslash before n is not a newline.
+            quoted="${BASH_REMATCH[1]}"
+            value=""
+            for ((i = 0; i < ${#quoted}; i++)); do
+                char="${quoted:i:1}"
+                if [[ "$char" == \\ ]]; then
+                    i=$((i + 1))
+                    char="${quoted:i:1}"
+                    case "$char" in
+                        n) char=$'\n' ;;
+                        r) char=$'\r' ;;
+                        t) char=$'\t' ;;
+                        '"'|\\) ;;
+                        *) char="\\$char" ;;
+                    esac
+                fi
+                value+="$char"
+            done
+        elif [[ "$value" =~ $single_quoted ]]; then
             value="${BASH_REMATCH[1]}"
-            value="${value//\\n/$'\n'}"
-            value="${value//\\r/$'\r'}"
-            value="${value//\\t/$'\t'}"
-            value="${value//\\\"/\"}"
-            value="${value//\\\\/\\}"
-        elif [[ "$value" =~ ^\'(.*)\'$ ]]; then
-            value="${BASH_REMATCH[1]}"
+            value="${value//$escaped_apostrophe/$apostrophe}"
         else
             value="${value%%[[:space:]]#*}"
             value="${value%"${value##*[![:space:]]}"}"
@@ -84,6 +98,51 @@ esac
 
 load_dotenv_file "$ROOT_DIR/.env"
 export PATH="$ORIGINAL_PATH"
+# Only the two captured preflight calls may print the bootstrap database URL.
+unset PRISM_PRINT_EFFECTIVE_STARTUP_SETTINGS
+
+# Compose receives literal credentials. Encode UTF-8 bytes only in the URI.
+# Command substitution isolates the byte locale; restoring a function-local
+# LC_ALL in these subshells can crash Bash 5.3 on macOS.
+url_component() {
+    LC_ALL=C
+    local value="$1" char i byte
+    for ((i = 0; i < ${#value}; i++)); do
+        char="${value:i:1}"
+        case "$char" in
+            [a-zA-Z0-9.~_-]) printf '%s' "$char" ;;
+            *)
+                # Bash 3.2 sign-extends bytes above 0x7f.
+                printf -v byte '%d' "'$char"
+                printf '%%%02X' "$((byte & 255))"
+                ;;
+        esac
+    done
+}
+
+configure_local_database() {
+    DATABASE_PORT="${PRISM_DATABASE_PORT:-15432}"
+    if [[ ! "$DATABASE_PORT" =~ ^[0-9]{1,5}$ ]] || (( 10#$DATABASE_PORT < 1 || 10#$DATABASE_PORT > 65535 )); then
+        echo "Error: PRISM_DATABASE_PORT must be a port number from 1 to 65535" >&2
+        exit 1
+    fi
+
+    DATABASE_PORT=$((10#$DATABASE_PORT))
+    export POSTGRES_USER="${POSTGRES_USER:-prism}"
+    export POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-prism}"
+    export POSTGRES_DB="${POSTGRES_DB:-prism}"
+    export PRISM_DATABASE_PORT="$DATABASE_PORT"
+    DATABASE_URL="postgres://$(url_component "$POSTGRES_USER"):$(url_component "$POSTGRES_PASSWORD")@localhost:${DATABASE_PORT}/"
+    if [[ "$POSTGRES_DB" == /* ]]; then
+        # pgx strips leading slashes from the decoded URI path.
+        DATABASE_URL+="?sslmode=disable&dbname=$(url_component "$POSTGRES_DB")"
+    else
+        DATABASE_URL+="$(url_component "$POSTGRES_DB")?sslmode=disable"
+    fi
+    export DATABASE_URL
+}
+
+configure_local_database
 
 default_database_compose_project() {
     local branch normalized
@@ -106,7 +165,7 @@ resolve_config_path() {
 
     case "$path" in
         /*) printf '%s\n' "$path" ;;
-        ~/*) printf '%s/%s\n' "$HOME" "${path#~/}" ;;
+        \~/*) printf '%s/%s\n' "$HOME" "${path:2}" ;;
         *) printf '%s/%s\n' "$ROOT_DIR" "$path" ;;
     esac
 }
@@ -278,7 +337,6 @@ cleanup() {
 
     exit "$exit_code"
 }
-trap cleanup EXIT INT TERM
 
 wait_for_postgres() {
     local attempts=60
@@ -292,7 +350,7 @@ wait_for_postgres() {
             if [[ "$health_status" == "healthy" ]]; then
                 return
             fi
-            if [[ "$health_status" == "running" ]] && postgres_compose exec -T postgres pg_isready -U prism -d prism >/dev/null 2>&1; then
+            if [[ "$health_status" == "running" ]] && postgres_compose exec -T postgres pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null 2>&1; then
                 return
             fi
         fi
@@ -305,11 +363,19 @@ wait_for_postgres() {
     exit 1
 }
 
+check_database_port_conflict() {
+    if [[ "$DATABASE_PORT" == "$BACKEND_PORT" || ( "$MODE" == "full" && "$DATABASE_PORT" == "$FRONTEND_PORT" ) ]]; then
+        echo "Error: PRISM_DATABASE_PORT=$DATABASE_PORT conflicts with another launcher service." >&2
+        exit 1
+    fi
+}
+
 ensure_bootstrap_config() {
     if [[ -f "$PRISM_CONFIG_PATH" ]]; then
         return
     fi
 
+    check_database_port_conflict
     (cd "$BACKEND_DIR" && PRISM_PRINT_EFFECTIVE_STARTUP_SETTINGS=1 "$BACKEND_BINARY" >/dev/null)
 }
 
@@ -356,16 +422,28 @@ ensure_local_launcher_contract() {
     fi
 
     BACKEND_PORT="$EFFECTIVE_SERVER_PORT"
+    check_database_port_conflict
 
     if [[ "$EFFECTIVE_DATABASE_URL" != "$DATABASE_URL" ]]; then
-        echo "Error: start.sh requires DATABASE_URL=$DATABASE_URL" >&2
-        echo "Current bootstrap config resolves DATABASE_URL=$EFFECTIVE_DATABASE_URL" >&2
+        echo "Error: database.url in $PRISM_CONFIG_PATH does not match local PostgreSQL on localhost:$DATABASE_PORT." >&2
+        echo "Check PRISM_DATABASE_PORT, POSTGRES_USER, POSTGRES_PASSWORD and POSTGRES_DB against the existing bootstrap." >&2
+        exit 1
+    fi
+}
+
+select_pnpm() {
+    if command -v pnpm >/dev/null 2>&1; then
+        PNPM_CMD=(pnpm)
+    elif command -v corepack >/dev/null 2>&1; then
+        PNPM_CMD=(corepack pnpm)
+    else
+        echo "Error: full mode requires pnpm (version pinned in frontend/package.json) or Corepack." >&2
         exit 1
     fi
 }
 
 start_frontend() {
-    [[ -d "$FRONTEND_DIR/node_modules" ]] || (cd "$FRONTEND_DIR" && pnpm install)
+    [[ -d "$FRONTEND_DIR/node_modules" ]] || (cd "$FRONTEND_DIR" && "${PNPM_CMD[@]}" install --frozen-lockfile)
 
     (
         cd "$FRONTEND_DIR"
@@ -373,7 +451,7 @@ start_frontend() {
         exec env -u VITE_API_BASE \
             PRISM_VITE_PROXY_ENABLED=1 \
             PRISM_VITE_PROXY_TARGET="http://localhost:${BACKEND_PORT}" \
-            pnpm exec vite --host 0.0.0.0 --port "$FRONTEND_PORT"
+            "${PNPM_CMD[@]}" exec vite --host 0.0.0.0 --port "$FRONTEND_PORT"
     ) &
     FRONTEND_PID=$!
     echo "$FRONTEND_PID" >> "$WATCHDOG_STATE"
@@ -382,13 +460,12 @@ start_frontend() {
 require_cmd go
 require_cmd docker
 if [[ "$MODE" == "full" ]]; then
-    require_cmd pnpm
+    select_pnpm
 fi
 docker compose version >/dev/null
 
 PRISM_CONFIG_PATH="$(resolve_config_path)"
 export PRISM_CONFIG_PATH
-export DATABASE_URL
 
 BACKEND_BINARY="$BACKEND_DIR/prism-backend"
 
@@ -396,6 +473,8 @@ BACKEND_BINARY="$BACKEND_DIR/prism-backend"
 ensure_bootstrap_config
 ensure_local_launcher_contract
 
+# A failed preflight has not taken ownership of the Compose project.
+trap cleanup EXIT INT TERM
 postgres_compose down --remove-orphans >/dev/null 2>&1 || true
 reclaim_backend_port
 # headless never starts Vite, so the frontend port is none of its business.

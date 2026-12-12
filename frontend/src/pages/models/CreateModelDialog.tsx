@@ -18,6 +18,7 @@ import { buildCompositeModelCreatePayload } from "./compositeModelCreatePayload"
 import { InitialTerminalTargetFields } from "./InitialTerminalTargetFields";
 import { useInitialTerminalTargetUpstreamModelId } from "./useInitialTerminalTargetUpstreamModelId";
 import { getModelSaveErrorMessage } from "./modelSaveFeedback";
+import { inlineEndpointNameError, useInlineNameSubmission } from "@/features/endpoints/inlineEndpointName";
 import {
   OPENAI_ACCEPTED_FORMAT_SELECT_VALUES,
   OPENAI_CAPABILITY_UNSET,
@@ -73,6 +74,9 @@ export function CreateModelDialog({
   const [formError, setFormError] = useState<string | null>(null);
   const [invalidField, setInvalidField] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const beginNameSubmission = useInlineNameSubmission(
+    isOpen && inlineEndpoint && !configureLater ? inlineName : null,
+  );
   const handleClose = () => {
     initialUpstreamModelId.reset();
     onClose();
@@ -147,8 +151,17 @@ export function CreateModelDialog({
     return map;
   }, [loadbalanceStrategies]);
 
+  const clearFieldError = (...fields: string[]) => {
+    if (!invalidField || !fields.includes(invalidField)) return;
+    setInvalidField(null);
+    setFormError(null);
+  };
+  const clearTargetError = () =>
+    clearFieldError("create-target-inline-name", "create-target-inline-url", "create-target-endpoint");
+
   const handleSubmit = async () => {
     if (submitting) return;
+    const nameIsCurrent = beginNameSubmission();
     setFormError(null);
     setInvalidField(null);
     initialUpstreamModelId.clearError();
@@ -182,8 +195,12 @@ export function CreateModelDialog({
         rejectField("create-target-endpoint", copy.initialTargetEndpointRequired);
         return;
       }
-      if (inlineEndpoint && (!inlineName.trim() || !inlineBaseUrl.trim())) {
-        rejectField(!inlineName.trim() ? "create-target-inline-name" : "create-target-inline-url", copy.initialTargetInlineEndpointRequired);
+      if (inlineEndpoint && !inlineName.trim()) {
+        rejectField("create-target-inline-name", messages.endpointsUi.nameRequired);
+        return;
+      }
+      if (inlineEndpoint && !inlineBaseUrl.trim()) {
+        rejectField("create-target-inline-url", copy.initialTargetInlineEndpointRequired);
         return;
       }
       if (inlineEndpoint) {
@@ -223,6 +240,11 @@ export function CreateModelDialog({
       await onCreated(created.model);
     } catch (error) {
       if (initialUpstreamModelId.applyServerError(error)) return;
+      const nameError = inlineEndpoint && inlineEndpointNameError(error);
+      if (nameError) {
+        if (nameIsCurrent()) rejectField("create-target-inline-name", nameError);
+        return;
+      }
       setFormError(getModelSaveErrorMessage(error));
     } finally {
       setSubmitting(false);
@@ -237,6 +259,7 @@ export function CreateModelDialog({
           <DialogDescription>{copy.createModelDescription}</DialogDescription>
         </DialogHeader>
         <form
+          noValidate
           className="flex min-h-0 flex-1 flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault();
@@ -267,7 +290,7 @@ export function CreateModelDialog({
                   onChange={(event) => {
                     const nextModelId = event.target.value;
                     setModelId(nextModelId);
-                    setInvalidField(null);
+                    clearFieldError("create-model-id");
                     setDisplayName((current) => current.trim() === "" || current === modelId ? nextModelId : current);
                   }}
                 />
@@ -359,7 +382,10 @@ export function CreateModelDialog({
 
           <OperatorSwitchField
             checked={configureLater}
-            onCheckedChange={setConfigureLater}
+            onCheckedChange={next => {
+              clearTargetError();
+              setConfigureLater(next);
+            }}
             label={copy.configureLaterLabel}
             description={copy.configureLaterDescription}
           />
@@ -380,11 +406,23 @@ export function CreateModelDialog({
               inlineEndpoint={inlineEndpoint}
               inlineName={inlineName}
               modelId={modelId}
-              setEndpointId={setEndpointId}
+              setEndpointId={next => {
+                clearFieldError("create-target-endpoint");
+                setEndpointId(next);
+              }}
               setInlineApiKey={setInlineApiKey}
-              setInlineBaseUrl={setInlineBaseUrl}
-              setInlineEndpoint={setInlineEndpoint}
-              setInlineName={setInlineName}
+              setInlineBaseUrl={next => {
+                clearFieldError("create-target-inline-url");
+                setInlineBaseUrl(next);
+              }}
+              setInlineEndpoint={next => {
+                clearTargetError();
+                setInlineEndpoint(next);
+              }}
+              setInlineName={name => {
+                clearFieldError("create-target-inline-name");
+                setInlineName(name);
+              }}
               endpointsLoading={endpointsLoading}
               endpointsError={endpointsError}
               onRetryEndpoints={() => setEndpointsRead((value) => value + 1)}

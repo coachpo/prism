@@ -708,6 +708,7 @@ export function ModelDetailFeaturePage({
         connectionForm={data.connectionForm}
         setConnectionForm={data.setConnectionForm}
         newEndpointForm={data.newEndpointForm}
+        endpointNameError={data.endpointNameError}
         setNewEndpointForm={data.setNewEndpointForm}
         createMode={data.createMode}
         setCreateMode={data.setCreateMode}

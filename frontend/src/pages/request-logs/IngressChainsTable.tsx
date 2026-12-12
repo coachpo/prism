@@ -92,7 +92,7 @@ export function IngressChainsTable({
 	onLoadMoreRows,
 	onSelectRow,
 	loading,
-	retentionClipped,
+	coverageIncomplete,
 	emptyAction,
 	visibleColumns,
 	pageSize,
@@ -115,8 +115,7 @@ export function IngressChainsTable({
 	onLoadMoreRows: (ingressRequestId: string, rowCursor: string) => void;
 	onSelectRow: (requestLogId: string) => void;
 	loading: boolean;
-	/** True only when the backend's coverage says this window was clipped. */
-	retentionClipped: boolean;
+	coverageIncomplete: boolean;
 	/** Next step for a filtered-to-nothing result; omitted when there is none. */
 	emptyAction?: ReactNode;
 	/** 列选择器给出的可见列；表头与数据格共用同一份，勾掉必有视觉变化。 */
@@ -141,6 +140,7 @@ export function IngressChainsTable({
 		direction: sortOrder,
 	};
 	const showPendingRows = replacing && chains.length > 0;
+	const awaitingPage = loading && chains.length === 0;
 	const chainPageEnd =
 		total > 0 && chainPageStart !== null
 			? Math.min(chainPageStart + chainPageCounts.ingress, total)
@@ -180,35 +180,24 @@ export function IngressChainsTable({
 						className="size-6"
 					/>
 				</div>
-				<span
-					className="text-muted-foreground"
-					data-testid="chain-page-counts"
-				>
-					{copy.chainCounts(
-						formatNumber(chainPageCounts.ingress),
-						formatNumber(chainPageCounts.attempts),
-						formatNumber(chainPageCounts.rows),
-					)}
-				</span>
+				{!awaitingPage && (
+					<span className="text-muted-foreground" data-testid="chain-page-counts">
+						{copy.chainCounts(
+							formatNumber(chainPageCounts.ingress),
+							formatNumber(chainPageCounts.attempts),
+							formatNumber(chainPageCounts.rows),
+						)}
+					</span>
+				)}
 			</div>
 
 			{chains.length === 0 && !loading ? (
 				<OperatorEmptyState
 					title={
-						retentionClipped ? copy.emptyCoverageClipped : copy.chainEmpty
+						coverageIncomplete ? copy.emptyCoverageClipped : copy.chainEmpty
 					}
 					description={
-						retentionClipped ? (
-							<span className="inline-flex flex-col items-center gap-2">
-								<span>{copy.emptyCoverageClippedDescription}</span>
-								<OperatorClippedBadge
-									label={messages.honesty.outsideRetention}
-									reason={messages.honesty.outsideRetentionReason}
-								/>
-							</span>
-						) : (
-							copy.chainEmptyDescription
-						)
+						coverageIncomplete ? copy.emptyCoverageClippedDescription : copy.chainEmptyDescription
 					}
 					action={emptyAction}
 				/>
@@ -269,7 +258,7 @@ export function IngressChainsTable({
 							</TableRow>
 						</TableHeader>
 						<TableBody>
-							{showPendingRows || (loading && chains.length === 0) ? (
+							{showPendingRows || awaitingPage ? (
 								<OperationalTableSkeletonRows
 									columns={renderedColumnCount}
 									rows={6}
@@ -294,6 +283,7 @@ export function IngressChainsTable({
 													>
 														<ChainRowsPanel
 															chain={chain}
+															pagePending={loading}
 															readState={chainRowReads[chain.ingress_request_id]}
 															onLoadMore={() =>
 																onLoadMoreRows(chain.ingress_request_id, chain.next_row_cursor!)
@@ -331,7 +321,7 @@ export function IngressChainsTable({
 				nextLabel={tableCopy.nextPage}
 				resultsLabel={tableCopy.resultsRange}
 				totalLabel={tableCopy.totalRows}
-				zeroLabel={tableCopy.zeroResults}
+				zeroLabel={awaitingPage ? tableCopy.loadingTargetPage : tableCopy.zeroResults}
 				pageSize={{
 					ariaLabel: tableCopy.pageSize,
 					onChange: onPageSizeChange,
@@ -350,11 +340,13 @@ export function IngressChainsTable({
  */
 function ChainRowsPanel({
 	chain,
+	pagePending,
 	readState,
 	onLoadMore,
 	onSelectRow,
 }: {
 	chain: ChainIngressItem;
+	pagePending: boolean;
 	readState: ChainRowReadState | undefined;
 	onLoadMore: () => void;
 	onSelectRow: (requestLogId: string) => void;
@@ -402,7 +394,7 @@ function ChainRowsPanel({
 			{hasMore || readState?.pending ? (
 				<LoadMoreControl
 					testId={`chain-rows-more-${chain.ingress_request_id}`}
-					pending={Boolean(readState?.pending)}
+					pending={pagePending || Boolean(readState?.pending)}
 					error={readState?.error ?? null}
 					hasMore={hasMore}
 					labels={{

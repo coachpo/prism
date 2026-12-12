@@ -123,7 +123,18 @@ Request (all fields optional):
 }
 ```
 
-Update payloads use the same field contract as create and do not mutate access targets. Existing access targets and private Terminal Targets are preserved and remain managed by model-scoped target and connection routes. Response `200`: Updated model object. Returns `409` if `model_id` conflicts within the effective profile. Changing `openai_accepted_format` that would break an existing mode-equal relation (own connection targets, outbound model targets, or inbound referrers) also returns `409`. Changing `api_family` returns `409` while the model owns private Terminal Targets or other models reference it through Model Targets, disabled targets included. Changing `direct_request_enabled` is a routing-affecting mutation and refreshes the last-good planning snapshot before the next request.
+Update payloads preserve existing access targets and private Terminal Targets. Manage those through the model-scoped target and connection routes. Response `200`: the updated model and its configuration warnings. Changing `direct_request_enabled` refreshes the planning snapshot before the next request.
+
+Conflicts return `409` without changing the model. Disabled relations and inactive Terminal Targets count:
+
+- `model_id` must remain unique within the effective profile.
+- `api_family` cannot change while the model owns private Terminal Targets or other models target it.
+- `openai_accepted_format` must remain equal across all incoming and outgoing relations.
+- `openai_image_operations` follows [image containment](../runtime-api.md#openai-image-capability-independent-dimension-containment), not equality. Every outgoing Model Target and Terminal Target must serve all proposed image operations. The proposed set must still serve every referring model's requirements. Omission preserves the set; `null` clears it only when a text mode remains and no referring model needs images.
+
+An image conflict has `code: "openai_image_operations_conflict"` and a `details` object listing only incompatible references: `referring_model_ids` and `target_model_ids` are arrays of client model names, and `terminal_targets` contains `{id, endpoint_name, position}` objects. The zero-based position in the mixed target list distinguishes connections that share an endpoint. Unaffected groups are empty arrays.
+
+When both image and text changes would break relations, the image conflict is reported first. Clearing the last capability returns `409` if it breaks a persisted relation, otherwise `400` because an OpenAI model must retain at least one capability.
 
 ## Delete Model
 

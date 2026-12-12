@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/table";
 import { Separator } from "@/components/ui/separator";
 import { useTimezone } from "@/hooks/useTimezone";
+import { coverageNotice } from "@/shared/coverageNotice";
 import { useLocale } from "@/i18n/useLocale";
 import type {
   ApiFamily,
@@ -29,7 +30,6 @@ import type {
   StreamOutcome,
 } from "@/lib/types";
 import {
-  OperatorClippedBadge,
   OperatorEmptyState,
   OperatorErrorState,
   OperatorLoadingState,
@@ -500,7 +500,7 @@ export function RequestLogAuditPage({
   const auditCursor = searchParams.get("cursor")?.trim() || null;
   const selectedAuditId = parsePositiveAuditId(auditIdParam);
   const { format } = useTimezone();
-  const { formatNumber, messages } = useLocale();
+  const { messages } = useLocale();
   const requestIdLabel = requestIdParam?.trim() || "";
   const defaultAuditPath =
     requestId === null
@@ -581,11 +581,7 @@ export function RequestLogAuditPage({
     </>
   );
 
-  // 后端把不确定性作为一等数据发过来了：窗口内没有返回记录，且这次查询
-  // 覆盖不完整时，「未找到审计记录」是在替一段被删掉的证据下结论。
-  const listCoverage = listLane.coverage;
-  const listCoverageIncomplete = listCoverage?.complete === false;
-  const listCoverageGapCount = listCoverage?.gaps.length ?? 0;
+  const notice = coverageNotice(listLane.coverage, messages.honesty);
 
   return (
     <div
@@ -801,28 +797,14 @@ export function RequestLogAuditPage({
           <OperatorEmptyState
             testId="audit-no-records"
             title={
-              listCoverageIncomplete
+              notice
                 ? messages.requestLogs.auditCoverageIncompleteTitle
                 : messages.requestLogs.noAuditRecords
             }
             description={
-              listCoverageIncomplete ? (
-                <span className="inline-flex flex-col items-center gap-2">
-                  <span>
-                    {listCoverageGapCount > 0
-                      ? messages.requestLogs.auditCoverageIncompleteDescription(
-                          formatNumber(listCoverageGapCount),
-                        )
-                      : messages.requestLogs.auditCoverageIncompleteNoGaps}
-                  </span>
-                  <OperatorClippedBadge
-                    label={messages.honesty.outsideRetention}
-                    reason={messages.honesty.outsideRetentionReason}
-                  />
-                </span>
-              ) : (
-                messages.requestLogs.noAuditRecordsDescription
-              )
+              notice
+                ? messages.requestLogs.auditCoverageIncompleteDescription(notice.reason)
+                : messages.requestLogs.noAuditRecordsDescription
             }
           />
         </AuditStateRegion>

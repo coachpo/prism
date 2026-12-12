@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useLocale } from "@/i18n/useLocale";
+import { InlineEndpointNameField } from "@/features/endpoints/InlineEndpointNameField";
 import { cn } from "@/lib/utils";
 import { classifyOpenAICoverage } from "./classifyOpenAICoverage";
 import { routeExplanationOperations } from "./routeExplanationOperations";
@@ -76,6 +77,7 @@ interface ConnectionDialogProps {
   connectionForm: ConnectionDialogForm;
   setConnectionForm: (form: ConnectionDialogForm) => void;
   newEndpointForm: EndpointCreate;
+  endpointNameError: string | null;
   setNewEndpointForm: (form: EndpointCreate) => void;
   createMode: "select" | "new";
   setCreateMode: (mode: "select" | "new") => void;
@@ -220,6 +222,7 @@ export function ConnectionDialog({
   connectionForm,
   setConnectionForm,
   newEndpointForm,
+  endpointNameError,
   setNewEndpointForm,
   createMode,
   setCreateMode,
@@ -661,25 +664,14 @@ export function ConnectionDialog({
                             className="grid gap-2.5 md:grid-cols-2"
                             data-testid="connection-dialog-create-new-grid"
                           >
-                            <ConnectionDialogField
+                            <InlineEndpointNameField
                               id="endpoint-name"
                               label={copy.endpointName}
-                            >
-                              <Input
-                                id="endpoint-name"
-                                name="endpoint_name"
-                                autoComplete="off"
-                                placeholder={copy.endpointNamePlaceholder}
-                                value={newEndpointForm.name}
-                                onChange={(e) =>
-                                  updateNewEndpointForm({
-                                    ...newEndpointForm,
-                                    name: e.target.value,
-                                  })
-                                }
-                                required={createMode === "new"}
-                              />
-                            </ConnectionDialogField>
+                              placeholder={copy.endpointNamePlaceholder}
+                              value={newEndpointForm.name}
+                              error={endpointNameError}
+                              onChange={name => updateNewEndpointForm({ ...newEndpointForm, name })}
+                            />
 
                             <ConnectionDialogField
                               id="endpoint-base-url"

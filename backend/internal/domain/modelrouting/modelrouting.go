@@ -258,7 +258,7 @@ func ResolveAuthoredAccessTargets(targets []AuthoredAccessTarget, options Resolv
 			if openAITextModeMismatch(options.Source.OpenAIAcceptedFormat, model.OpenAIAcceptedFormat) {
 				return nil, appendResolveIssue(issues, options, OpenAITextModeMismatchIssueCode, "target_model_id", target)
 			}
-			if openAIImageCapabilityUncovered(options.Source.OpenAIImageOperations, model.OpenAIImageOperations) {
+			if OpenAIImageCapabilityUncovered(options.Source.OpenAIImageOperations, model.OpenAIImageOperations) {
 				return nil, appendResolveIssue(issues, options, OpenAIImageUncoveredIssueCode, "target_model_id", target)
 			}
 			modelID := model.ModelID
@@ -282,7 +282,7 @@ func ResolveAuthoredAccessTargets(targets []AuthoredAccessTarget, options Resolv
 			if openAITextModeMismatch(options.Source.OpenAIAcceptedFormat, terminal.OpenAITextCapability) {
 				return nil, appendResolveIssue(issues, options, OpenAITextModeMismatchIssueCode, terminalTargetFieldFromResolve(options), target)
 			}
-			if openAIImageCapabilityUncovered(options.Source.OpenAIImageOperations, terminal.OpenAIImageCapability) {
+			if OpenAIImageCapabilityUncovered(options.Source.OpenAIImageOperations, terminal.OpenAIImageCapability) {
 				return nil, appendResolveIssue(issues, options, OpenAIImageUncoveredIssueCode, terminalTargetFieldFromResolve(options), target)
 			}
 			terminalID := terminal.ID
@@ -312,12 +312,12 @@ func openAITextModeMismatch(sourceMode *string, targetMode *string) bool {
 	return !providerauth.OpenAITextModesMatch(sourceMode, targetMode)
 }
 
-// openAIImageCapabilityUncovered reports whether a relation would leave one of
+// OpenAIImageCapabilityUncovered reports whether a relation would leave one of
 // the source's accepted image operations unserved. A source that accepts no
 // image operation imposes no image requirement, and a target that serves more
 // image operations than the source accepts stays valid: image coverage is
 // containment, not the strict equality the text dimension requires.
-func openAIImageCapabilityUncovered(sourceImageOperations *string, targetImageCapability *string) bool {
+func OpenAIImageCapabilityUncovered(sourceImageOperations *string, targetImageCapability *string) bool {
 	if sourceImageOperations == nil || strings.TrimSpace(*sourceImageOperations) == "" {
 		return false
 	}

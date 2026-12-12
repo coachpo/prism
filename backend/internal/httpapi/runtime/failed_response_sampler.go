@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -218,8 +217,4 @@ func planBlocklistSensitiveRules(plan requestPlan) []safediag.SensitiveNameRule 
 		rules = append(rules, safediag.SensitiveNameRule{MatchType: rule.MatchType, Pattern: rule.Pattern})
 	}
 	return rules
-}
-
-func (s *Service) isHedgeLoserCancellation(ctx context.Context, err error) bool {
-	return err != nil && errors.Is(err, context.Canceled) && errors.Is(context.Cause(ctx), errHedgeLoserCanceled)
 }

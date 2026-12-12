@@ -284,10 +284,10 @@ Persistent record of retry-window, ban, recovery, and admission transitions. The
 Event snapshot semantics:
 
 - Ban Policy event rows keep immutable SQL storage snapshots in `policy_cycle_retry_attempt_limit` and `policy_ban_cumulative_retry_attempt_threshold` from the strategy evaluated at event time.
-- Event list/detail APIs expose those snapshots as `cycle_retry_attempt_limit` and `ban_cumulative_retry_attempt_threshold` so the public payload matches the strategy contract.
+- [Timeline items](management-api/load-balancing.md#timeline-evidence) keep the `policy_` prefix; [incident history](management-api/load-balancing.md#incidents) uses unprefixed threshold names.
 - `cycle_retry_attempts`, `cumulative_retry_attempts`, and `last_retry_delay_ms` are constrained non-negative. A policy cycle limit is `1..50`; a policy ban threshold is `0..500` and, when nonzero alongside a cycle limit, is not lower than that limit.
 - The runtime ensures the daily `loadbalance_events` partition before inserting an event.
-- Event lists are scoped by `profile_id` and `model_id`. Incident lists include only `banned`, `unbanned`, `recovered`, and `retry_exhausted` history, while active bans are supplied from process-local runtime state.
+- Event lists are profile-scoped, with an optional model filter. Incident history is distinct from active bans supplied by process-local runtime state.
 - Current-state records do not store strategy threshold fields; policy thresholds belong to immutable event snapshots from the owner model's strategy.
 - Historical events can explain inclusive threshold behavior even after a strategy changes later.
 

@@ -10,11 +10,11 @@ import (
 )
 
 // TestCustomRequestParametersPlanMaterializesImmutablePerAttemptBodies verifies
-// the hedge/concurrent-candidate invariant: every planned terminal attempt
+// the per-candidate isolation invariant: every planned terminal attempt
 // carries its own overlay from its own Connection configuration, and no two
 // attempts share mutable body storage (maps, slices, or serialization
 // buffers). The runtime builds all candidate bodies up front so failover,
-// retry, or hedge launch can never mutate or inherit another attempt's body.
+// retry, or reroute can never mutate or inherit another attempt's body.
 func TestCustomRequestParametersPlanMaterializesImmutablePerAttemptBodies(t *testing.T) {
 	service := newRequestPlanUnitService()
 	snapshot := newRequestPlanSnapshot(

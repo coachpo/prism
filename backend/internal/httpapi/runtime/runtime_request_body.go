@@ -5,7 +5,7 @@ package runtime
 // streaming bodies can be opened once and may observe Gemini generation
 // parameters while they pass through.
 //
-// Consumption is serialized so a hedged or retried attempt cannot silently
+// Consumption is serialized so a retried attempt cannot silently
 // reuse one-shot ingress bytes. Nil bodies remain http.NoBody for operations
 // whose provider contract permits an empty request.
 //

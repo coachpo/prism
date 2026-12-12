@@ -115,9 +115,14 @@ export function useModelDetailDialogState({
 
   const [createMode, setCreateMode] = useState<"select" | "new">("select");
   const [selectedEndpointId, setSelectedEndpointId] = useState(initialLockedEndpointId != null ? String(initialLockedEndpointId) : "");
-  const [newEndpointForm, setNewEndpointForm] = useState<EndpointCreate>(() => ({
+  const [newEndpointForm, setEndpointDraft] = useState<EndpointCreate>(() => ({
     ...createDefaultEndpointForm(),
   }));
+  const [endpointNameError, setEndpointNameError] = useState<string | null>(null);
+  const setNewEndpointForm = (form: EndpointCreate) => {
+    if (form.name !== newEndpointForm.name) setEndpointNameError(null);
+    setEndpointDraft(form);
+  };
   const [connectionFormState, setConnectionFormState] = useState<ConnectionDialogForm>(() => ({
     ...createDefaultConnectionForm(apiFamily, openAIMode),
   }));
@@ -161,6 +166,7 @@ export function useModelDetailDialogState({
   };
 
   const openConnectionDialog = (connection?: Connection) => {
+    setEndpointNameError(null);
     if (connection) {
       setEditingConnection(connection);
       const redactedNames = new Set(connection.custom_headers_redacted ?? []);
@@ -213,6 +219,8 @@ export function useModelDetailDialogState({
     setSelectedEndpointId,
     newEndpointForm,
     setNewEndpointForm,
+    endpointNameError,
+    setEndpointNameError,
     connectionForm: resolvedConnectionForm,
     setConnectionForm,
     headerRows,

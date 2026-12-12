@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 
 import { api } from "@/lib/api";
+import { ApiError } from "@/lib/api/request";
 import { getStaticMessages } from "@/i18n/staticMessages";
 import type { QueryCoverage, RequestLogListItem } from "@/lib/types";
 import type { ChainIngressItem, ChainResponse } from "@/lib/types/request-logs";
@@ -28,6 +30,18 @@ interface UseRequestLogIngressChainsParams {
   revision: number;
   state: RequestLogPageState;
   enabled: boolean;
+  setChainCursor: (cursor: string) => void;
+}
+
+function cursorRejected(error: unknown, kind: "chain" | "row") {
+  if (!(error instanceof ApiError)) return false;
+  if (error.status === 400) return error.code === `${kind}_cursor_invalid`;
+  if (error.status === 422) return error.code === `${kind}_cursor_scope_mismatch`;
+  return error.status === 410 && (
+    error.code === "request_snapshot_revoked" ||
+    error.code === "request_snapshot_stale" ||
+    (kind === "chain" && error.code === "chain_cursor_version_retired")
+  );
 }
 
 interface ChainPageCounts {
@@ -40,6 +54,7 @@ export function useRequestLogIngressChains({
   revision,
   state,
   enabled,
+  setChainCursor,
 }: UseRequestLogIngressChainsParams) {
   const messages = getStaticMessages();
   const [items, setItems] = useState<RequestLogListItem[]>([]);
@@ -72,9 +87,6 @@ export function useRequestLogIngressChains({
   >({});
 
   const fetchIdRef = useRef(0);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastRevisionRef = useRef<number | null>(null);
-  const loadedSignatureRef = useRef<string | null>(null);
   // Cursor history belongs to the filter cohort; pending and stale rows belong to an exact page.
   const loadedPageSignatureRef = useRef<string | null>(null);
   const chainSignatureRef = useRef<string | null>(null);
@@ -85,15 +97,30 @@ export function useRequestLogIngressChains({
   const chainPageStartRef = useRef(new Map<string, number>());
   const rowLoadsInFlightRef = useRef(new Set<string>());
 
-  useEffect(() => {
-    if (lastRevisionRef.current === revision) return;
-    lastRevisionRef.current = revision;
+  const clearPage = useCallback(() => {
+    setItems([]);
+    setChains([]);
+    setRanking(null);
+    setTotal(0);
+    setNextChainCursor(null);
+    setHasMoreChains(false);
+    setChainPageCounts({ ingress: 0, attempts: 0, rows: 0 });
+    setCoverage(null);
+    chainQueryParamsRef.current = null;
+    loadedPageSignatureRef.current = null;
+    setLastLoadedAt(null);
+  }, []);
+
+  const resetPagination = useCallback(() => {
     fetchIdRef.current += 1;
-    if (debounceRef.current !== null) {
-      clearTimeout(debounceRef.current);
-      debounceRef.current = null;
-    }
-  }, [revision]);
+    chainCursorHistoryRef.current.clear();
+    chainPageStartRef.current.clear();
+    setChainRowReads({});
+    clearPage();
+    setLoading(true);
+    toast.info(messages.requestLogs.pageExpired);
+    if (state.chain_cursor) setChainCursor("");
+  }, [clearPage, messages.requestLogs.pageExpired, setChainCursor, state.chain_cursor]);
 
   const fetchChains = useCallback(() => {
     const id = ++fetchIdRef.current;
@@ -101,7 +128,6 @@ export function useRequestLogIngressChains({
     setFailure(null);
     const params = buildRequestLogQueryParams(state);
     const signature = requestLogQuerySignature(state, params);
-    const previousSignature = loadedSignatureRef.current;
     const pageSignature = JSON.stringify(params);
     setReadKind(
       loadedPageSignatureRef.current === null
@@ -110,7 +136,7 @@ export function useRequestLogIngressChains({
           ? "refresh"
           : "replace",
     );
-    if (previousSignature !== signature) setChainRowReads({});
+    setChainRowReads({});
     if (state.view !== "ingress_chains" || chainSignatureRef.current !== signature) {
       chainCursorHistoryRef.current.clear();
       chainPageStartRef.current.clear();
@@ -162,27 +188,17 @@ export function useRequestLogIngressChains({
           resolved_target_models: chain.filter_options.attempt_target_models,
         });
         setFilterOptionsLoaded(true);
-        loadedSignatureRef.current = signature;
         loadedPageSignatureRef.current = pageSignature;
         setLastLoadedAt(new Date().toISOString());
       })
       .catch((error: unknown) => {
         if (id !== fetchIdRef.current) return;
-        const stale = loadedPageSignatureRef.current === pageSignature;
-        if (!stale) {
-          setItems([]);
-          setChains([]);
-          setRanking(null);
-          setTotal(0);
-          setNextChainCursor(null);
-          setHasMoreChains(false);
-          setChainPageCounts({ ingress: 0, attempts: 0, rows: 0 });
-          setCoverage(null);
-          chainQueryParamsRef.current = null;
-          loadedSignatureRef.current = null;
-          loadedPageSignatureRef.current = null;
-          setLastLoadedAt(null);
+        if (params.chain_cursor && cursorRejected(error, "chain")) {
+          resetPagination();
+          return;
         }
+        const stale = loadedPageSignatureRef.current === pageSignature;
+        if (!stale) clearPage();
         setFailure({
           message:
             error instanceof Error
@@ -198,28 +214,23 @@ export function useRequestLogIngressChains({
         }
       });
   }, [
+    clearPage,
     messages.requestLogs.loadFailed,
+    resetPagination,
     revision,
     state,
   ]);
 
   useEffect(() => {
     if (!enabled) return;
-    if (debounceRef.current !== null) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(fetchChains, 300);
+    const timer = setTimeout(fetchChains, 300);
     return () => {
-      if (debounceRef.current !== null) clearTimeout(debounceRef.current);
+      clearTimeout(timer);
+      // Revoke both outer and inner reads before the next page's debounce.
+      // A late cursor error must not navigate away from a newer selection.
+      fetchIdRef.current += 1;
     };
-  }, [enabled, fetchChains, revision, state]);
-
-  useEffect(() => {
-    if (enabled) return;
-    if (debounceRef.current !== null) {
-      clearTimeout(debounceRef.current);
-      debounceRef.current = null;
-    }
-    fetchIdRef.current += 1;
-  }, [enabled]);
+  }, [enabled, fetchChains]);
 
   const refresh = useCallback(() => {
     if (enabled) fetchChains();
@@ -230,14 +241,14 @@ export function useRequestLogIngressChains({
       const baseParams = chainQueryParamsRef.current;
       const normalizedIngress = ingressRequestId.trim();
       const normalizedCursor = rowCursor.trim();
-      if (!enabled || !baseParams || !normalizedIngress || !normalizedCursor) {
+      if (!enabled || loading || awaitingRead || !baseParams || !normalizedIngress || !normalizedCursor) {
         return;
       }
 
-      const loadKey = `${normalizedIngress}:${normalizedCursor}`;
+      const id = fetchIdRef.current;
+      const loadKey = `${id}:${normalizedIngress}:${normalizedCursor}`;
       if (rowLoadsInFlightRef.current.has(loadKey)) return;
       rowLoadsInFlightRef.current.add(loadKey);
-      const querySignature = loadedSignatureRef.current;
       setChainRowReads((current) => ({
         ...current,
         [normalizedIngress]: { pending: true, error: null },
@@ -252,7 +263,7 @@ export function useRequestLogIngressChains({
           chain_cursor: undefined,
           row_cursor: normalizedCursor,
         });
-        if (loadedSignatureRef.current !== querySignature) return;
+        if (id !== fetchIdRef.current || baseParams !== chainQueryParamsRef.current) return;
 
         const page = response.items.find(
           (item) => item.ingress_request_id === normalizedIngress,
@@ -281,7 +292,12 @@ export function useRequestLogIngressChains({
           [normalizedIngress]: { pending: false, error: null },
         }));
       } catch (error) {
-        if (loadedSignatureRef.current !== querySignature) return;
+        if (id !== fetchIdRef.current || baseParams !== chainQueryParamsRef.current) return;
+        if (cursorRejected(error, "row")) {
+          resetPagination();
+          if (!state.chain_cursor) fetchChains();
+          return;
+        }
         setChainRowReads((current) => ({
           ...current,
           [normalizedIngress]: {
@@ -296,7 +312,7 @@ export function useRequestLogIngressChains({
         rowLoadsInFlightRef.current.delete(loadKey);
       }
     },
-    [enabled, messages.requestLogs.loadFailed],
+    [awaitingRead, enabled, fetchChains, loading, messages.requestLogs.loadFailed, resetPagination, state.chain_cursor],
   );
 
   const currentChainCursor = state.chain_cursor || "";

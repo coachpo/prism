@@ -12,18 +12,20 @@ interface UseRequestLogsPageDataParams {
   enabled?: boolean;
   revision: number;
   state: RequestLogPageState;
+  setChainCursor: (cursor: string) => void;
 }
 
 /** Page-facing composition over independently owned attempts and chain reads. */
 export function useRequestLogsPageData({
   revision,
   state,
+  setChainCursor,
   enabled = true,
 }: UseRequestLogsPageDataParams) {
   const attemptsEnabled = enabled && state.view !== "ingress_chains";
   const chainsEnabled = enabled && state.view === "ingress_chains";
   const attempts = useRequestLogAttempts({ revision, state, enabled: attemptsEnabled });
-  const chains = useRequestLogIngressChains({ revision, state, enabled: chainsEnabled });
+  const chains = useRequestLogIngressChains({ revision, state, enabled: chainsEnabled, setChainCursor });
   const active = chainsEnabled ? chains : attempts;
   const fallback = chainsEnabled ? attempts : chains;
   const filterOptionsLoaded =

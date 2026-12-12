@@ -210,7 +210,6 @@ export interface StatsRequestParams {
   final_pricing_status?: "priced" | "unpriced" | "ineligible" | "unknown";
   final_unpriced_reason?: RepeatableRequestFilter<string>;
   confirmed_failover?: string;
-  currency_code?: string;
   reporting_currency_epoch?: number | string;
   cost_segment_key?: string;
   sort_by?: string;

@@ -7,7 +7,7 @@ import { useLocale } from "@/i18n/useLocale";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import type { RequestLogListItem } from "@/lib/types";
-import { OperatorClippedBadge, OperatorEmptyState } from "@/shared/design-system";
+import { OperatorEmptyState } from "@/shared/design-system";
 import {
   OperationalTablePagination,
   PaginationLiveStatus,
@@ -40,8 +40,7 @@ interface RequestLogsTableProps {
   sortBy: string;
   sortOrder: "asc" | "desc";
   onSortChange: (key: string) => void;
-  /** True only when the backend's coverage says this window was clipped. */
-  retentionClipped: boolean;
+  coverageIncomplete: boolean;
   /** Next step for a filtered-to-nothing result; omitted when there is none. */
   emptyAction?: ReactNode;
 }
@@ -132,7 +131,7 @@ export function RequestLogsTable({
   sortBy,
   sortOrder,
   onSortChange,
-  retentionClipped,
+  coverageIncomplete,
   emptyAction,
 }: RequestLogsTableProps) {
   const { formatNumber, messages } = useLocale();
@@ -333,24 +332,14 @@ export function RequestLogsTable({
                 className="py-20"
                 icon={<FileSearch className="h-6 w-6" />}
                 title={
-                  retentionClipped
+                  coverageIncomplete
                     ? messages.requestLogs.emptyCoverageClipped
                     : messages.requestLogs.noRequestLogsMatchSlice
                 }
                 description={
-                  retentionClipped ? (
-                    <span className="inline-flex flex-col items-center gap-2">
-                      <span>
-                        {messages.requestLogs.emptyCoverageClippedDescription}
-                      </span>
-                      <OperatorClippedBadge
-                        label={messages.honesty.outsideRetention}
-                        reason={messages.honesty.outsideRetentionReason}
-                      />
-                    </span>
-                  ) : (
-                    messages.requestLogs.attemptsEmptyDescription
-                  )
+                  coverageIncomplete
+                    ? messages.requestLogs.emptyCoverageClippedDescription
+                    : messages.requestLogs.attemptsEmptyDescription
                 }
                 action={emptyAction}
               />

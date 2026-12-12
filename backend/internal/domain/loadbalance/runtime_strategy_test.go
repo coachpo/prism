@@ -29,13 +29,6 @@ func TestRuntimeStrategyFailoverStatusCodes(t *testing.T) {
 	}
 }
 
-func TestRuntimeStrategyHedgePolicyDefaultsDisabled(t *testing.T) {
-	policy := RuntimeStrategy{}.HedgePolicy()
-	if policy.Enabled || policy.Delay != 0 || policy.MaxAdditionalAttempts != 0 {
-		t.Fatalf("expected hedge policy to stay disabled for Ban Policy strategies, got %+v", policy)
-	}
-}
-
 func TestOrderConnectionIDsSingleReturnsOnlyFirstEligibleConnection(t *testing.T) {
 	strategy := RuntimeStrategy{LegacyStrategyType: stringPointer("single")}
 	connections := []ConnectionOrderCandidate{{ID: 4, Priority: 2}, {ID: 3, Priority: 1}, {ID: 2, Priority: 1}}

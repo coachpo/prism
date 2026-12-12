@@ -167,6 +167,20 @@ func TestRuntimeStreamingPassthroughBecomesReadableBeforeUpstreamCompletion(t *t
 		"model":    publicModelID,
 	}, nil)
 	assertStatus(t, response, http.StatusOK)
+	payload := readBeforeUpstreamCompletion(t, upstream, response)
+	if !strings.Contains(payload, `"id":"chatcmpl-phase-2-large-response"`) {
+		t.Fatalf("expected streamed response payload to pass through the upstream id, got %q", payload)
+	}
+	if !strings.Contains(payload, `"usage":{"prompt_tokens":7,"completion_tokens":13,"total_tokens":20}`) {
+		t.Fatalf("expected streamed response payload to pass through upstream usage, got %q", payload)
+	}
+
+	assertLatestRequestLogUsage(t, harness.conn, profileID, false, 7, 13, 20)
+	assertLatestUsageEventUsage(t, harness.conn, profileID, 7, 13, 20)
+}
+
+func readBeforeUpstreamCompletion(t *testing.T, upstream *chunkedLargeResponseUpstream, response *http.Response) string {
+	t.Helper()
 	upstream.waitUntilFirstChunk(t, 5*time.Second)
 
 	readCh := make(chan []byte, 1)
@@ -198,16 +212,7 @@ func TestRuntimeStreamingPassthroughBecomesReadableBeforeUpstreamCompletion(t *t
 	if err != nil {
 		t.Fatalf("read streaming passthrough response tail: %v", err)
 	}
-	payload := string(append(firstChunk, rest...))
-	if !strings.Contains(payload, `"id":"chatcmpl-phase-2-large-response"`) {
-		t.Fatalf("expected streamed response payload to pass through the upstream id, got %q", payload)
-	}
-	if !strings.Contains(payload, `"usage":{"prompt_tokens":7,"completion_tokens":13,"total_tokens":20}`) {
-		t.Fatalf("expected streamed response payload to pass through upstream usage, got %q", payload)
-	}
-
-	assertLatestRequestLogUsage(t, harness.conn, profileID, false, 7, 13, 20)
-	assertLatestUsageEventUsage(t, harness.conn, profileID, 7, 13, 20)
+	return string(append(firstChunk, rest...))
 }
 
 func TestRuntimeLargeNonStreamResponseWaitsForDurableHandoffBeforeCommit(t *testing.T) {
@@ -244,7 +249,9 @@ func newRuntimeLargeResponseRoute(t *testing.T, publicPrefix string, targetPrefi
 	t.Helper()
 	harness := newRuntimeHarness(t)
 	profileID := harness.activeProfileID(t)
-	upstream := newChunkedLargeResponseUpstream(t)
+	upstream := newChunkedLargeResponseUpstream(t,
+		`{"id":"chatcmpl-phase-2-large-response","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"`+strings.Repeat("phase-2-large-response-", 16384),
+		`"}}],"usage":{"prompt_tokens":7,"completion_tokens":13,"total_tokens":20}}`)
 	route := harness.seedProxyRoute(t, runtimeRouteSeed{
 		ProfileID:       profileID,
 		APIFamily:       "openai",
@@ -457,7 +464,7 @@ type chunkedLargeResponseUpstream struct {
 	releaseOnce sync.Once
 }
 
-func newChunkedLargeResponseUpstream(t *testing.T) *chunkedLargeResponseUpstream {
+func newChunkedLargeResponseUpstream(t *testing.T, head, tail string) *chunkedLargeResponseUpstream {
 	t.Helper()
 	upstream := &chunkedLargeResponseUpstream{
 		firstChunk: make(chan struct{}),
@@ -474,11 +481,11 @@ func newChunkedLargeResponseUpstream(t *testing.T) *chunkedLargeResponseUpstream
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, `{"id":"chatcmpl-phase-2-large-response","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"`+strings.Repeat("phase-2-large-response-", 16384))
+		_, _ = io.WriteString(w, head)
 		flusher.Flush()
 		upstream.firstOnce.Do(func() { close(upstream.firstChunk) })
 		<-upstream.release
-		_, _ = io.WriteString(w, `"}}],"usage":{"prompt_tokens":7,"completion_tokens":13,"total_tokens":20}}`)
+		_, _ = io.WriteString(w, tail)
 	}))
 	return upstream
 }

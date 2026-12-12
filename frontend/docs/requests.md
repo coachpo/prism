@@ -40,6 +40,7 @@ Behavioral requirements:
 - `ingress_request_id` must support grouped investigation of all per-attempt rows created by one incoming runtime request.
 - Stale `detail_tab` parameters must be ignored and canonicalized away.
 - Chain continuation must never split an ingress identity across pages; the server returns a signed opaque chain cursor.
+- When a [chain or retained-row cursor is rejected](../../docs/observability-api/request-logs.md#list-request-logs--ingress-chains), notify the operator, clear pagination history and reload the first page with the same filters and order. Other read failures retain their normal retry surface.
 
 ## Data And API Requirements
 

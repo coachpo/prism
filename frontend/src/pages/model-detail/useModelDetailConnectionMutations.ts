@@ -36,6 +36,7 @@ export interface UseModelDetailConnectionMutationsInput
   ) => void;
   /** In-place 422 error for the upstream model id field. */
   setUpstreamModelIdError: (error: string | null) => void;
+  setEndpointNameError: (error: string | null) => void;
   setIsConnectionDialogOpen: (open: boolean) => void;
   setConnections: React.Dispatch<React.SetStateAction<Connection[]>>;
   setAllConnections: React.Dispatch<React.SetStateAction<Connection[]>>;
@@ -60,6 +61,7 @@ export function useModelDetailConnectionMutations({
   customRequestParametersDraft,
   setCustomRequestParametersError,
   setUpstreamModelIdError,
+  setEndpointNameError,
   editingConnection,
   pricingTemplates,
   endpointSourceDefaultName,
@@ -96,6 +98,7 @@ export function useModelDetailConnectionMutations({
     customRequestParametersDraft,
     setCustomRequestParametersError,
     setUpstreamModelIdError,
+    setEndpointNameError,
     editingConnection,
     endpointSourceDefaultName,
     routingScheduleDraft,

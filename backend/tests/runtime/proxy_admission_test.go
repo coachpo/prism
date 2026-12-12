@@ -51,7 +51,7 @@ func TestRuntimeAdmissionSkipsQPSExhaustedConnectionBeforeLaunch(t *testing.T) {
 	harness := newRuntimeHarness(t)
 	activeProfileID := harness.activeProfileID(t)
 	suffix := randomSuffix()
-	strategyID := harness.seedAdaptiveStrategy(t, activeProfileID, "runtime-loadbalance-admission-qps-"+suffix)
+	strategyID := harness.seedLegacyStrategy(t, activeProfileID, "runtime-loadbalance-admission-qps-"+suffix, "round-robin")
 	route := seedSelectorRoute(t, harness, selectorRouteSeed{
 		profileID:  activeProfileID,
 		prefix:     "loadbalance-admission-qps",
@@ -93,7 +93,7 @@ func TestRuntimeAdmissionSkipsQPSExhaustedAnthropicConnectionBeforeLaunch(t *tes
 	harness := newRuntimeHarness(t)
 	activeProfileID := harness.activeProfileID(t)
 	suffix := randomSuffix()
-	strategyID := harness.seedAdaptiveStrategy(t, activeProfileID, "runtime-anthropic-admission-qps-"+suffix)
+	strategyID := harness.seedLegacyStrategy(t, activeProfileID, "runtime-anthropic-admission-qps-"+suffix, "round-robin")
 	route := seedSelectorRoute(t, harness, selectorRouteSeed{
 		profileID:  activeProfileID,
 		apiFamily:  "anthropic",
@@ -133,7 +133,7 @@ func TestRuntimeAdmissionRejectsAllConnectionsBeforeLaunch(t *testing.T) {
 	harness := newRuntimeHarness(t)
 	activeProfileID := harness.activeProfileID(t)
 	suffix := randomSuffix()
-	strategyID := harness.seedAdaptiveStrategy(t, activeProfileID, "runtime-loadbalance-admission-all-rejected-"+suffix)
+	strategyID := harness.seedLegacyStrategy(t, activeProfileID, "runtime-loadbalance-admission-all-rejected-"+suffix, "round-robin")
 	route := seedSelectorRoute(t, harness, selectorRouteSeed{
 		profileID:  activeProfileID,
 		prefix:     "loadbalance-admission-all-rejected",
