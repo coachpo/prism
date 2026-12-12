@@ -9,12 +9,13 @@ import { useRuntimeSelfTest } from "./useRuntimeSelfTest"
 
 interface RuntimeSelfTestPanelProps {
   spec: SelfTestRequestSpec | null
+  imageOnly?: boolean
   context: SelfTestEntryContext
   onBusyChange?: (busy: boolean) => void
   onClose?: () => void
 }
 
-export function RuntimeSelfTestPanel({ spec, context, onBusyChange, onClose }: RuntimeSelfTestPanelProps) {
+export function RuntimeSelfTestPanel({ spec, imageOnly, context, onBusyChange, onClose }: RuntimeSelfTestPanelProps) {
   const { messages } = useLocale()
   const copy = messages.proxyApiKeys
   const test = useRuntimeSelfTest(spec, context)
@@ -22,7 +23,9 @@ export function RuntimeSelfTestPanel({ spec, context, onBusyChange, onClose }: R
   useEffect(() => { onBusyChange?.(busy) }, [busy, onBusyChange])
   return (
     <div className="flex flex-col gap-3">
-      <OperatorCallout intent="warning" description={copy.selfTestCostWarning} />
+      {imageOnly
+        ? <OperatorCallout intent="info" description={copy.imageOnlyVerification} />
+        : <OperatorCallout intent="warning" description={copy.selfTestCostWarning} />}
       {result ? <SelfTestResultPanel result={result} polling={test.runState === "polling"} /> : null}
       {busy ? (
         <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">

@@ -1,5 +1,4 @@
 import { useCallback, useState } from "react";
-import { CheckCircle2 } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -12,23 +11,25 @@ import {
 import { Button } from "@/components/ui/button";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { ApiError } from "@/lib/api";
 import { isValidCurrencyCode } from "@/lib/costing";
 import type {
   CostingSettingsUpdate,
   CurrencyMigrationCard,
-  CurrencyMigrationDraftHeader,
   CurrencyMigrationPreview,
 } from "@/lib/types";
-import { getStaticMessages } from "@/i18n/staticMessages";
+import { useLocale } from "@/i18n/useLocale";
 import { OperatorCallout } from "@/shared/design-system";
-import { formatNumber } from "@/i18n/format";
 import { toast } from "sonner";
+import { CurrencyMigrationConfirmation } from "./CurrencyMigrationConfirmation";
 import {
   currencyMigrationCardSetHasMissingRequiredPrice,
+  migrationPriceFields,
+  priceRoleLabel,
 } from "./currencyMigrationCards";
 import {
-  commitCurrencyMigration,
   prepareCurrencyMigration,
+  reloadMigrationSettings,
   submitCurrencyMigrationPreview,
   type PreparedMigration,
 } from "../../costing/currencyMigrationProtocol";
@@ -41,10 +42,8 @@ interface CurrencyMigrationDialogProps {
 }
 
 const MIGRATION_FORM_ID = "currency-migration-form";
-const STEP_PREVIEW = "preview" as const;
-const STEP_REPAIR = "repair" as const;
-const STEP_COMMIT = "commit" as const;
-type Step = typeof STEP_PREVIEW | typeof STEP_REPAIR | typeof STEP_COMMIT;
+
+type RepairDraft = PreparedMigration & { repairIds: ReadonlySet<number> };
 
 export function CurrencyMigrationDialog({
   open,
@@ -52,15 +51,13 @@ export function CurrencyMigrationDialog({
   currentCosting,
   onMigrated,
 }: CurrencyMigrationDialogProps) {
-  const copy = getStaticMessages().settingsCurrencyMigration;
+  const copy = useLocale().messages.settingsCurrencyMigration;
   const [code, setCode] = useState("");
   const [symbol, setSymbol] = useState("");
-  const [step, setStep] = useState<Step>(STEP_PREVIEW);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<CurrencyMigrationPreview | null>(null);
-  const [draft, setDraft] = useState<CurrencyMigrationDraftHeader | null>(null);
-  const [prepared, setPrepared] = useState<PreparedMigration | null>(null);
+  const [prepared, setPrepared] = useState<RepairDraft | null>(null);
 
   const codeError = code.trim()
     ? isValidCurrencyCode(code.trim())
@@ -72,40 +69,34 @@ export function CurrencyMigrationDialog({
     async (migration: PreparedMigration) => {
       const result = await submitCurrencyMigrationPreview(
         migration,
-        currentCosting,
         code,
         symbol,
         copy.previewFailed,
       );
-      setPrepared(migration);
-      setDraft(result.draft);
       setPreview(result.preview);
-      setStep(STEP_COMMIT);
     },
-    [
-      code,
-      copy.previewFailed,
-      currentCosting,
-      symbol,
-    ],
+    [code, copy.previewFailed, symbol],
   );
 
-  const handlePreview = useCallback(async () => {
-    if (codeError || !code.trim() || !symbol.trim()) {
+  const handlePreview = useCallback(async (restart = false) => {
+    if (loading || codeError || !code.trim() || !symbol.trim()) {
       return;
     }
     setError(null);
     setLoading(true);
     try {
-      const migration = await prepareCurrencyMigration(currentCosting, code);
-      setPrepared(migration);
-      if (migration.rows.some(currencyMigrationCardSetHasMissingRequiredPrice)) {
-        setStep(STEP_REPAIR);
+      const source = restart || error !== null ? await reloadMigrationSettings() : currentCosting;
+      const migration = await prepareCurrencyMigration(source, code);
+      // Keep initially incomplete templates editable through the entire
+      // review. Even the first digit of a decimal makes a price non-empty.
+      const missing = migration.rows.filter(currencyMigrationCardSetHasMissingRequiredPrice);
+      if (missing.length > 0) {
+        setPrepared({ ...migration, repairIds: new Set(missing.map((row) => row.template_id)) });
         return;
       }
       await submitMigration(migration);
-    } catch {
-      setError(copy.previewFailed);
+    } catch (cause) {
+      setError(cause instanceof ApiError && cause.status === 409 ? copy.previewStale : copy.previewFailed);
     } finally {
       setLoading(false);
     }
@@ -113,7 +104,10 @@ export function CurrencyMigrationDialog({
     code,
     codeError,
     copy.previewFailed,
+    copy.previewStale,
     currentCosting,
+    error,
+    loading,
     submitMigration,
     symbol,
   ]);
@@ -130,13 +124,16 @@ export function CurrencyMigrationDialog({
     setLoading(true);
     try {
       await submitMigration(prepared);
-    } catch {
-      setError(copy.previewFailed);
+    } catch (cause) {
+      const stale = cause instanceof ApiError && cause.status === 409;
+      if (stale) setPrepared(null);
+      setError(stale ? copy.previewStale : copy.previewFailed);
     } finally {
       setLoading(false);
     }
   }, [
     copy.previewFailed,
+    copy.previewStale,
     copy.repairMissingRequired,
     prepared,
     submitMigration,
@@ -172,39 +169,12 @@ export function CurrencyMigrationDialog({
     [],
   );
 
-  const handleCommit = useCallback(async () => {
-    if (!preview || !draft || preview.next_epoch === null) {
-      return;
-    }
-    setError(null);
-    setLoading(true);
-    try {
-      await commitCurrencyMigration(preview);
-      await onMigrated();
-      toast.success(
-        copy.commitSucceeded(preview.target_currency_code),
-      );
-      setPreview(null);
-      setPrepared(null);
-      setStep(STEP_PREVIEW);
-      setCode("");
-      setSymbol("");
-      onOpenChange(false);
-    } catch {
-      setError(copy.commitFailed);
-    } finally {
-      setLoading(false);
-    }
-  }, [draft, onMigrated, onOpenChange, preview, copy]);
-
   const handleOpenChange = useCallback(
     (next: boolean) => {
       if (!next) {
         setError(null);
         setPreview(null);
-        setDraft(null);
         setPrepared(null);
-        setStep(STEP_PREVIEW);
         setCode("");
         setSymbol("");
       }
@@ -214,17 +184,34 @@ export function CurrencyMigrationDialog({
   );
 
   return (
-    <AlertDialog open={open} onOpenChange={handleOpenChange}>
-      <AlertDialogContent aria-describedby="currency-migration-description">
+    <AlertDialog open={open} onOpenChange={(next) => {
+      if (!loading) handleOpenChange(next);
+    }}>
+      <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{copy.title}</AlertDialogTitle>
-          <AlertDialogDescription id="currency-migration-description">
+          <AlertDialogDescription>
             {copy.description}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {error ? <OperatorCallout intent="danger" role="alert" description={error} /> : null}
 
-        {step === STEP_PREVIEW ? (
+        {preview ? (
+          <CurrencyMigrationConfirmation
+            preview={preview}
+            onBusyChange={setLoading}
+            onRepreview={() => {
+              setPreview(null);
+              setPrepared(null);
+              void handlePreview(true);
+            }}
+            onCommitted={async () => {
+              await onMigrated();
+              toast.success(copy.commitSucceeded(preview.target_currency_code));
+              handleOpenChange(false);
+            }}
+          />
+        ) : !prepared ? (
           // 真表单：两个代码框里敲回车就走预检，两个必填项也标出来。
           <form
             id={MIGRATION_FORM_ID}
@@ -242,6 +229,7 @@ export function CurrencyMigrationDialog({
                   </FieldLabel>
                   <Input
                     id="migration-currency-code"
+                    disabled={loading}
                     name="target_currency_code"
                     autoComplete="off"
                     maxLength={3}
@@ -261,6 +249,7 @@ export function CurrencyMigrationDialog({
                   </FieldLabel>
                   <Input
                     id="migration-currency-symbol"
+                    disabled={loading}
                     name="target_currency_symbol"
                     autoComplete="off"
                     maxLength={5}
@@ -286,7 +275,7 @@ export function CurrencyMigrationDialog({
               )}
             />
           </form>
-        ) : step === STEP_REPAIR && prepared ? (
+        ) : (
           <div className="flex max-h-[min(60vh,34rem)] flex-col gap-3 overflow-y-auto">
             <OperatorCallout
               intent="warning"
@@ -297,7 +286,7 @@ export function CurrencyMigrationDialog({
                 </>
               }
             />
-            {prepared.rows.filter(currencyMigrationCardSetHasMissingRequiredPrice).map((row) => (
+            {prepared.rows.filter((row) => prepared.repairIds.has(row.template_id)).map((row) => (
               <div
                 key={row.template_id}
                 className="rounded-md border border-border p-3"
@@ -315,15 +304,7 @@ export function CurrencyMigrationDialog({
                       <p className="text-xs font-medium text-muted-foreground sm:col-span-2">
                         {priceRoleLabel(card.card_role, copy)}
                       </p>
-                      {(
-                        [
-                          ["input_price", copy.repairFieldInput],
-                          ["output_price", copy.repairFieldOutput],
-                          ["cached_input_price", copy.repairFieldCached],
-                          ["cache_creation_price", copy.repairFieldCreation],
-                          ["reasoning_price", copy.repairFieldReasoning],
-                        ] as const
-                      ).map(([field, label]) => (
+                      {migrationPriceFields(copy).map(([field, label]) => (
                         <Field key={`${card.card_role}-${field}`}>
                           <FieldLabel
                             htmlFor={`repair-${row.template_id}-${card.card_role}-${field}`}
@@ -332,6 +313,7 @@ export function CurrencyMigrationDialog({
                           </FieldLabel>
                           <Input
                             id={`repair-${row.template_id}-${card.card_role}-${field}`}
+                            disabled={loading}
                             inputMode="decimal"
                             value={card[field] ?? ""}
                             onChange={(event) =>
@@ -351,83 +333,27 @@ export function CurrencyMigrationDialog({
               </div>
             ))}
           </div>
-        ) : preview ? (
-          <div className="flex flex-col gap-3">
-            <OperatorCallout
-              intent="success"
-              description={copy.previewSummary(
-                preview.current_currency_code,
-                preview.target_currency_code,
-                preview.template_count,
-              )}
-            />
-            <div className="max-h-56 overflow-y-auto rounded-md border border-border">
-              <table className="w-full text-sm">
-                <thead className="sticky top-0 bg-background text-left text-xs font-medium text-muted-foreground">
-                  <tr>
-                    <th className="px-3 py-2">{copy.tableTemplate}</th>
-                    <th className="px-3 py-2">{copy.tableReferences}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {preview.template_page.items.map((template) => (
-                    <tr key={template.template_id}>
-                      <td className="px-3 py-2 font-medium">{template.name}</td>
-                      <td className="px-3 py-2 font-mono text-xs">
-                        {formatNumber(template.reference_count)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-              {copy.frozenRevisions}
-            </p>
-          </div>
-        ) : null}
+        )}
 
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={loading}>
-            {copy.cancel}
-          </AlertDialogCancel>
-          {step === STEP_PREVIEW ? (
-            // 页脚在 <form> 外，靠 form 属性把提交按钮接回那张表单。
-            <Button
-              type="submit"
-              form={MIGRATION_FORM_ID}
-              disabled={
-                loading || Boolean(codeError) || !code.trim() || !symbol.trim()
-              }
-            >
-              {loading ? copy.previewing : copy.previewButton}
-            </Button>
-          ) : step === STEP_REPAIR ? (
-            <Button
-              type="button"
-              onClick={() => void handleRepairContinue()}
-              disabled={loading || !prepared}
-            >
-              {loading ? copy.previewing : copy.repairContinue}
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={() => void handleCommit()}
-              disabled={loading}
-            >
-              {loading ? copy.committing : copy.commitButton}
-            </Button>
-          )}
-        </AlertDialogFooter>
+        {!preview && (
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={loading}>{copy.cancel}</AlertDialogCancel>
+            {prepared ? (
+              <Button type="button" onClick={handleRepairContinue} disabled={loading}>
+                {loading ? copy.previewing : copy.repairContinue}
+              </Button>
+            ) : (
+              <Button
+                type="submit"
+                form={MIGRATION_FORM_ID}
+                disabled={loading || Boolean(codeError) || !code.trim() || !symbol.trim()}
+              >
+                {loading ? copy.previewing : copy.previewButton}
+              </Button>
+            )}
+          </AlertDialogFooter>
+        )}
       </AlertDialogContent>
     </AlertDialog>
   );
-}
-
-function priceRoleLabel(role: string, copy: ReturnType<typeof getStaticMessages>["settingsCurrencyMigration"]): string {
-  const labels: Record<string, string> = { standard: copy.priceRoleStandard, tier_base: copy.priceRoleTierBase, tier_above: copy.priceRoleTierAbove, peak: copy.priceRolePeak, offpeak: copy.priceRoleOffpeak }
-  return labels[role] ?? copy.priceRoleUnknown
 }

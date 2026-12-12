@@ -9,7 +9,7 @@ import { useTimezone } from "@/hooks/useTimezone"
 import { api } from "@/lib/api"
 import type { LoadbalanceEventDetail } from "@/lib/types"
 import { OperatorCallout, OperatorLoadingState, OperatorMissingValue, OperatorTypeBadge } from "@/shared/design-system"
-import { encodeObserveReturn, type ObserveReturnPayload } from "@/lib/observeReturn"
+import { eventRequestSearch } from "./eventRequestSearch"
 import { admissionReasonLabel, eventTypeLabel, failureKindLabel, renderEventSummary } from "./eventSummary"
 
 type DetailState =
@@ -125,39 +125,7 @@ function EventDetailBody({ detail, summaryLabel, summaryReason, formatTime, copy
 }) {
   const { messages } = useLocale()
   const banDisabled = detail.ban_mode === "off"
-  const handoffAvailable = detail.request_context_filters != null && detail.request_context_unavailable_reason == null
-  const requestSearch = detail.request_context_filters
-    ? {
-        from_time: detail.request_context_filters.from_time,
-        to_time: detail.request_context_filters.to_time,
-        model_id: detail.request_context_filters.model_id ?? undefined,
-        endpoint_id: detail.request_context_filters.endpoint_id != null ? String(detail.request_context_filters.endpoint_id) : undefined,
-        terminal_target_id: detail.request_context_filters.terminal_target_id != null ? String(detail.request_context_filters.terminal_target_id) : undefined,
-      }
-    : null
-  // The validated return token restores the source event context (window,
-  // filters, sort, cursor and the opened event) when returning from Requests.
-  const observeReturnPayload: ObserveReturnPayload = {
-    v: 1,
-    event_id: detail.event_id,
-    preset: (sourceSearch.preset as ObserveReturnPayload["preset"]) || "24h",
-    from_time: typeof sourceSearch.from_time === "string" ? sourceSearch.from_time : undefined,
-    to_time: typeof sourceSearch.to_time === "string" ? sourceSearch.to_time : undefined,
-    event_type: savedFilter(sourceSearch.event_type),
-    event_failure_kind: savedFilter(sourceSearch.event_failure_kind),
-    event_admission_reason: savedFilter(sourceSearch.event_admission_reason),
-    event_model_id: typeof sourceSearch.event_model_id === "string" ? sourceSearch.event_model_id : undefined,
-    event_endpoint_id: typeof sourceSearch.event_endpoint_id === "string" ? sourceSearch.event_endpoint_id : undefined,
-    event_terminal_target_id: typeof sourceSearch.event_terminal_target_id === "string" ? sourceSearch.event_terminal_target_id : undefined,
-    event_sort_order: sourceSearch.event_sort_order === "asc" ? "asc" : "desc",
-    event_cursor: typeof sourceSearch.event_cursor === "string" ? sourceSearch.event_cursor : undefined,
-    runtime_model_id: typeof sourceSearch.runtime_model_id === "string" ? sourceSearch.runtime_model_id : undefined,
-    runtime_endpoint_id: typeof sourceSearch.runtime_endpoint_id === "string" ? sourceSearch.runtime_endpoint_id : undefined,
-    runtime_terminal_target_id: typeof sourceSearch.runtime_terminal_target_id === "string" ? sourceSearch.runtime_terminal_target_id : undefined,
-    runtime_cursor: typeof sourceSearch.runtime_cursor === "string" ? sourceSearch.runtime_cursor : undefined,
-    runtime_state: savedFilter(sourceSearch.runtime_state),
-  }
-  const observeReturn = encodeObserveReturn(observeReturnPayload)
+  const requestSearch = eventRequestSearch(detail, sourceSearch)
 
   return (
     <>
@@ -243,11 +211,11 @@ function EventDetailBody({ detail, summaryLabel, summaryReason, formatTime, copy
 
         <section className="flex flex-col gap-2 rounded-lg border border-border p-4" aria-labelledby="detail-requests">
           <h3 id="detail-requests" className="text-sm font-medium">{copy.detailRequests}</h3>
-          {handoffAvailable && requestSearch ? (
+          {requestSearch ? (
             <div className="flex flex-col gap-2">
               <Link
                 to="/observe/requests"
-                search={{ ...requestSearch, observe_return: observeReturn }}
+                search={requestSearch}
                 className="inline-flex w-fit items-center gap-2 rounded-lg border border-border bg-panel px-3 py-2 text-sm font-medium hover:bg-inset"
               >
                 <ExternalLink data-icon="inline-start" />
@@ -305,9 +273,4 @@ function ObjectLink({ enabled, label, to }: { enabled: boolean; label: string; t
       {label}
     </Link>
   )
-}
-
-function savedFilter(value: unknown): string | string[] | undefined {
-  if (typeof value === "string") return value
-  return Array.isArray(value) && value.every(item => typeof item === "string") ? value : undefined
 }

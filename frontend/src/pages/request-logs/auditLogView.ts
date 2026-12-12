@@ -39,10 +39,9 @@ export interface AuditBodyText {
 }
 
 /**
- * The backend stores captured bodies as bytea and exposes them base64-encoded
- * (utf8 for every body the runtime captures). Decode to the text the payload
- * viewer renders; non-UTF-8 bytes resolve to a binary marker instead of
- * mojibake. A missing or invalid payload resolves to "not stored".
+ * Base64 represents the retained byte prefix. Even a text response may end
+ * mid-codepoint at the capture limit; never show replacement characters as
+ * if they were part of the original response.
  */
 export function decodeAuditBodyBase64(base64: string | null | undefined): AuditBodyText {
   if (!base64) {

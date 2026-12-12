@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { getStaticMessages } from "@/i18n/staticMessages";
 import type {
@@ -8,7 +8,7 @@ import type {
 
 export function useRetentionJobDetails() {
   const messages = getStaticMessages();
-  const [selectedJob, setSelectedJob] =
+  const [selectedJob, selectJob] =
     useState<GlobalRetentionJobSummary | null>(null);
   const [jobDetail, setJobDetail] = useState<GlobalRetentionJobDetail | null>(
     null,
@@ -26,48 +26,47 @@ export function useRetentionJobDetails() {
     loading: boolean;
     error: string | null;
   }>({ loading: false, error: null });
-  const checkpointCursorRef = useRef<string | null>(null);
-  const partitionCursorRef = useRef<string | null>(null);
+  const sessionRef = useRef<AbortController | null>(null);
+  useEffect(() => () => sessionRef.current?.abort(), []);
+
+  // Evidence cursors belong to one opening, even when the same job is
+  // reopened or retried before a previous page returns.
+  const setSelectedJob = useCallback((job: GlobalRetentionJobSummary | null) => {
+    sessionRef.current?.abort();
+    sessionRef.current = null;
+    selectJob(job);
+    setJobDetail(null);
+    setJobDetailBaseLoading(false);
+    setJobDetailBaseError(null);
+    setCheckpointsLane({ loading: false, error: null });
+    setPartitionsLane({ loading: false, error: null });
+  }, []);
 
   const openJobDetail = useCallback(
     async (job: GlobalRetentionJobSummary) => {
       setSelectedJob(job);
+      const session = new AbortController();
+      sessionRef.current = session;
       setJobDetailBaseLoading(true);
-      setJobDetailBaseError(null);
-      // Both evidence lanes restart with their own cursor when the dialog
-      // target changes; they stay independent of each other afterwards.
-      checkpointCursorRef.current = null;
-      partitionCursorRef.current = null;
-      setCheckpointsLane({ loading: false, error: null });
-      setPartitionsLane({ loading: false, error: null });
       try {
-        const detail = await api.settings.retention.jobs.get(job.id);
-        checkpointCursorRef.current = detail.checkpoints.next_cursor;
-        partitionCursorRef.current = detail.partitions.next_cursor;
-        setJobDetail(detail);
-      } catch (error) {
-        setJobDetail(null);
-        setJobDetailBaseError(
-          error instanceof Error
-            ? error.message
-            : messages.settingsRetentionDeletion.jobDetailFailed,
-        );
+        const detail = await api.settings.retention.jobs.get(job.id, session.signal);
+        if (!session.signal.aborted) setJobDetail(detail);
+      } catch {
+        if (!session.signal.aborted) setJobDetailBaseError(messages.settingsRetentionDeletion.jobDetailFailed);
       } finally {
-        setJobDetailBaseLoading(false);
+        if (!session.signal.aborted) setJobDetailBaseLoading(false);
       }
     },
-    [messages.settingsRetentionDeletion.jobDetailFailed],
+    [messages.settingsRetentionDeletion.jobDetailFailed, setSelectedJob],
   );
 
   /** One evidence lane's append read; the sibling lane is never touched. */
   const loadJobEvidence = useCallback(
     async (kind: "checkpoints" | "partitions") => {
-      if (!selectedJob) return;
-      const cursor =
-        kind === "checkpoints"
-          ? checkpointCursorRef.current
-          : partitionCursorRef.current;
-      if (!cursor) return;
+      const signal = sessionRef.current?.signal;
+      const cursor = jobDetail?.[kind].next_cursor;
+      if (!selectedJob || !signal || !cursor) return;
+      if (kind === "checkpoints" ? checkpointsLane.loading : partitionsLane.loading) return;
       const setLane =
         kind === "checkpoints" ? setCheckpointsLane : setPartitionsLane;
       setLane({ loading: true, error: null });
@@ -76,8 +75,9 @@ export function useRetentionJobDetails() {
           const page = await api.settings.retention.jobs.checkpoints(
             selectedJob.id,
             { cursor },
+            signal,
           );
-          checkpointCursorRef.current = page.next_cursor;
+          if (signal.aborted) return;
           setJobDetail((current) =>
             current
               ? {
@@ -93,8 +93,9 @@ export function useRetentionJobDetails() {
           const page = await api.settings.retention.jobs.partitions(
             selectedJob.id,
             { cursor },
+            signal,
           );
-          partitionCursorRef.current = page.next_cursor;
+          if (signal.aborted) return;
           setJobDetail((current) =>
             current
               ? {
@@ -108,19 +109,17 @@ export function useRetentionJobDetails() {
           );
         }
         setLane({ loading: false, error: null });
-      } catch (error) {
+      } catch {
+        if (signal.aborted) return;
         // The failure belongs to this lane only: its own rows stay, its own
         // retry re-reads the same cursor, and the other lane keeps scrolling.
         setLane({
           loading: false,
-          error:
-            error instanceof Error
-              ? error.message
-              : messages.settingsRetentionDeletion.jobDetailFailed,
+          error: messages.settingsRetentionDeletion.jobDetailFailed,
         });
       }
     },
-    [messages.settingsRetentionDeletion.jobDetailFailed, selectedJob],
+    [messages.settingsRetentionDeletion.jobDetailFailed, selectedJob, jobDetail, checkpointsLane.loading, partitionsLane.loading],
   );
 
   return {

@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useLocale } from "@/i18n/useLocale";
 import { applyRequestLogStatePatch } from "./queryParams";
+import { requestLogWindow } from "./requestLogQuery";
 import type { useRequestLogPageState } from "./useRequestLogPageState";
 import { formatUnpricedReasonLabel } from "@/lib/costing";
 import { getTimeLabel } from "./FiltersBar.constants";
@@ -85,12 +86,12 @@ export function ActiveFilterChips({ actions }: { actions: Actions }) {
   if (state.confirmed_failover) {
     push("confirmed_failover", copy.confirmedFailoverChip, copy.chipOn, () => actions.setConfirmedFailover(false));
   }
-  if (state.time_range !== "24h") {
-    // chip 上显示的是时间窗名字，不是枚举键。
-    push("time_range", copy.timeRange, getTimeLabel(state.time_range), () => actions.setTimeRange("24h"));
+  const range = requestLogWindow(state);
+  if (range !== "signed" && range !== "retained" && (range !== "24h" || state.explicitIngressDay)) {
+    push("time_range", copy.timeRange, getTimeLabel(range), () => actions.setTimeRange("24h", false));
   }
 
-  if (chips.length === 0) return null;
+  if (chips.length === 0 && range !== "signed") return null;
 
   return (
     <div
@@ -98,9 +99,11 @@ export function ActiveFilterChips({ actions }: { actions: Actions }) {
       className="flex flex-wrap items-center gap-1.5"
       aria-label={copy.activeFiltersLabel}
     >
-      <span className="text-[11px] font-medium tracking-[0.04em] text-muted-foreground">
-        {copy.activeFiltersLabel}
-      </span>
+      {chips.length > 0 && (
+        <span className="text-[11px] font-medium tracking-[0.04em] text-muted-foreground">
+          {copy.activeFiltersLabel}
+        </span>
+      )}
       {chips.map((chip) => (
         <span
           key={chip.key}
@@ -129,7 +132,7 @@ export function ActiveFilterChips({ actions }: { actions: Actions }) {
         data-testid="request-logs-clear-filters"
         onClick={actions.clearFilters}
       >
-        {messages.statistics.clearFilters}
+        {range === "signed" ? copy.clearAnalysisFilters : messages.statistics.clearFilters}
       </Button>
     </div>
   );

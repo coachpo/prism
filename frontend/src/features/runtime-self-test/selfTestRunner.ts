@@ -28,6 +28,7 @@ export async function runRuntimeSelfTestDirect(
   spec: SelfTestRequestSpec,
   context: SelfTestEntryContext,
   signal?: AbortSignal,
+  onHeaders?: (headers: Pick<SelfTestDirectResponse, "ingressRequestId" | "statusCode">) => void,
 ): Promise<SelfTestDirectResponse> {
   const headers: Record<string, string> = { ...spec.headers };
   if (context.explicitNoKey || !context.proxyKey) {
@@ -51,6 +52,7 @@ export async function runRuntimeSelfTestDirect(
     statusCode: response.status,
     state: response.ok ? "succeeded" : "http_error",
   };
+  onHeaders?.({ ingressRequestId: direct.ingressRequestId, statusCode: direct.statusCode });
   // Finish receiving the response without retaining diagnostic bodies. A read
   // failure must preserve the already received ID for exact record recovery.
   const reader = response.body?.getReader();

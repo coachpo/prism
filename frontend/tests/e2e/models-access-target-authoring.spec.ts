@@ -1333,6 +1333,10 @@ test("model detail canonicalizes dead tab and one-shot target actions", async ({
   await dialog.locator("#conn-prefill-source").click();
   await page.getByRole("option", { name: "Primary Responses" }).click();
   await expect(upstreamModelId).toHaveValue("provider/Responses-Primary");
+  await expect(dialog.locator("#conn-selected-endpoint")).toBeDisabled();
+  await expect(dialog.locator("#conn-openai-text-capability")).toHaveText(
+    zhCNMessages.modelDetail.openaiTextCapabilityDualNative,
+  );
   await page.reload();
   await page
     .getByTestId("model-detail-feature-page")

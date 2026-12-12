@@ -693,7 +693,14 @@ const pricingRoute = createRoute({
 const requestLogsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/observe/requests",
-  validateSearch: (search) => requestLogSearchSchema.parse(search),
+  validateSearch: (search) => {
+    const validated = requestLogSearchSchema.parse(search);
+    // Keep an omitted exact-lookup window absent through router validation.
+    // The schema's ordinary default would otherwise become an explicit 24h.
+    return validated.ingress_request_id && !search.time_range
+      ? { ...validated, time_range: undefined }
+      : validated;
+  },
   component: ProtectedRequestLogsRoute,
 });
 const requestAuditRoute = createRoute({
@@ -736,7 +743,6 @@ function isDefaultSearchValue(key: string, value: unknown): boolean {
   if (key === "pricing_status" && value === "all") return true;
   if ((key === "status" || key === "status_family") && value === "all")
     return true;
-  if (key === "time_range" && value === "24h") return true;
   return false;
 }
 
@@ -751,6 +757,8 @@ function stringifyPlainSearch(search: Record<string, unknown>): string {
     )
       continue;
     if (isDefaultSearchValue(key, value)) continue;
+    // An exact ingress without a window reads all retained history.
+    if (key === "time_range" && value === "24h" && !search.ingress_request_id) continue;
     if (Array.isArray(value)) {
       for (const item of value) {
         if (item != null && item !== "") params.append(key, String(item));

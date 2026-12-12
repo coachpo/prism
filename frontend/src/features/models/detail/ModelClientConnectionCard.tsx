@@ -1,6 +1,7 @@
 import { CopyButton } from "@/components/CopyButton";
 import { Button } from "@/components/ui/button";
 import { getEffectiveBackendOrigin } from "@/features/runtime-self-test/effectiveOrigin";
+import { supportsTextVerification } from "@/features/runtime-self-test/modelCandidates";
 import { useLocale } from "@/i18n/useLocale";
 import type { ModelConfig } from "@/lib/types";
 import { OperatorCallout, OperatorSectionCard } from "@/shared/design-system";
@@ -14,6 +15,7 @@ export function ModelClientConnectionCard({ model, onNavigateTo }: {
   const origin = getEffectiveBackendOrigin().origin;
   const clientAddress = model.api_family === "openai" ? `${origin}/v1` : origin;
   const canRequest = model.is_enabled && model.direct_request_enabled === true;
+  const canVerify = canRequest && supportsTextVerification(model);
 
   return (
     <OperatorSectionCard title={copy.clientConnectionTitle} description={copy.clientConnectionDescription} contentClassName="flex flex-col gap-3" data-testid="model-client-connection">
@@ -34,10 +36,12 @@ export function ModelClientConnectionCard({ model, onNavigateTo }: {
         </div>
       </div>
       <p className="text-xs text-muted-foreground">{copy.clientKeyHint}</p>
-      {canRequest ? <p className="text-xs text-muted-foreground">{copy.clientVerificationHint}</p> : <OperatorCallout intent="warning" description={model.direct_request_enabled !== true ? copy.clientDirectDisabled : copy.clientModelDisabled} />}
+      {canRequest ? (
+        <p className="text-xs text-muted-foreground">{canVerify ? copy.clientVerificationHint : messages.proxyApiKeys.imageOnlyVerification}</p>
+      ) : <OperatorCallout intent="warning" description={model.direct_request_enabled !== true ? copy.clientDirectDisabled : copy.clientModelDisabled} />}
       <div className="flex flex-wrap gap-2">
         <Button type="button" onClick={() => onNavigateTo("/system/proxy-keys")}>{copy.clientKeyAction}</Button>
-        {canRequest ? <Button type="button" variant="outline" onClick={() => onNavigateTo(`/system/proxy-keys?action=verify&model_id=${encodeURIComponent(model.model_id)}`)}>{copy.clientVerifyAction}</Button> : null}
+        {canVerify ? <Button type="button" variant="outline" onClick={() => onNavigateTo(`/system/proxy-keys?action=verify&model_id=${encodeURIComponent(model.model_id)}`)}>{copy.clientVerifyAction}</Button> : null}
       </div>
     </OperatorSectionCard>
   );

@@ -79,6 +79,7 @@ export function createEditConnectionForm(
     endpoint_id: connection.endpoint_id,
     name: connection.name ?? "",
     is_active: connection.is_active,
+    auth_type: connection.auth_type,
     upstream_model_id: connection.upstream_model_id ?? undefined,
     custom_headers: connection.custom_headers,
     openai_text_capability:
@@ -96,7 +97,6 @@ interface UseModelDetailDialogStateInput {
   apiFamily: ApiFamily | null;
   openAIMode?: OpenAIAcceptedFormat | null;
   globalEndpoints: Endpoint[];
-  initialLockedEndpointId?: number | null;
   ownerModelID?: string | null;
 }
 
@@ -104,7 +104,6 @@ export function useModelDetailDialogState({
   apiFamily,
   openAIMode = null,
   globalEndpoints,
-  initialLockedEndpointId = null,
   ownerModelID = null,
 }: UseModelDetailDialogStateInput) {
   const [isEditModelDialogOpen, setIsEditModelDialogOpen] = useState(false);
@@ -114,7 +113,8 @@ export function useModelDetailDialogState({
   const [editingConnection, setEditingConnection] = useState<Connection | null>(null);
 
   const [createMode, setCreateMode] = useState<"select" | "new">("select");
-  const [selectedEndpointId, setSelectedEndpointId] = useState(initialLockedEndpointId != null ? String(initialLockedEndpointId) : "");
+  const [selectedEndpointId, setSelectedEndpointId] = useState("");
+  const [lockedEndpointId, setLockedEndpointId] = useState<number | null>(null);
   const [newEndpointForm, setEndpointDraft] = useState<EndpointCreate>(() => ({
     ...createDefaultEndpointForm(),
   }));
@@ -165,7 +165,11 @@ export function useModelDetailDialogState({
     }));
   };
 
-  const openConnectionDialog = (connection?: Connection) => {
+  const openConnectionDialog = (source?: Connection | { lockedEndpointId: number }) => {
+    const connection = source && "id" in source ? source : null;
+    const handoffId = source && "lockedEndpointId" in source ? source.lockedEndpointId : null;
+    setLockedEndpointId(handoffId);
+    setSelectedEndpointId(String(connection?.endpoint_id ?? handoffId ?? ""));
     setEndpointNameError(null);
     if (connection) {
       setEditingConnection(connection);
@@ -186,7 +190,6 @@ export function useModelDetailDialogState({
       );
       setNewEndpointForm({ ...createDefaultEndpointForm() });
       setCreateMode("select");
-      setSelectedEndpointId(String(connection.endpoint_id));
     } else {
       setEditingConnection(null);
       setHeaderRows([]);
@@ -198,7 +201,6 @@ export function useModelDetailDialogState({
       setConnectionFormState({ ...createDefaultConnectionForm(apiFamily, openAIMode, ownerModelID) });
       setNewEndpointForm({ ...createDefaultEndpointForm() });
       setCreateMode("select");
-      setSelectedEndpointId("");
     }
 
     setIsConnectionDialogOpen(true);
@@ -212,7 +214,7 @@ export function useModelDetailDialogState({
     isConnectionDialogOpen,
     setIsConnectionDialogOpen,
     editingConnection,
-    lockedEndpointId: initialLockedEndpointId,
+    lockedEndpointId,
     createMode,
     setCreateMode,
     selectedEndpointId,

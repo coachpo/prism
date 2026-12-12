@@ -1,6 +1,41 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { formatTimezoneOffset, formatTimezonePreview } from "./timezone";
+import { api } from "@/lib/api";
+import type { CostingSettingsResponse } from "@/lib/types";
+import {
+  clearUserTimezonePreference, currentUserTimezonePreference, formatTimezoneOffset,
+  formatTimezonePreview, getUserTimezonePreference, primeUserTimezonePreference,
+} from "./timezone";
+
+it("keeps the saved timezone when an invalidated preference read finishes later", async () => {
+  let release!: (value: CostingSettingsResponse) => void;
+  const load = vi.spyOn(api.settings.costing, "get")
+    .mockReturnValueOnce(new Promise((resolve) => { release = resolve; }))
+    .mockResolvedValueOnce({ timezone_preference: "Europe/Helsinki" } as CostingSettingsResponse);
+  const old = getUserTimezonePreference("1:0");
+  clearUserTimezonePreference();
+  await getUserTimezonePreference("1:0");
+  release({ timezone_preference: "UTC" } as CostingSettingsResponse);
+  await old;
+  expect(await getUserTimezonePreference("1:0")).toBe("Europe/Helsinki");
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
+it("preserves an explicit browser timezone through a late read, but not a session change", async () => {
+  let release!: (value: CostingSettingsResponse) => void;
+  const load = vi.spyOn(api.settings.costing, "get")
+    .mockReturnValueOnce(new Promise((resolve) => { release = resolve; }))
+    .mockResolvedValueOnce({ timezone_preference: "Europe/Riga" } as CostingSettingsResponse);
+  const old = getUserTimezonePreference("1:0", true);
+  primeUserTimezonePreference(null);
+  release({ timezone_preference: "UTC" } as CostingSettingsResponse);
+  await old;
+  expect(await getUserTimezonePreference("1:0")).toBeNull();
+  clearUserTimezonePreference();
+  expect(currentUserTimezonePreference()).toBeUndefined();
+  expect(await getUserTimezonePreference("1:0")).toBe("Europe/Riga");
+  expect(load).toHaveBeenCalledTimes(2);
+});
 
 describe("timezone presentation", () => {
   it("keeps IANA daylight-saving offsets tied to the supplied instant", () => {

@@ -542,6 +542,78 @@ describe("request-log list read failure", () => {
     ).toBeInTheDocument();
   });
 
+  it("replaces a custom window with a preset without losing object filters", async () => {
+    HTMLElement.prototype.hasPointerCapture ??= () => false;
+    HTMLElement.prototype.scrollIntoView ??= () => {};
+    const user = userEvent.setup();
+    listRequests.mockResolvedValue(listResponse([]));
+    renderRequestLogsPage("?view=attempts&endpoint=3&cursor=100&from_time=2026-08-12T00:00:00Z&to_time=2026-08-13T00:00:00Z");
+    const range = await screen.findByTestId("request-logs-time-range");
+    await waitFor(() => expect(listRequests).toHaveBeenCalledWith(expect.objectContaining({ time_range: "custom" })));
+    expect(range).toHaveTextContent(getStaticMessages().statistics.customRange);
+    await user.click(range);
+    await user.click(screen.getByRole("option", { name: messages.last7Days }));
+    await waitFor(() => expect(listRequests).toHaveBeenLastCalledWith(expect.objectContaining({ time_range: "7d", endpoint_id: ["3"], offset: 0 })));
+    expect(listRequests.mock.lastCall![0]).not.toHaveProperty("from_time");
+    expect(listRequests.mock.lastCall![0]).not.toHaveProperty("to_time");
+  });
+
+  it.each(["empty", "expired"])("lets the operator exit an %s signed window without replaying its filters", async (result) => {
+    const user = userEvent.setup();
+    if (result === "expired") listRequests.mockRejectedValue(new ApiError("expired", 410, null));
+    else listRequests.mockResolvedValue(listResponse([]));
+    listChains.mockResolvedValue(outerChainResponse("ordinary", "101", 1, null));
+    renderRequestLogsPage("?view=attempts&query_context=signed&final_stream_outcome=upstream_read_error&final_exclude=stream_error_kind,old&cursor=100");
+    if (result === "expired") await screen.findByTestId("request-logs-load-error");
+    else await screen.findByText(messages.noRequestLogsMatchSlice);
+    expect(screen.getByTestId("request-logs-time-range")).toHaveTextContent("错误分析窗口");
+    expect(screen.getByTestId("request-logs-freshness-bar")).toHaveTextContent("错误分析窗口");
+    expect(screen.queryByTestId("request-logs-empty-all-time")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "退出分析并清除筛选" }));
+    await screen.findByTestId("chain-summary-ordinary");
+    expect(listChains.mock.lastCall![0]).toMatchObject({ time_range: "24h", query_context: undefined,
+      final_stream_outcome: undefined, final_exclude: undefined, chain_cursor: undefined });
+  });
+
+  it.each(["priced", "unpriced"])("clears only shortcuts while preserving %s advanced filters", async (status) => {
+    const user = userEvent.setup();
+    listRequests.mockResolvedValue(listResponse([]));
+    renderRequestLogsPage(`?view=attempts&ingress_final_result=failed&pricing_status=${status}&pricing_card_role=peak&pricing_selection_state=selected&cursor=100`);
+    const triage = await screen.findByRole("group", { name: messages.triageLabel });
+    await user.click(within(triage).getByRole("button", { name: messages.triageAll }));
+    await waitFor(() => expect(listRequests).toHaveBeenCalledWith(expect.objectContaining({ offset: 0 })));
+    expect(listRequests.mock.lastCall![0]).toMatchObject({
+      pricing_card_role: "peak", pricing_selection_state: "selected", ingress_final_result: undefined,
+      pricing_status: status === "unpriced" ? undefined : status,
+    });
+  });
+
+  it.each([
+    [100, "endpoint=3", { endpoint_id: ["3"], time_range: "24h" }, "10,001", "10,002"],
+    [300, "query_context=signed&final_exclude=status_code,503", { query_context: "signed", final_exclude: ["status_code", "503"] }, "10,201", "10,202"],
+  ] as const)("pages past a capped attempt count at limit %i without changing the cohort", async (limit, search, filters, start, end) => {
+    const user = userEvent.setup();
+    const count = { total: 10_000, total_is_exact: false, limit };
+    const full = Array.from({ length: limit }, (_, index) => row(String(9901 + index)));
+    listRequests.mockResolvedValueOnce({ ...listResponse(full), ...count, offset: 9900, has_more: true })
+      .mockResolvedValueOnce({ ...listResponse([row("1"), row("2")]), ...count, offset: 9900 + limit });
+    renderRequestLogsPage(`?view=attempts&cursor=9900&limit=${limit}&${search}`);
+    await screen.findByTestId("request-log-row-9901");
+    const next = screen.getByRole("button", { name: tableMessages.nextPage });
+    await user.click(next);
+    await waitFor(() => expect(listRequests).toHaveBeenCalledTimes(2));
+    expect(listRequests.mock.lastCall![0]).toMatchObject({ ...filters, view: "attempts", offset: 9900 + limit, limit });
+    expect(await screen.findByText(tableMessages.resultsRangeAtLeast(start, end, "10,000"))).toBeVisible();
+    expect(next).toBeDisabled();
+    expect(screen.getByRole("button", { name: tableMessages.previousPage })).toBeEnabled();
+  });
+
+  it("does not invent a row range for a past-end attempt page", async () => {
+    listRequests.mockResolvedValue({ ...listResponse([]), offset: 12000, total: 10000, total_is_exact: false });
+    renderRequestLogsPage("?view=attempts&cursor=12000");
+    expect(await screen.findByText(tableMessages.totalRowsAtLeast("10,000"))).toBeVisible();
+  });
+
   it("does not append rows from the old snapshot while refreshing the outer page", async () => {
     const user = userEvent.setup();
     let finish!: (page: ChainResponse) => void;

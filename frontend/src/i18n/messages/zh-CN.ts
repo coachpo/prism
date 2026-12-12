@@ -1289,7 +1289,10 @@ export const zhCNMessages = {
     jobFailed: "失败",
     jobSuperseded: "已被新计划取代",
     jobWaitingForResource: "等待资源",
-    jobWaitingForProtection: "等待正在读取的请求结束",
+    jobWaitingForProtection: "等待查询保护期结束",
+    jobPlanningReclaim: "准备清理过期记录",
+    jobNotStarted: "尚未开始",
+    visibilityUnchanged: "可查询范围未变",
     jobAcquiringPurgeFence: "准备开始清理",
     jobDroppingPartitions: "批量清理历史记录",
     jobDeletingBoundaryRows: "清理剩余记录",
@@ -1511,23 +1514,36 @@ export const zhCNMessages = {
     archiveDescription:
       "只整理已确认不再使用的旧汇率记录，不改变当前货币、价格模板、历史费用或原始汇率数据。",
     archivePreview: "预览归档",
-    archiveSummary: (count: MessageArg, total: MessageArg) =>
-      `已确认 ${count}/${total} 条旧汇率记录不再使用。`,
+    archiveSummary: (count: MessageArg) => `已确认全部 ${count} 条旧汇率记录不再使用。`,
     archiveSucceeded: (count: MessageArg) => `已整理 ${count} 条旧汇率记录。`,
+    archivePreviewFailed: "无法确认全部旧汇率记录都未被使用。尚未归档，请重新预览。",
+    archiveFailed: "未能确认归档结果，请重试。",
+    archiveStale: "货币设置或旧汇率记录已变化，请重新预览归档。",
+    archiveRefreshFailed: (count: MessageArg) => `已整理 ${count} 条旧汇率记录，但未能刷新货币设置。请重试刷新。`,
+    archiving: "正在归档…",
     cancel: "取消",
     code: "货币代码",
     commitButton: "确认更换货币",
     commitFailed: "未能更换货币。请保留当前填写内容，重新检查影响后重试。",
     commitSucceeded: (code: MessageArg) =>
       `已更换为 ${code}，正在使用的价格模板已更新，历史费用保持原样。`,
+    commitRefreshFailed: (code: MessageArg) =>
+      `已更换为 ${code}，但未能刷新货币设置。请重试刷新。`,
+    retryRefresh: "重试刷新",
+    refreshing: "正在刷新…",
     committing: "正在更换货币…",
     description:
-      "更换后，正在使用的价格模板将以新货币计价；旧价格和历史费用保持原样。此操作不可撤销。",
-    frozenRevisions:
-      "新价格只用于后续请求，历史费用不会重新计算。",
+      "新价格只用于后续请求，旧价格和历史费用保持原样。此操作不可撤销。",
     invalidCode: "请输入有效的 3 位货币代码。",
     previewButton: "预览影响",
     previewFailed: "未能检查换币影响。尚未更换货币，请刷新设置后重试。",
+    previewStale: "货币设置或价格模板已变化，请重新预览影响。",
+    repreview: "重新预览影响",
+    loadMore: (count: MessageArg) => `加载更多模板（已加载 ${count} 个）`,
+    pageFailed: "未能加载更多价格模板，请重试。",
+    currentPrice: (code: MessageArg) => `当前（${code}）`,
+    targetPrice: (code: MessageArg) => `更换后（${code}）`,
+    pendingCurrency: "待确认",
     previewing: "正在生成预览...",
     repairContinue: "填写缺失价格并继续预览",
     repairDescription: "部分价格模板缺少完整的当前价格，请先补齐。",
@@ -1552,7 +1568,7 @@ export const zhCNMessages = {
       to: MessageArg,
       templates: MessageArg,
     ) =>
-      `将报告货币从 ${from} 更换为 ${to}，并更新 ${templates} 个价格模板。历史费用不会重新计算。`,
+      `将报告货币从 ${from} 更换为 ${to}，并更新 ${templates} 个价格模板。`,
     symbol: "符号",
     tableReferences: "关联数",
     tableTemplate: "模板",
@@ -1937,6 +1953,8 @@ export const zhCNMessages = {
       "服务连接请在模型详情页的「连接或转发」列表中管理。",
     connectionCopied: "服务连接已复制",
     connectionCreated: "服务连接已创建",
+    connectionCreatedRefreshFailed: "服务连接已创建，但列表未能更新。请刷新模型详情，无需重复创建。",
+    connectionUpdatedRefreshFailed: "服务连接已更新，但列表未能刷新。请重新读取模型详情，无需重复保存。",
     connectionDeleted: "服务连接已删除",
     connectionUpdated: "服务连接已更新",
     fetchModelDetailsFailed: "加载模型详情失败",
@@ -2333,6 +2351,8 @@ export const zhCNMessages = {
     successBasis: "口径：最近 24 小时内该模型的成功请求占比。",
     p95Basis: "口径：最近 24 小时内该模型的 P95 响应时长。",
     requestsBasis: "口径：最近 24 小时内该模型的请求条数。",
+    listStale: (time: MessageArg) => `模型列表未更新，上次读取于 ${time}`,
+    listStaleReason: "未能读取最新配置。请刷新后再核对模型状态。",
     metricsUnavailable: "指标读取失败",
     metricsUnavailableReason:
       "这次指标读取没有成功，因此不显示数字；这不代表该模型没有流量。",
@@ -3421,6 +3441,7 @@ export const zhCNMessages = {
     configureModels: "配置模型",
     verifyAccessModelUnavailable: "原先选择的模型已不可用。请从列表中重新选择，再发送测试请求。",
     verifyAccessSelectModel: "选择要验证的模型",
+    imageOnlyVerification: "该模型仅支持图片，无法发送文本测试。请在客户端使用对应的图片接口。",
     copyModel: "复制模型名称",
     accessClientHelp: "把接入地址、模型名称和密钥填入客户端对应设置。",
     verifyAccessAuthOff: "目前无需密钥即可访问 Prism。已为你选择不带密钥测试。",
@@ -3885,6 +3906,8 @@ export const zhCNMessages = {
     requestNotFoundDescription: (id: MessageArg) =>
       `找不到请求 #${id} 的记录。请核对编号，或返回列表查找。`,
     requestLogsAllTime: "全部时间",
+    analysisWindow: "错误分析窗口",
+    clearAnalysisFilters: "退出分析并清除筛选",
     // 「全部」在后端解析成保留期内的全部；不写出实际窗口，操作者会把它读成全部历史。
     windowBasis: (range: MessageArg) => `口径：${range}`,
     windowEffectiveRange: (from: MessageArg, to: MessageArg) =>
@@ -4411,6 +4434,8 @@ export const zhCNMessages = {
     ttDrillDownEndpointsFailed: "服务列表读取失败。请重试，以确认有哪些服务可查看。",
     ttDrillDownLoading: "正在读取服务使用情况…",
     ttDrillDownEmpty: "所选时间范围内没有服务使用记录。",
+    ttPageUnavailable: "结果已变化，本页已没有记录。",
+    ttFirstPage: "返回第一页",
     ttDrillDownMore: (shown: MessageArg, total: MessageArg) =>
       `显示前 ${shown} 个，共 ${total} 个模型服务`,
     retry: "重试",
@@ -4715,8 +4740,7 @@ export const zhCNMessages = {
     eventsTitle: "负载均衡事件",
     eventsDescription: "查看已保存的重试、暂停、恢复和请求被拒绝的记录。",
     errorPanelTitle: "错误分析",
-    errorPanelDescription:
-      "点击左侧任一条目，右侧流水立即按它过滤；不必离开本页。",
+    errorPanelDescription: "选择状态码或响应结果查看匹配记录。",
 
     // 异常工作台：排名与流水并置。
     workbenchStreamTitle: "匹配的请求记录",
@@ -4739,6 +4763,9 @@ export const zhCNMessages = {
     clientDisconnected: "客户端中断",
     httpFailuresTitle: "HTTP 失败",
     streamDiagnosticsTitle: "响应中断与失败",
+    otherHttpStatuses: "其他 HTTP 状态码",
+    otherStreamOutcomes: "其他响应结果",
+    otherStreamErrorKinds: "其他中断原因",
     noErrors: "所选时间范围内没有已记录的错误。",
     activityTitle: "近期活动",
     activityDescription:

@@ -185,12 +185,25 @@ export function RequestLogsTable({
   const visibleCount = Math.ceil(containerHeight / ROW_HEIGHT) + OVERSCAN * 2;
   const endIndex = Math.min(items.length, startIndex + visibleCount);
 
-  const pageEnd = total > 0 ? Math.min(offset + limit, total) : 0;
-  const hasPrev = offset > 0;
-  const hasNext = hasMoreRows;
   // A replace read withdraws the old page: its rows belong to the previous
   // URL and must not masquerade as the target page while it loads.
-  const showPendingRows = replacing;
+  const hasCurrentRows = !replacing && items.length > 0;
+  const awaitingPage = loading && !hasCurrentRows;
+  const countLabel = totalIsExact
+    ? tableCopy.totalRows
+    : tableCopy.totalRowsAtLeast;
+  // The lower-bound range already states the count. Only an exact range
+  // needs the separate total prefix supplied by the shared pager.
+  const totalPrefix = totalIsExact && hasCurrentRows ? countLabel : undefined;
+  const resultsLabel = (start: string, end: string, count: string) => {
+    if (awaitingPage) return "";
+    // A deep link can outlive the page it pointed at. A nonzero cohort
+    // with an empty page has a count, but no first or last row to display.
+    if (items.length === 0) return countLabel(count);
+    return totalIsExact
+      ? tableCopy.resultsRange(start, end, count)
+      : tableCopy.resultsRangeAtLeast(start, end, count);
+  };
 
   return (
     // 结果区块由一个真 h2 命名；壳上必须有高度上限，否则内层的 flex-1 永远
@@ -207,7 +220,7 @@ export function RequestLogsTable({
         {copy.rowOpensDetailHint}
       </span>
       <PaginationLiveStatus
-        message={showPendingRows ? tableCopy.loadingTargetPage : null}
+        message={replacing ? tableCopy.loadingTargetPage : null}
       />
       {/* 等待期不播报的话，「还在读」与「没有数据」在读屏用户那里完全一样。 */}
       <PaginationLiveStatus
@@ -398,27 +411,23 @@ export function RequestLogsTable({
         </div>
       </div>
 
-      {/* 分页行走共享实现：「共 N 条」在左、页控件与页大小在右。
-          总数不精确时换用「共超过 N 条」，不把估计值写成确数。 */}
       <OperationalTablePagination
         pending={loading}
         loadingLabel={tableCopy.loadingTargetPage}
         currentPageIndex={Math.floor(offset / Math.max(limit, 1))}
         startIndex={offset}
-        endIndex={pageEnd}
+        endIndex={offset + items.length}
         totalRows={total}
         formatNumber={formatNumber}
-        hasPreviousPage={hasPrev}
-        hasNextPage={hasNext}
+        hasPreviousPage={offset > 0}
+        hasNextPage={hasMoreRows}
         onPreviousPage={onPreviousPage}
         onNextPage={onNextPage}
         previousLabel={tableCopy.previousPage}
         nextLabel={tableCopy.nextPage}
-        resultsLabel={
-          totalIsExact ? tableCopy.resultsRange : tableCopy.resultsRangeAtLeast
-        }
-        totalLabel={totalIsExact ? tableCopy.totalRows : tableCopy.totalRowsAtLeast}
-        zeroLabel={tableCopy.zeroResults}
+        resultsLabel={resultsLabel}
+        totalLabel={totalPrefix}
+        zeroLabel={awaitingPage ? "" : tableCopy.zeroResults}
         pageSize={{
           ariaLabel: tableCopy.pageSize,
           onChange: onSetLimit,

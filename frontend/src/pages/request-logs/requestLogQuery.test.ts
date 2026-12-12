@@ -4,7 +4,7 @@ import {
   buildRequestLogQueryParams,
   requestLogQuerySignature,
 } from "./requestLogQuery";
-import { parsePageSearch } from "./queryParams";
+import { parsePageSearch, stateToSearch } from "./queryParams";
 import { buildExportParams } from "./requestLogsCsv";
 
 describe("request-log query projection", () => {
@@ -37,6 +37,15 @@ describe("request-log query projection", () => {
         expect(params).not.toHaveProperty(key);
       }
     }
+  });
+
+  it.each(["attempts", "ingress_chains"])("keeps an explicit 24h on exact %s through navigation and export", (view) => {
+    const state = parsePageSearch({ view, ingress_request_id: "old-ingress", time_range: "24h" });
+    const restored = parsePageSearch(stateToSearch(state));
+    for (const params of [buildRequestLogQueryParams(restored), buildExportParams(restored)]) {
+      expect(params).toMatchObject({ ingress_request_id: "old-ingress", time_range: "24h" });
+    }
+    expect(stateToSearch(parsePageSearch({ view }))).not.toHaveProperty("time_range");
   });
 
   it("keeps chain cursor navigation in one query scope", () => {

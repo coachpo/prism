@@ -9,6 +9,7 @@ import {
 import {
   splitRequestFilterValues,
   type RequestLogPageState,
+  type TimeRange,
 } from "./queryParams";
 
 export interface RequestLogFilterOptions {
@@ -26,32 +27,31 @@ export const EMPTY_REQUEST_LOG_FILTER_OPTIONS: RequestLogFilterOptions = {
 };
 
 /**
- * An exact ingress lookup on the default window sends no bounds, so the server
- * resolves it against all retained history.
+ * The active window drives both presentation and the list/CSV wire projection.
+ * Signed analysis owns its bounds; an unbounded ingress lookup reads retained history.
  */
-export function exactIngressReadsRetainedBounds(
-  state: Pick<RequestLogPageState, "ingress_request_id" | "time_range">,
-): boolean {
-  return Boolean(state.ingress_request_id) && state.time_range === "24h";
+export function requestLogWindow(
+  state: Pick<RequestLogPageState, "query_context" | "from_time" | "to_time" | "ingress_request_id" | "time_range" | "explicitIngressDay">,
+): TimeRange | "signed" | "custom" | "retained" {
+  if (state.query_context) return "signed";
+  if (state.from_time && state.to_time) return "custom";
+  if (state.ingress_request_id && state.time_range === "24h" && !state.explicitIngressDay) return "retained";
+  return state.time_range;
 }
 
 export function buildRequestLogTimeParams(
   state: RequestLogPageState,
 ): Partial<StatsRequestParams> {
-  const hasQueryContext = Boolean(state.query_context);
-  const isCustom = Boolean(state.from_time && state.to_time);
-  // Preset only sends time_range; custom only sends paired boundaries;
-  // signed query_context window is authoritative and suppresses browser time.
-  if (hasQueryContext) return {};
-  if (isCustom) {
+  const range = requestLogWindow(state);
+  if (range === "signed" || range === "retained") return {};
+  if (range === "custom") {
     return {
       time_range: "custom",
       [STATS_FROM_TIME_PARAM]: state.from_time,
       to_time: state.to_time,
     };
   }
-  if (exactIngressReadsRetainedBounds(state)) return {};
-  return { time_range: state.time_range };
+  return { time_range: range };
 }
 
 export function buildRequestLogFilterParams(

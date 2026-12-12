@@ -3,7 +3,7 @@ import type { Dispatch, SetStateAction } from "react";
 import { isValidCurrencyCode } from "@/lib/costing";
 import { api } from "@/lib/api";
 import { getStaticMessages } from "@/i18n/staticMessages";
-import { clearUserTimezonePreference } from "@/lib/timezone";
+import { primeUserTimezonePreference } from "@/lib/timezone";
 import type { CostingSettingsUpdate } from "@/lib/types";
 import { toast } from "sonner";
 import type { SettingsSaveSection } from "../settingsSaveTypes";
@@ -60,7 +60,7 @@ export function useCostingSettingsSave({
           expected_updated_at: baseline.expected_updated_at ?? null,
         });
         const normalizedSaved = normalizeCostingForm(saved);
-        clearUserTimezonePreference();
+        primeUserTimezonePreference(normalizedSaved.timezone_preference ?? null);
         setCostingForm((prev) => ({
           ...prev,
           report_currency_code: normalizedSaved.report_currency_code,

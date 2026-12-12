@@ -158,6 +158,15 @@ describe("ProxyKeySecretDialog unacknowledged session", () => {
     expect(screen.getByLabelText("可用模型")).toHaveValue("claude-sonnet-4-5")
   })
 
+  it("keeps image-only client settings copyable without offering text generation", async () => {
+    const user = userEvent.setup()
+    renderDialog(session(), { models: [{ ...models[0], openai_accepted_format: null, openai_image_operations: "generations" }] })
+    expect(screen.getByRole("button", { name: "发送测试请求" })).toBeDisabled()
+    await user.click(screen.getByRole("button", { name: "复制接入地址" }))
+    expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/v1`)
+    expect(screen.getByRole("button", { name: "完成并关闭" })).toBeDisabled()
+  })
+
   it("blocks close attempts until acknowledged (Escape/close request)", async () => {
     const user = userEvent.setup()
     const { handlers } = renderDialog(session())
@@ -193,6 +202,8 @@ describe("ProxyKeySecretDialog unacknowledged session", () => {
     renderDialog(session(), { models: [] })
     expect(screen.getByText("pm-secret-value-1a2b3c4d5e6f")).toBeTruthy()
     expect(screen.getByText(/还没有可供客户端调用的模型/)).toBeVisible()
+    expect(screen.getByText("请选择可用模型以获取接入地址。")).toBeVisible()
+    expect(screen.queryByRole("button", { name: "复制接入地址" })).toBeNull()
     expect(screen.getByRole("button", { name: "发送测试请求" })).toBeDisabled()
     expect(screen.getByRole("button", { name: "复制密钥" })).toBeEnabled()
   })

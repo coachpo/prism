@@ -91,6 +91,7 @@ export interface RequestLogPageState {
   pricing_card_role: PricingCardRoleFilter | "";
   pricing_selection_state: PricingSelectionStateFilter | "";
   time_range: TimeRange;
+  explicitIngressDay?: boolean;
   from_time: string;
   to_time: string;
   observe_return: string;
@@ -145,9 +146,13 @@ export const TOKEN_BOUND_REQUEST_FILTER_DEFAULTS = {
 function chainCompatibleState(
   state: RequestLogPageState,
 ): RequestLogPageState {
+  // Chains have a single status selector. Do not retain an attempt-only
+  // disjunction whose first value would silently become the whole query.
+  const statuses = splitRequestFilterValues(state.status_code);
   return {
     ...state,
     ...(state.query_context ? TOKEN_BOUND_REQUEST_FILTER_DEFAULTS : {}),
+    status_code: statuses?.length === 1 && statuses[0] !== "__null__" ? statuses[0] : "",
     api_family: "",
     row_kind: "",
     attempt_trigger: "",
@@ -295,6 +300,7 @@ export function parsePageSearch(search: Record<string, unknown>): RequestLogPage
     pricing_card_role: parseEnum(search.pricing_card_role, ["", ...PRICING_CARD_ROLE_OPTIONS] as const, DEFAULTS.pricing_card_role),
     pricing_selection_state: parseEnum(search.pricing_selection_state, ["", ...PRICING_SELECTION_STATE_OPTIONS] as const, DEFAULTS.pricing_selection_state),
     time_range: parseEnum(search.time_range, TIME_RANGE_OPTIONS, DEFAULTS.time_range),
+    explicitIngressDay: Boolean(search.ingress_request_id) && search.time_range === DEFAULTS.time_range,
     from_time: normalizeSearchString(search.from_time),
     to_time: normalizeSearchString(search.to_time),
     observe_return: normalizeSearchString(search.observe_return),
@@ -384,7 +390,7 @@ export function stateToSearch(state: RequestLogPageState): Record<string, string
   if (state.from_time && state.to_time) {
     search.from_time = state.from_time;
     search.to_time = state.to_time;
-  } else if (state.time_range !== DEFAULTS.time_range) {
+  } else if (state.time_range !== DEFAULTS.time_range || (state.ingress_request_id && state.explicitIngressDay)) {
     search.time_range = state.time_range;
   }
   if (state.observe_return) search.observe_return = state.observe_return;

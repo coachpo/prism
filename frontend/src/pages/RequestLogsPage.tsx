@@ -8,7 +8,7 @@ import { useRequestLogPageState } from "./request-logs/useRequestLogPageState";
 import { useRequestLogDetail } from "./request-logs/useRequestLogDetail";
 import { useRequestLogsPageData } from "./request-logs/useRequestLogsPageData";
 import { downloadRequestLogsCsv } from "./request-logs/requestLogsCsv";
-import { exactIngressReadsRetainedBounds } from "./request-logs/requestLogQuery";
+import { requestLogWindow } from "./request-logs/requestLogQuery";
 import {
   DEFAULT_CHAIN_COLUMN_PREFERENCES,
   DEFAULT_COLUMN_PREFERENCES,
@@ -231,12 +231,11 @@ export function RequestLogsPage() {
 
   // 「全部」在后端解析成保留期内的全部，不是全部历史。选择器上写什么，
   // 这里就必须写出它实际解析成了哪个窗口，以及更早的记录去了哪里。
+  const range = requestLogWindow(state);
   const declaredWindowLabel =
-    state.from_time && state.to_time
+    range === "custom"
       ? `${format(state.from_time)} — ${format(state.to_time)}`
-      : getTimeLabel(
-          exactIngressReadsRetainedBounds(state) ? "all" : state.time_range,
-        );
+      : getTimeLabel(range);
   const windowBasis = [
     messages.requestLogs.windowBasis(declaredWindowLabel),
     coverage
@@ -250,11 +249,7 @@ export function RequestLogsPage() {
     .join(" · ");
 
   const notice = coverageNotice(coverage, messages.honesty);
-  // 精确查找本来就读全部保留数据，「改为全部时间」不会多出任何一行。
-  const canWidenToAllTime =
-    state.time_range !== "all" &&
-    !(state.from_time && state.to_time) &&
-    !exactIngressReadsRetainedBounds(state);
+  const canWidenToAllTime = !["signed", "custom", "retained", "all"].includes(range);
   const emptyStateAction =
     canWidenToAllTime || actions.hasActiveFilters ? (
       <>
@@ -512,24 +507,8 @@ export function RequestLogsPage() {
                     : "desc";
                 actions.setSort(key, nextOrder);
               }}
-              onNextPage={() => {
-                if (
-                  state.view === "ingress_chains" &&
-                  hasMoreChains &&
-                  nextChainCursor
-                ) {
-                  actions.setChainCursor(nextChainCursor);
-                } else if (hasMoreRows) {
-                  actions.goToNextPage(total);
-                }
-              }}
-              onPreviousPage={() => {
-                if (state.view === "ingress_chains") {
-                  actions.setChainCursor("");
-                } else {
-                  actions.goToPreviousPage();
-                }
-              }}
+              onNextPage={actions.goToNextPage}
+              onPreviousPage={actions.goToPreviousPage}
               formatTimestamp={format}
             />
           )}

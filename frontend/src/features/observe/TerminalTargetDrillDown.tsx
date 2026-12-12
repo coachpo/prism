@@ -3,6 +3,8 @@ import { useTerminalTargetDetails, type TerminalTargetScope } from "./useTermina
 import { stampRepeatsPage, useObservePageGeneratedAt } from "./observeStampReference";
 import { useTimezone } from "@/hooks/useTimezone";
 import { coverageNotice } from "@/shared/coverageNotice";
+import { OperationalTablePagination } from "@/shared/table/paginationControls";
+import { OperationalTableSkeletonRows } from "@/shared/table/operationalTable";
 import { Link } from "@tanstack/react-router";
 import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import { useLocale } from "@/i18n/useLocale";
@@ -123,6 +125,8 @@ export function TerminalTargetDrillDown({
         {endpoints?.map((endpoint) => {
           const isOpen = expanded.has(endpoint.id);
           const detail = details.get(endpoint.id);
+          const response = detail?.response;
+          const changingPage = response && detail?.requestedOffset !== response.offset;
           const endpointLabel = endpoint.name ?? endpoint.base_url;
           // 展开的面板要声明自己是被这个触发器控制的区域，并借端点名做名字：
           // 否则读屏用户知道「已展开」，却没法从触发器跳到被展开的内容。
@@ -170,20 +174,20 @@ export function TerminalTargetDrillDown({
                   className="border-t border-border px-3 py-2"
                 >
                   {detail?.response && (stampShown || detail.response.coverage.complete === false) && <p className="text-xs text-muted-foreground">{messages.observe.fragmentSampled}：{format(detail.response.generated_at)}；{format(detail.response.coverage.effective_from_time)} — {format(detail.response.coverage.effective_to_time)}</p>}
-                  {detail?.phase === "error" && detail.response && <OperatorStalenessBadge label={messages.observe.staleDataNote} reason={detail.error ?? undefined} />}
-                  {!detail || (detail.phase === "loading" && !detail.response) ? (
-                    <p
-                      className="text-xs text-muted-foreground"
-                      aria-busy="true"
-                    >
-                      {messages.observe.ttDrillDownLoading}
-                    </p>
-                  ) : detail.phase === "error" && !detail.response ? (
+                  {detail?.phase === "error" && (
                     <div
                       className="flex items-center gap-2"
                       data-testid="tt-drilldown-error"
                     >
-                      <p className="text-xs text-destructive">{detail.error}</p>
+                      {response && !changingPage ? (
+                        <OperatorStalenessBadge label={messages.observe.staleDataNote} reason={detail.error ?? undefined} />
+                      ) : (
+                        <p role="alert" className="text-xs text-failing">
+                          {response
+                            ? messages.operationalTable.pageLoadFailed(Math.floor(detail.requestedOffset / response.limit) + 1)
+                            : detail.error}
+                        </p>
+                      )}
                       <Button
                         variant="outline"
                         size="sm"
@@ -193,12 +197,24 @@ export function TerminalTargetDrillDown({
                         <RefreshCw className="size-3" />
                         {messages.observe.retry}
                       </Button>
+                      {response && changingPage && detail.requestedOffset > 0 && (
+                        <Button variant="ghost" size="sm" onClick={() => load(endpoint.id, { offset: 0, limit: response.limit })}>
+                          {messages.observe.ttFirstPage}
+                        </Button>
+                      )}
                     </div>
-                  ) : detail.response ? (
+                  )}
+                  {!detail || (detail.phase === "loading" && !response) ? (
+                    <p role="status" className="text-xs text-muted-foreground" aria-busy="true">
+                      {messages.observe.ttDrillDownLoading}
+                    </p>
+                  ) : response && !(detail.phase === "error" && changingPage) ? (
                     <TerminalTargetTable
                       endpointLabel={endpointLabel}
-                      response={detail.response}
+                      response={response}
                       scope={scope}
+                      pendingOffset={detail.phase === "loading" ? detail.requestedOffset : null}
+                      onPage={(offset) => load(endpoint.id, { offset, limit: response.limit })}
                     />
                   ) : null}
                 </div>
@@ -239,7 +255,7 @@ function EndpointSummary({
           formatNumber(samples.observation_count),
         )}
       </span>
-      {response.total > response.items.length ? (
+      {response.offset === 0 && response.total > response.items.length ? (
         <OperatorClippedBadge
           label={copy.seriesTruncatedLabel}
           reason={copy.ttDrillDownMore(response.items.length, response.total)}
@@ -253,15 +269,33 @@ function TerminalTargetTable({
   endpointLabel,
   response,
   scope,
+  pendingOffset,
+  onPage,
 }: {
   endpointLabel: string;
   response: TerminalTargetStatisticsResponse;
   scope: TerminalTargetScope;
+  pendingOffset: number | null;
+  onPage: (offset: number) => void;
 }) {
-  const { messages } = useLocale();
+  const { messages, formatNumber } = useLocale();
   const copy = messages.observe;
+  const pager = messages.operationalTable;
+  const { offset, limit, total, items } = response;
+  const loadingLabel = pendingOffset === null ? undefined : pager.loadingPage(Math.floor(pendingOffset / limit) + 1);
   const notice = coverageNotice(response.coverage, messages.honesty);
-  if (response.items.length === 0) {
+  if (items.length === 0 && offset > 0) {
+    return (
+      <div className="flex items-center gap-2 text-xs">
+        {notice && <OperatorClippedBadge {...notice} />}
+        <span role="status">{loadingLabel ?? copy.ttPageUnavailable}</span>
+        <Button size="sm" variant="outline" disabled={pendingOffset !== null} onClick={() => onPage(0)}>
+          {copy.ttFirstPage}
+        </Button>
+      </div>
+    );
+  }
+  if (items.length === 0) {
     // 一行文案就够：一句「没有统计」不值得 238px 的居中空态，
     // 它会让空端点和有 1885 次请求的端点占一样的视觉权重。
     return (
@@ -304,15 +338,32 @@ function TerminalTargetTable({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {response.items.map((item) => (
+          {pendingOffset !== null && pendingOffset !== offset ? (
+            <OperationalTableSkeletonRows columns={7} label={loadingLabel} />
+          ) : items.map((item) => (
             <TerminalTargetRow key={item.connection_id} item={item} />
           ))}
         </TableBody>
       </Table>
-      {response.total > response.items.length ? (
-        <p className="text-xs text-muted-foreground">
-          {copy.ttDrillDownMore(response.items.length, response.total)}
-        </p>
+      {total > items.length ? (
+        <OperationalTablePagination
+          pending={pendingOffset !== null}
+          loadingLabel={loadingLabel}
+          currentPageIndex={Math.floor(offset / limit)}
+          startIndex={offset}
+          endIndex={offset + items.length}
+          totalRows={total}
+          formatNumber={formatNumber}
+          hasPreviousPage={offset > 0}
+          hasNextPage={offset + items.length < total}
+          onPreviousPage={() => onPage(Math.max(0, offset - limit))}
+          onNextPage={() => onPage(offset + limit)}
+          previousLabel={pager.previousPage}
+          nextLabel={pager.nextPage}
+          resultsLabel={pager.resultsRange}
+          totalLabel={pager.totalRows}
+          zeroLabel={pager.zeroResults}
+        />
       ) : null}
     </div>
   );

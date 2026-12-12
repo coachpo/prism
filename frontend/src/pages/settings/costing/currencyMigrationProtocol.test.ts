@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { clearSharedReferenceData, getSharedModels, getSharedPricingTemplates } from "@/lib/referenceData";
 
 import type {
   CostingSettingsUpdate,
@@ -8,6 +9,7 @@ import type {
 } from "@/lib/types";
 
 const mocks = vi.hoisted(() => ({
+  version: 1,
   listPage: vi.fn(),
   inventoryTemplates: vi.fn(),
   draftCreate: vi.fn(),
@@ -19,7 +21,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/api", () => ({
   api: {
+    models: { list: async () => [{ access_targets: [{ connection: { pricing_template: { version: mocks.version } } }] }] },
     pricingTemplates: {
+      list: async () => [{ version: mocks.version }],
       listPage: mocks.listPage,
     },
     settings: {
@@ -78,6 +82,8 @@ function preparedRows(count: number): CurrencyMigrationDraftChunkItem[] {
 describe("currency migration protocol", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearSharedReferenceData();
+    mocks.version = 1;
   });
 
   it("uses the immutable inventory for same-currency repair", async () => {
@@ -121,9 +127,12 @@ describe("currency migration protocol", () => {
     });
   });
 
-  it("chunks the draft before sealing and previewing with CAS witnesses", async () => {
+  it("chunks the draft with UUIDv4 identities even on a LAN origin without randomUUID", async () => {
+    const cryptoWithoutUUID = { getRandomValues: crypto.getRandomValues.bind(crypto) };
+    vi.stubGlobal("crypto", cryptoWithoutUUID);
     const migration: PreparedMigration = {
       rows: preparedRows(101),
+      settings: costing({ reporting_currency_epoch: "4" }),
       names: {},
       inventoryId: "inventory-1",
       inventoryHash: "inventory-hash",
@@ -142,12 +151,16 @@ describe("currency migration protocol", () => {
 
     const result = await submitCurrencyMigrationPreview(
       migration,
-      costing({ reporting_currency_epoch: "4" }),
       " eur ",
       " € ",
       "preview failed",
-    );
+    ).finally(() => vi.unstubAllGlobals());
 
+    const { draft_id, migration_operation_id } = mocks.draftCreate.mock.calls[0][0];
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+    expect(draft_id).toMatch(uuid);
+    expect(migration_operation_id).toMatch(uuid);
+    expect(draft_id).not.toBe(migration_operation_id);
     expect(mocks.draftCreate).toHaveBeenCalledWith(expect.objectContaining({
       operation_kind: "currency_cutover",
       target_currency_code: "EUR",
@@ -179,19 +192,28 @@ describe("currency migration protocol", () => {
     });
   });
 
-  it("commits only the server-issued preview witnesses", async () => {
+  it.each(["currency_cutover", "repair_same_currency"])("commits only the preview witnesses and retires prices after %s", async (kind) => {
     const preview = {
-      operation_kind: "repair_same_currency",
+      operation_kind: kind,
       migration_operation_id: "migration-op",
       draft_id: "draft-1",
       draft_hash: "draft-hash",
       preview_hash: "preview-hash",
     } as CurrencyMigrationPreview;
 
+    const versions = async () => [
+      (await getSharedPricingTemplates(0))[0].version,
+      (await getSharedModels(0))[0].access_targets[0].connection?.pricing_template?.version,
+    ];
+    expect(await versions()).toEqual([1, 1]);
+    mocks.version = 2;
+    mocks.commit.mockRejectedValueOnce(new Error("conflict"));
+    await expect(commitCurrencyMigration(preview)).rejects.toThrow("conflict");
+    expect(await versions()).toEqual([1, 1]);
     await commitCurrencyMigration(preview);
-
+    expect(await versions()).toEqual([2, 2]);
     expect(mocks.commit).toHaveBeenCalledWith({
-      operation_kind: "repair_same_currency",
+      operation_kind: kind,
       migration_operation_id: "migration-op",
       draft_id: "draft-1",
       draft_hash: "draft-hash",

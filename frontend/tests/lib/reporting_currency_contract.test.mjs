@@ -148,6 +148,22 @@ test("reporting currency reuses one in-flight request per profile scope", async 
   });
 });
 
+test("a late bootstrap cannot replace or downgrade the currency saved in the meantime", async () => {
+  for (const failed of [false, true]) {
+    const old = createDeferred();
+    const store = loadReportingCurrencyModule(() => old.promise);
+    const key = "profile:1";
+    store.setActiveReportingCurrencyState(key);
+    const bootstrap = store.getReportingCurrencyState(key);
+    const saved = store.primeReportingCurrencyState(key, { code: "EUR", symbol: "€" });
+    if (failed) old.reject(new Error("offline"));
+    else old.resolve({ report_currency_code: "USD", report_currency_symbol: "$" });
+    await bootstrap;
+    assert.deepEqual(store.getActiveReportingCurrencyState(), saved);
+    assert.deepEqual(await store.getReportingCurrencyState(key), saved);
+  }
+});
+
 test("reporting currency downgrades cached scopes to fallback trust when refresh fails", async () => {
   let shouldFail = false;
   const reportingCurrency = loadReportingCurrencyModule(async () => {

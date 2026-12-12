@@ -7,6 +7,7 @@ export function describeRequestFailure({ statusCode, streamOutcome, streamErrorK
   errorPresent?: boolean;
 }) {
   const copy = requestRecoveryMessages.failure;
+  if (streamOutcome === "gateway_timeout" || streamErrorKind === "gateway_stream_deadline_exceeded") return copy.gatewayTimeout;
   if (streamOutcome === "client_disconnected" || streamErrorKind === "client_write_failed" || streamErrorKind === "request_context_canceled") return copy.disconnected;
   if (["provider_incomplete", "upstream_read_error", "upstream_ended_without_terminal"].includes(streamOutcome ?? "") || ["upstream_read_failed", "missing_terminal_event"].includes(streamErrorKind ?? "")) return copy.interrupted;
   if (statusCode === 401) return copy.unauthorized;

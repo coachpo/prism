@@ -4,6 +4,25 @@ import { getStaticMessages } from "@/i18n/staticMessages";
 
 const timezonePreferenceCache = new Map<string, string | null>();
 const timezonePreferenceRequestCache = new Map<string, Promise<string | null>>();
+const preferenceListeners = new Set<() => void>();
+export const DEFAULT_TIMEZONE_KEY = "1:0";
+
+export function subscribeUserTimezonePreference(listener: () => void) {
+  preferenceListeners.add(listener);
+  return () => { preferenceListeners.delete(listener); };
+}
+
+// Undefined is an unread preference. Null explicitly selects browser time.
+export function currentUserTimezonePreference() {
+  return timezonePreferenceCache.get(DEFAULT_TIMEZONE_KEY);
+}
+
+export function primeUserTimezonePreference(preference: string | null, cacheKey = DEFAULT_TIMEZONE_KEY) {
+  // A confirmed save supersedes even a read that has not finished yet.
+  timezonePreferenceRequestCache.delete(cacheKey);
+  timezonePreferenceCache.set(cacheKey, preference);
+  if (cacheKey === DEFAULT_TIMEZONE_KEY) preferenceListeners.forEach((notify) => notify());
+}
 
 export async function getUserTimezonePreference(
   cacheKey: string,
@@ -24,7 +43,9 @@ export async function getUserTimezonePreference(
     .get()
     .then((settings) => {
       const preference = settings.timezone_preference ?? null;
-      timezonePreferenceCache.set(cacheKey, preference);
+      if (timezonePreferenceRequestCache.get(cacheKey) === loadPromise) {
+        primeUserTimezonePreference(preference, cacheKey);
+      }
       return preference;
     })
     .finally(() => {
@@ -41,11 +62,12 @@ export function clearUserTimezonePreference(cacheKey?: string) {
   if (cacheKey === undefined) {
     timezonePreferenceCache.clear();
     timezonePreferenceRequestCache.clear();
-    return;
+  } else {
+    timezonePreferenceCache.delete(cacheKey);
+    timezonePreferenceRequestCache.delete(cacheKey);
+    if (cacheKey !== DEFAULT_TIMEZONE_KEY) return;
   }
-
-  timezonePreferenceCache.delete(cacheKey);
-  timezonePreferenceRequestCache.delete(cacheKey);
+  preferenceListeners.forEach((notify) => notify());
 }
 
 export function formatTimestamp(

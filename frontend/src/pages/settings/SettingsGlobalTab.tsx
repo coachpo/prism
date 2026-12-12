@@ -9,14 +9,12 @@ interface SettingsGlobalTabProps {
   activeSectionId: string | null;
   data: SettingsPageData;
   onJumpToSection: (sectionId: string) => void;
-  onRetentionInvalidChange: (hasInvalid: boolean) => void;
 }
 
 export function SettingsGlobalTab({
   activeSectionId,
   data,
   onJumpToSection,
-  onRetentionInvalidChange,
 }: SettingsGlobalTabProps) {
   return (
     <div className="flex flex-col gap-5">
@@ -52,11 +50,12 @@ export function SettingsGlobalTab({
           <RetentionDeletionSection
             renderSectionSaveState={data.renderSaveStateForSection}
             retentionSettings={data.retentionSettings}
+            retentionDraft={data.retentionDraft}
             retentionSettingsDirty={data.retentionSettingsDirty}
             retentionSettingsLoading={data.retentionSettingsLoading}
+            retentionSettingsSaving={data.retentionSettingsSaving}
             setRetentionDays={data.setRetentionDays}
             applyRecommendation={data.applyRecommendation}
-            onInvalidCustomValueChange={onRetentionInvalidChange}
           />
 
           <ManualCleanupSection

@@ -24,7 +24,7 @@ Reject stale fetches. Download the [full server CSV](../../docs/observability-ap
 
 Use the current chain or attempt response for filter options, including empty sets; do not make a hidden attempt request. Offer only enabled client labels and IDs. A client rule matches the caller's User-Agent, not the upstream client's.
 
-Ordinary triage needs no token. Failure means the finalized ingress failed, confirmed failover requires a retained failover trigger, and unpriced excludes ineligible and unknown. Clear only the shortcut's conditions, preserving More Filters. Observe drilldowns retain their signed selectors and server-generated complements. A contradictory filter is a validation error, not a successful empty read.
+Ordinary triage needs no token. Failure means the finalized ingress failed, confirmed failover requires a retained failover trigger, and unpriced excludes ineligible and unknown. Clear only the shortcut's conditions, preserving More Filters, including price-card role and selection state. A contradictory filter is a validation error, not a successful empty read.
 
 In exact mode fetch only the target. Provide an exit in the focus banner and a return action even if the request no longer exists.
 
@@ -71,7 +71,8 @@ Preserve [private, non-cacheable reads](../../docs/observability-api.md) and [sa
 ## Cross-Route Integrations
 
 - Dashboard links must retain exact or grouped request identity. Validate `return_to` as a local Requests destination restoring filters, paging and selection.
-- Link Routing Health events and Requests using verified objects and absolute ±15-minute windows. Report retention cropping, not a unique causal relationship.
+- Link [Routing Health events](../src/features/observe/eventRequestSearch.ts) using the supplied ±15-minute window and connection identities. The event's model owns the attempted connection, not necessarily the entry or winner. Report retention cropping, not a unique causal relationship. Choosing a preset replaces both custom bounds but retains object filters.
+- [Observe Errors](../../docs/observability-api/usage-errors.md) opens a fixed analysis window. A nonzero Other row links directly to Attempts only with its current server-supplied filter conjunction and signed context. Keep that cohort for CSV; exiting analysis clears its filters and pagination before returning to ordinary browsing.
 - Use the pricing action matrix for model and template links. Missing usage alone does not justify a pricing action.
 
 See [Requests acceptance](requests-e2e.md) for scenario selection and evidence.

@@ -5,6 +5,8 @@ import { createRewriteQueryClient, createRewriteRouter } from "@/app/index"
 import { RoutedAuthProvider } from "@/app/router/appRouter"
 import { authSessionCoordinator } from "@/context/auth/coordinatorInstance"
 import { clearSharedReferenceData } from "@/lib/referenceData"
+import { clearReportingCurrency } from "@/lib/reportingCurrency"
+import { clearUserTimezonePreference } from "@/lib/timezone"
 
 const router = createRewriteRouter()
 const queryClient = createRewriteQueryClient()
@@ -23,6 +25,8 @@ function App() {
       void queryClient.cancelQueries()
       queryClient.removeQueries()
       clearSharedReferenceData()
+      clearReportingCurrency()
+      clearUserTimezonePreference()
     })
   }, [])
 

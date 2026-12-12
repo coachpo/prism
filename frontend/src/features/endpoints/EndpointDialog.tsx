@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
+import { GeminiAuthTypeField } from "@/features/models/GeminiAuthTypeField"
 import { useLocale } from "@/i18n/useLocale"
 import type { Endpoint, EndpointVerifyResult } from "@/lib/types"
 import { Loader2 } from "lucide-react"
@@ -9,25 +10,17 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, Dia
 import { Input } from "@/components/ui/input"
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import type { EndpointVerificationAttempt } from "./useEndpointFormMutations"
+import type { EndpointProbe, EndpointSubmitResult } from "./useEndpointFormMutations"
 import { endpointFormSchema, type EndpointFormValues } from "./endpointSchemas"
 import { OperatorCallout, OperatorInsetPanel } from "@/shared/design-system"
-
-type EndpointSubmitResult = {
-  endpoint: Endpoint
-  verifyFamily?: string
-  verifyResult?: EndpointVerifyResult | null
-  verifyError?: string
-  currentEndpoint?: Endpoint
-}
 
 interface EndpointDialogProps {
   open: boolean
   mode: "create" | "edit"
   onOpenChange: (open: boolean) => void
-  onSubmit: (values: EndpointFormValues, verifyFamily?: string) => Promise<EndpointSubmitResult | null>
+  onSubmit: (values: EndpointFormValues, probe?: EndpointProbe) => Promise<EndpointSubmitResult | null>
   onContinue?: (endpoint: Endpoint) => void
-  onVerify?: (endpointId: number, family: string, revision: number) => Promise<EndpointVerificationAttempt>
+  onVerify: (endpoint: Endpoint, probe: EndpointProbe) => Promise<EndpointSubmitResult>
   initialValues?: Endpoint
   serverError?: string | null
   fieldErrors?: Record<string, string> | null
@@ -45,7 +38,7 @@ export function EndpointDialog({ open, mode, onOpenChange, onSubmit, onContinue,
     resolver: zodResolver(schema),
     defaultValues: { name: "", base_url: "", api_key: "" },
   })
-  const [family, setFamily] = useState("")
+  const [probe, setProbe] = useState<EndpointProbe>()
   const [familyError, setFamilyError] = useState(false)
   const [verifying, setVerifying] = useState(false)
   const [saved, setSaved] = useState<EndpointSubmitResult | null>(null)
@@ -53,7 +46,7 @@ export function EndpointDialog({ open, mode, onOpenChange, onSubmit, onContinue,
   useEffect(() => {
     if (!open) return
     setSaved(null)
-    setFamily("")
+    setProbe(undefined)
     setFamilyError(false)
     setVerifying(false)
     form.reset(initialValues ? { name: initialValues.name, base_url: initialValues.base_url, api_key: "" } : { name: "", base_url: "", api_key: "" })
@@ -70,16 +63,22 @@ export function EndpointDialog({ open, mode, onOpenChange, onSubmit, onContinue,
   const serviceRoot = /\/v1\/*$/i.test(baseUrlValue.trim()) ? baseUrlValue.trim().replace(/\/v1\/*$/i, "") : null
   const busy = form.formState.isSubmitting || verifying
 
+  const changeFamily = (value: string) => {
+    if (value !== "openai" && value !== "anthropic" && value !== "gemini") return
+    setProbe({ api_family: value })
+    setFamilyError(false)
+  }
+
   const submit = (withVerification: boolean) => form.handleSubmit(async (values) => {
     if (saved) return
-    if (withVerification && !family) {
+    if (withVerification && !probe) {
       setFamilyError(true)
       return
     }
     setFamilyError(false)
     setVerifying(withVerification)
     try {
-      const result = await onSubmit(values, withVerification ? family : undefined)
+      const result = await onSubmit(values, withVerification ? probe : undefined)
       if (result) {
         setSaved(result)
         form.reset({ name: result.endpoint.name, base_url: result.endpoint.base_url, api_key: "" })
@@ -90,12 +89,10 @@ export function EndpointDialog({ open, mode, onOpenChange, onSubmit, onContinue,
   })
 
   const retryVerification = async () => {
-    if (!saved?.verifyFamily || !onVerify || busy) return
+    if (!saved?.probe || busy) return
     setVerifying(true)
     try {
-      const endpoint = saved.currentEndpoint ?? saved.endpoint
-      const verification = await onVerify(endpoint.id, saved.verifyFamily, endpoint.config_revision)
-      setSaved({ ...saved, endpoint: verification.currentEndpoint ?? endpoint, verifyResult: verification.result, verifyError: verification.errorMessage, currentEndpoint: verification.currentEndpoint })
+      setSaved(await onVerify(saved.endpoint, saved.probe))
     } finally {
       setVerifying(false)
     }
@@ -120,7 +117,7 @@ export function EndpointDialog({ open, mode, onOpenChange, onSubmit, onContinue,
                     <p className="font-medium">{saved.endpoint.name}</p>
                     <p className="break-all font-mono text-xs">{saved.endpoint.base_url}</p>
                   </OperatorInsetPanel>
-                  {saved.verifyResult ? <VerifyResultCallout result={saved.verifyResult} /> : saved.verifyFamily ? (
+                  {saved.verifyResult ? <VerifyResultCallout result={saved.verifyResult} /> : saved.probe ? (
                     <OperatorCallout intent="warning" role="alert" title={copy.verifyResultSavedButFailed} description={saved.verifyError ?? messages.endpointsData.verifyFailed} data-testid="verify-result-error" />
                   ) : <OperatorCallout intent="info" description={copy.notVerified} />}
                 </>
@@ -156,7 +153,7 @@ export function EndpointDialog({ open, mode, onOpenChange, onSubmit, onContinue,
                   </OperatorInsetPanel>
                   <OperatorInsetPanel data-testid="verify-section">
                     <label htmlFor="endpoint-verify-family" className="text-sm font-medium">{copy.verifyFamily}</label>
-                    <Select value={family} onValueChange={(value) => { setFamily(value); setFamilyError(false) }} disabled={busy}>
+                    <Select value={probe?.api_family ?? ""} onValueChange={changeFamily} disabled={busy}>
                       <SelectTrigger id="endpoint-verify-family" className="w-full" aria-label={copy.verifyFamily} aria-describedby="endpoint-verify-description" aria-invalid={familyError || undefined}>
                         <SelectValue placeholder={copy.verifyFamilyPlaceholder} />
                       </SelectTrigger>
@@ -170,6 +167,14 @@ export function EndpointDialog({ open, mode, onOpenChange, onSubmit, onContinue,
                     </Select>
                     {familyError ? <p role="alert" className="text-xs text-failing">{copy.verifyFamilyRequired}</p> : null}
                     <p id="endpoint-verify-description" className="text-xs text-muted-foreground">{copy.verifyDescription}</p>
+                    {probe?.api_family === "gemini" && (
+                      <GeminiAuthTypeField
+                        id="endpoint-verify-auth-type"
+                        value={probe.auth_type}
+                        onChange={(auth_type) => setProbe({ api_family: "gemini", auth_type })}
+                        disabled={busy}
+                      />
+                    )}
                   </OperatorInsetPanel>
                 </>
               )}
@@ -178,8 +183,8 @@ export function EndpointDialog({ open, mode, onOpenChange, onSubmit, onContinue,
               {saved ? (
                 <>
                   <Button type="button" variant={isEdit ? "default" : "outline"} disabled={busy} onClick={() => onOpenChange(false)}>{copy.returnToServices}</Button>
-                  {saved.verifyFamily && onVerify ? <Button type="button" variant="outline" disabled={busy} onClick={() => void retryVerification()}>{verifying ? copy.verifying : copy.verifyRetry}</Button> : null}
-                  {!isEdit && onContinue ? <Button type="button" disabled={busy} onClick={() => { onOpenChange(false); onContinue(saved.currentEndpoint ?? saved.endpoint) }}>{messages.endpointsPage.attachToModel}</Button> : null}
+                  {saved.probe ? <Button type="button" variant="outline" disabled={busy} onClick={() => void retryVerification()}>{verifying ? copy.verifying : copy.verifyRetry}</Button> : null}
+                  {!isEdit && onContinue ? <Button type="button" disabled={busy} onClick={() => { onOpenChange(false); onContinue(saved.endpoint) }}>{messages.endpointsPage.attachToModel}</Button> : null}
                 </>
               ) : (
                 <>

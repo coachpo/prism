@@ -45,6 +45,35 @@ describe("model setup recovery", () => {
     vi.mocked(endpoints.list).mockResolvedValue([service]);
   });
 
+  it.each(["Gemini", "OpenAI"])("scopes the first connection's Gemini authentication to the chosen family on retry (%s)", async (retryFamily) => {
+    HTMLElement.prototype.hasPointerCapture ??= () => false;
+    HTMLElement.prototype.scrollIntoView ??= () => {};
+    const user = userEvent.setup();
+    const model: ModelConfig = { ...editingModel, model_id: "demo", is_enabled: true,
+      api_family: retryFamily === "Gemini" ? "gemini" : "openai", openai_accepted_format: retryFamily === "Gemini" ? null : "dual_native" };
+    vi.mocked(models.create).mockRejectedValueOnce(new ApiError("invalid", 422, {})).mockResolvedValueOnce({ model, configuration_warnings: [] });
+    const onCreated = renderDialog();
+    const family = screen.getByRole("combobox", { name: "接口类型" });
+    await user.click(family);
+    await user.click(screen.getByRole("option", { name: "Gemini" }));
+    await user.click(screen.getByRole("combobox", { name: "认证方式" }));
+    await user.click(screen.getByRole("option", { name: "Google 官方服务（API 密钥）" }));
+    await user.type(screen.getByRole("textbox", { name: /客户端模型名称/ }), "demo");
+    const save = screen.getByRole("button", { name: "创建并启用" });
+    await user.click(save);
+    expect(models.create).toHaveBeenCalledWith(expect.objectContaining({ api_family: "gemini", initial_terminal_target: expect.objectContaining({ endpoint_id: 12, auth_type: "gemini_api_key" }) }));
+    expect(onCreated).not.toHaveBeenCalled();
+    if (retryFamily !== "Gemini") {
+      await user.click(family);
+      await user.click(screen.getByRole("option", { name: retryFamily }));
+    }
+    await user.click(save);
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(model));
+    const retry = vi.mocked(models.create).mock.lastCall?.[0];
+    if (retryFamily === "Gemini") expect(retry).toHaveProperty("initial_terminal_target.auth_type", "gemini_api_key");
+    else expect(retry).not.toHaveProperty("initial_terminal_target.auth_type");
+  });
+
   it("preselects the service and retains the draft after a failed save for retry", async () => {
     const user = userEvent.setup();
     vi.mocked(models.create).mockRejectedValueOnce(new ApiError("SQL failure at /internal/store", 503, {})).mockResolvedValueOnce({ model: { id: 8, model_id: "daily-chat" } as ModelConfig, configuration_warnings: [] });

@@ -6,8 +6,15 @@ import { useObserveReadCycle } from "./observeReadCycleContext";
 import type { ObservePreset } from "./observeSearch";
 
 export type TerminalTargetScope = "final_execution" | "route_attempt";
+type TargetPage = { offset: number; limit?: number };
+type EndpointRead = {
+  basis: string;
+  controller: AbortController;
+  page: TargetPage;
+};
 export type EndpointDetail = {
   phase: "loading" | "ready" | "error";
+  requestedOffset: number;
   error: string | null;
   response: TerminalTargetStatisticsResponse | null;
 };
@@ -23,8 +30,7 @@ export function useTerminalTargetDetails(preset: ObservePreset, scope: TerminalT
   const [snapshot, setSnapshot] = useState<{ basis: string; details: ReadonlyMap<number, EndpointDetail> }>(() => ({ basis: `${preset}:${scope}`, details: new Map() }));
   const basis = `${preset}:${scope}`;
   const details = snapshot.basis === basis ? snapshot.details : new Map<number, EndpointDetail>();
-  const controllers = useRef(new Map<number, AbortController>());
-  const loaded = useRef(new Set<number>());
+  const reads = useRef(new Map<number, EndpointRead>());
 
   useEffect(() => {
     const controller = new AbortController();
@@ -36,28 +42,32 @@ export function useTerminalTargetDetails(preset: ObservePreset, scope: TerminalT
     return () => controller.abort();
   }, [endpointsReloadKey, revision, track]);
 
-  const load = useCallback((endpointId: number) => {
-    controllers.current.get(endpointId)?.abort();
+  const load = useCallback((endpointId: number, requestedPage?: TargetPage) => {
+    const last = reads.current.get(endpointId);
+    last?.controller.abort();
     const controller = new AbortController();
-    controllers.current.set(endpointId, controller);
-    loaded.current.add(endpointId);
+    // Retry and refresh only the selected page of this endpoint. A new basis
+    // starts from the first page even when the same service remains expanded.
+    const page = requestedPage ?? (last?.basis === basis ? last.page : { offset: 0 });
+    const requestedOffset = page.offset;
+    reads.current.set(endpointId, { basis, controller, page });
     const update = (change: (previous?: EndpointDetail) => EndpointDetail) => setSnapshot(previous => {
       const next = new Map(previous.basis === basis ? previous.details : []);
       next.set(endpointId, change(next.get(endpointId)));
       return { basis, details: next };
     });
-    update(previous => ({ phase: "loading", error: null, response: previous?.response ?? null }));
-    void track(api.stats.endpointTerminalTargets(endpointId, { preset, scope }, controller.signal)).then(response => {
-      if (!controller.signal.aborted) update(() => ({ phase: "ready", error: null, response }));
+    update(previous => ({ phase: "loading", requestedOffset, error: null, response: previous?.response ?? null }));
+    void track(api.stats.endpointTerminalTargets(endpointId, { preset, scope, ...page }, controller.signal)).then(response => {
+      if (!controller.signal.aborted) update(() => ({ phase: "ready", requestedOffset, error: null, response }));
     }).catch((error: unknown) => {
-      if (!controller.signal.aborted) update(previous => ({ phase: "error", error: error instanceof Error ? error.message : String(error), response: previous?.response ?? null }));
+      if (!controller.signal.aborted) update(previous => ({ phase: "error", requestedOffset, error: error instanceof Error ? error.message : String(error), response: previous?.response ?? null }));
     });
   }, [basis, preset, scope, track]);
 
   useEffect(() => {
-    const currentControllers = controllers.current;
-    for (const id of loaded.current) load(id);
-    return () => { for (const controller of currentControllers.values()) controller.abort(); };
+    const currentReads = reads.current;
+    for (const id of currentReads.keys()) load(id);
+    return () => { for (const read of currentReads.values()) read.controller.abort(); };
   }, [load, revision]);
 
   const toggleEndpoint = (id: number) => {

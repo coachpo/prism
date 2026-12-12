@@ -26,7 +26,7 @@ import { buildSelfTestCurl } from "@/features/runtime-self-test/curlBuilder";
 import { RuntimeSelfTestPanel } from "@/features/runtime-self-test/RuntimeSelfTestPanel";
 import { Link } from "@tanstack/react-router";
 import type { SelfTestRequestSpec } from "@/features/runtime-self-test/selfTestTypes";
-import { runtimeSelfTestModelCandidates } from "@/features/runtime-self-test/modelCandidates";
+import { runtimeSelfTestModelCandidates, supportsTextVerification } from "@/features/runtime-self-test/modelCandidates";
 
 interface ProxyKeyVerifyAccessDialogProps {
   models: ModelConfigListItem[];
@@ -69,9 +69,10 @@ export function ProxyKeyVerifyAccessDialog({
 
   const trimmedKey = rawKey.trim();
   const keyReady = noKey || trimmedKey.length > 0;
+  const imageOnly = selectedModel !== null && !supportsTextVerification(selectedModel);
 
   const spec: SelfTestRequestSpec | null = useMemo(() => {
-    if (!selectedModel || !keyReady || modelsError || modelsLoading || authEnabled === undefined) {
+    if (!selectedModel || imageOnly || !keyReady || modelsError || modelsLoading || authEnabled === undefined) {
       return null;
     }
     try {
@@ -89,7 +90,7 @@ export function ProxyKeyVerifyAccessDialog({
     } catch {
       return null;
     }
-  }, [authEnabled, keyReady, modelsError, modelsLoading, noKey, operation, selectedModel, trimmedKey]);
+  }, [authEnabled, imageOnly, keyReady, modelsError, modelsLoading, noKey, operation, selectedModel, trimmedKey]);
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
@@ -206,12 +207,13 @@ export function ProxyKeyVerifyAccessDialog({
               ) : null}
             </FieldGroup>
 
-            {!keyReady ? (
+            {!keyReady && !imageOnly ? (
               <p className="text-xs text-muted-foreground">{copy.verifyAccessMissingKey}</p>
             ) : null}
 
             <RuntimeSelfTestPanel
-              key={inputRevision}
+              key={`${selectedModel?.model_id}:${inputRevision}`}
+              imageOnly={imageOnly}
               spec={spec}
               context={{ source: "proxy_key_verify", requestedModelId: selectedModel?.model_id ?? "", proxyKey: noKey ? null : trimmedKey, explicitNoKey: noKey }}
               onBusyChange={setBusy}

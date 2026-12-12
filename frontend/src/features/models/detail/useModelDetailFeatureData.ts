@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react"
+import { toast } from "sonner"
+import { getStaticMessages } from "@/i18n/staticMessages"
 import { api } from "@/lib/api"
-import { getSharedPricingTemplates, setSharedModels } from "@/lib/referenceData"
+import { clearSharedReferenceData, getSharedModels, getSharedPricingTemplates } from "@/lib/referenceData"
 import type {
   Connection,
   Endpoint,
@@ -26,6 +28,7 @@ import { useModelDetailDialogState } from "@/pages/model-detail/useModelDetailDi
 import { useModelDetailModelForm } from "@/pages/model-detail/useModelDetailModelForm"
 import { useModelDetailTargetReconciliation } from "@/pages/model-detail/useModelDetailTargetReconciliation"
 import { useModelLoadbalanceCurrentState } from "@/pages/model-detail/useModelLoadbalanceCurrentState"
+import { MODEL_DETAIL_ACTION_CREATE_TERMINAL_TARGET } from "./modelDetailSchemas"
 
 type URLSearchParamsInit = ConstructorParameters<typeof URLSearchParams>[0]
 type SetURLSearchParams = (
@@ -75,10 +78,16 @@ export function useModelDetailFeatureData({
   const [connectionCardRefs] = useState<Map<number, HTMLElement>>(new Map())
   const [globalEndpoints, setGlobalEndpoints] = useState<Endpoint[]>([])
 
+  // Bootstrap already orders its own retries. A completed write must also
+  // retire any pre-write detail or catalog snapshot still in flight.
+  const detailOwner = useRef<"bootstrap" | "mutation" | symbol>("bootstrap")
+  // The connection commit and the subsequent mixed-order reconciliation
+  // can both refresh choices. The cache guard alone cannot protect local state.
+  const modelRead = useRef(0)
   const refreshModels = useCallback(async () => {
-    const authoritativeModels = await api.models.list()
-    setAllModels(authoritativeModels)
-    setSharedModels(revision, authoritativeModels)
+    const read = ++modelRead.current
+    const models = await getSharedModels(revision, true)
+    if (modelRead.current === read) setAllModels(models)
   }, [revision])
 
   // A catalog pricing commit updates the current model's embedded Terminal
@@ -87,12 +96,18 @@ export function useModelDetailFeatureData({
   // choices, and the edit dialog cannot disagree after the dialog closes.
   const refreshCatalogPricingReads = useCallback(async () => {
     if (!modelConfigId) return
-    const [authoritativeModel, authoritativeConnections, authoritativePricing] =
-      await Promise.all([
-        api.models.get(modelConfigId),
-        api.models.connections.list(modelConfigId),
-        getSharedPricingTemplates(revision, true),
-      ])
+    const read = Symbol()
+    detailOwner.current = read
+    const snapshot = await Promise.all([
+      api.models.get(modelConfigId),
+      api.models.connections.list(modelConfigId),
+      getSharedPricingTemplates(revision, true),
+    ]).catch((error) => {
+      if (detailOwner.current === read) throw error
+      return null
+    })
+    if (!snapshot || detailOwner.current !== read) return
+    const [authoritativeModel, authoritativeConnections, authoritativePricing] = snapshot
     setModel(authoritativeModel)
     setConnections(getOwnedModelConnections(authoritativeModel, modelConfigId))
     setAllConnections(
@@ -111,6 +126,7 @@ export function useModelDetailFeatureData({
     isConnectionDialogOpen,
     setIsConnectionDialogOpen,
     editingConnection,
+    lockedEndpointId,
     createMode,
     setCreateMode,
     selectedEndpointId,
@@ -160,21 +176,38 @@ export function useModelDetailFeatureData({
   const [degradedParts, setDegradedParts] =
     useState<ModelDetailDegradedParts>(NO_DEGRADED_PARTS)
 
+  const bootstrapWrites = useMemo(() => {
+    function publish<T>(set: Dispatch<SetStateAction<T>>) {
+      return (next: SetStateAction<T>) => {
+        if (detailOwner.current === "bootstrap") set(next)
+      }
+    }
+    return {
+      setModel: publish(setModel),
+      setConnections: publish(setConnections),
+      setAllConnections: publish(setAllConnections),
+      setGlobalEndpoints: publish(setGlobalEndpoints),
+      setLoadbalanceStrategies: publish(setLoadbalanceStrategies),
+      setAllModels: publish(setAllModels),
+      setPricingTemplates: publish(setPricingTemplates),
+      setLoading: publish(setLoading),
+      setLoadError: publish(setLoadError),
+      setNotFound: publish(setNotFound),
+      setDegradedParts: publish(setDegradedParts),
+    }
+  }, [])
   const { fetchModel } = useModelDetailBootstrap({
     id: modelId,
     revision,
-    setModel,
-    setConnections,
-    setAllConnections,
-    setGlobalEndpoints,
-    setLoadbalanceStrategies,
-    setAllModels,
-    setPricingTemplates,
-    setLoading,
-    setLoadError,
-    setNotFound,
-    setDegradedParts,
+    ...bootstrapWrites,
   })
+  const retryLoad = useCallback(() => {
+    detailOwner.current = "bootstrap"
+    modelRead.current += 1
+    clearSharedReferenceData("models", revision)
+    clearSharedReferenceData("pricingTemplates", revision)
+    return fetchModel()
+  }, [fetchModel, revision])
 
   // The global current-state read model filters on the public model id string,
   // not the numeric config id in the route. `model_configs` is unique on
@@ -206,7 +239,23 @@ export function useModelDetailFeatureData({
     setModel,
   })
 
+  // Only a committed write retires earlier detail reads. A subsequent
+  // /targets GET also refreshes model choices but is not another write.
+  const commitConnections = useCallback<Dispatch<SetStateAction<Connection[]>>>((next) => {
+    detailOwner.current = "mutation"
+    setConnections(next)
+  }, [])
+  const commitTargets = useCallback<typeof applyTargets>((targets) => {
+    detailOwner.current = "mutation"
+    applyTargets(targets)
+  }, [applyTargets])
+  const commitModel = useCallback<typeof setModel>((next) => {
+    detailOwner.current = "mutation"
+    setModel(next)
+  }, [])
+
   const {
+    connectionSubmitting,
     handleConnectionSubmit,
     handleDeleteConnection,
     handleToggleActive,
@@ -233,7 +282,7 @@ export function useModelDetailFeatureData({
     refreshDiagnostics,
     refreshModels,
     setIsConnectionDialogOpen,
-    setConnections,
+    setConnections: commitConnections,
     setAllConnections,
     setGlobalEndpoints,
     applyTargets,
@@ -246,7 +295,7 @@ export function useModelDetailFeatureData({
   } = useModelDetailAccessTargetMutations({
     modelConfigId: modelConfigId ?? NaN,
     model,
-    applyTargets,
+    applyTargets: commitTargets,
   })
 
   const {
@@ -263,7 +312,7 @@ export function useModelDetailFeatureData({
     model,
     revision,
     setIsEditModelDialogOpenState,
-    setModel,
+    setModel: commitModel,
     refreshDiagnostics,
     refreshModels,
   })
@@ -292,27 +341,27 @@ export function useModelDetailFeatureData({
     setFocusedConnectionId,
   })
 
-  // MC-A6 Endpoint handoff: action=create-terminal-target&endpoint_id preselects and
-  // locks the endpoint for a new Terminal Target, then consumes the action once.
+  // The dialog freezes the owner's capability and the chosen service on open.
+  // Keep the handoff in the URL until both reads have succeeded, including retries.
   const handoffAction = searchParams.get("action")
   const handoffEndpointId = searchParams.get("endpoint_id")
-  useEffect(() => {
-    if (handoffAction !== "create-terminal-target" || handoffEndpointId === null) {
-      return
+  const handoffReady = model !== null && degradedParts.endpoints === null
+  const consumeHandoff = useEffectEvent((endpointId: number) => {
+    if (globalEndpoints.some(endpoint => endpoint.id === endpointId)) {
+      openConnectionDialog({ lockedEndpointId: endpointId })
+    } else {
+      toast.error(getStaticMessages().common.requestErrors.missing)
     }
-    const parsed = Number.parseInt(handoffEndpointId, 10)
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      return
-    }
-    openConnectionDialog()
-    setSelectedEndpointId(String(parsed))
-    // Consume the one-shot action so refresh never reopens the dialog.
     const next = new URLSearchParams(searchParams)
     next.delete("action")
     next.delete("endpoint_id")
     setFocusSearchParams(next, { replace: true })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [handoffAction, handoffEndpointId])
+  })
+  useEffect(() => {
+    if (!handoffReady || handoffAction !== MODEL_DETAIL_ACTION_CREATE_TERMINAL_TARGET || handoffEndpointId === null) return
+    const endpointId = Number(handoffEndpointId)
+    if (Number.isSafeInteger(endpointId) && endpointId > 0) consumeHandoff(endpointId)
+  }, [handoffAction, handoffEndpointId, handoffReady])
 
   return {
     model,
@@ -320,7 +369,7 @@ export function useModelDetailFeatureData({
     loadError,
     notFound,
     degradedParts,
-    retryLoad: fetchModel,
+    retryLoad,
     autoRefreshValue,
     setAutoRefreshValue,
     loadbalanceStrategies,
@@ -343,6 +392,7 @@ export function useModelDetailFeatureData({
     isConnectionDialogOpen,
     setIsConnectionDialogOpen,
     editingConnection,
+    lockedEndpointId,
     connectionSearch,
     setConnectionSearch,
     currentStateByConnectionId,
@@ -378,6 +428,7 @@ export function useModelDetailFeatureData({
     setUpstreamModelIdError,
     endpointSourceDefaultName,
     openConnectionDialog,
+    connectionSubmitting,
     handleConnectionSubmit,
     handleDeleteConnection,
     handleToggleActive,

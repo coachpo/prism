@@ -20,6 +20,7 @@ export const requestRecoveryMessages = {
     tooLarge: { title: "请求内容过大", description: "服务拒绝了过大的请求，未取得可用回复。", nextStep: "缩短输入、减少附件，或选择支持更长输入的模型后重试。" },
     limited: { title: "服务暂时限制请求", description: "服务限制了这次请求；本记录无法区分频率限制与账户额度不足。", nextStep: "稍后重试；如果持续发生，请检查服务账户的额度和使用限制。" },
     timeout: { title: "等待服务响应超时", description: "这次请求未能及时完成，可能没有完整回复。", nextStep: "稍后重试；如果持续发生，请检查服务连接状态，或改用其他可用模型。" },
+    gatewayTimeout: { title: "网关等待超时", description: "Prism 在收到完整回复前已停止等待。", nextStep: "请先核对已收到的内容，再决定是否从客户端重试。" },
     service: { title: "服务未能完成请求", description: "服务返回错误，无法仅凭这条记录确定具体原因。", nextStep: "稍后重试；如果持续发生，请检查服务状态或改用其他可用服务。" },
     disconnected: { title: "客户端已断开", description: "回复完成前，客户端连接已结束，收到的内容可能不完整。", nextStep: "检查客户端网络后重试。若是主动取消，无需修改模型配置。" },
     interrupted: { title: "回复中断", description: "未收到完整回复，已显示的内容可能只有一部分。", nextStep: "从客户端重试；如果持续发生，请检查服务连接状态，或改用其他可用模型。" },

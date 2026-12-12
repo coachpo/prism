@@ -106,10 +106,16 @@ export function getReportingCurrencyState(
     }
   }
 
-  const loadPromise = api.settings.costing
+  const loadPromise: Promise<ReportingCurrencyState> = api.settings.costing
     .get()
-    .then((settings) => primeReportingCurrencyState(cacheKey, settings))
-    .catch(() => buildFallbackReportingCurrencyState(cacheKey))
+    .then(
+      (settings) => reportingCurrencyRequestCache.get(cacheKey) === loadPromise
+        ? primeReportingCurrencyState(cacheKey, settings)
+        : buildReportingCurrencyState(settings, "verified"),
+      () => reportingCurrencyRequestCache.get(cacheKey) === loadPromise
+        ? buildFallbackReportingCurrencyState(cacheKey)
+        : DEFAULT_REPORTING_CURRENCY_STATE,
+    )
     .finally(() => {
       if (reportingCurrencyRequestCache.get(cacheKey) === loadPromise) {
         reportingCurrencyRequestCache.delete(cacheKey);
@@ -132,6 +138,7 @@ export function primeReportingCurrencyState(
   currency: ReportingCurrencyLike,
 ): ReportingCurrencyState {
   const currencyState = buildReportingCurrencyState(currency, "verified");
+  reportingCurrencyRequestCache.delete(cacheKey);
   reportingCurrencyCache.set(cacheKey, currencyState);
   syncActiveReportingCurrency(cacheKey, currencyState);
   return currencyState;

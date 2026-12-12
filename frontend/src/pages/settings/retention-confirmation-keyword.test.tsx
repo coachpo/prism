@@ -1,16 +1,34 @@
-import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LocaleProvider } from "@/i18n/LocaleProvider";
-import { clearUserTimezonePreference } from "@/lib/timezone";
+import { api } from "@/lib/api";
+import { clearUserTimezonePreference, getUserTimezonePreference } from "@/lib/timezone";
 import type {
+  PolicyChangePreflightRequest,
   RetentionAffectedDomain,
   RetentionPreflightResponse,
   RetentionSettingsResponse,
+  RetentionSettingsUpdate,
 } from "@/lib/types";
 import { rewriteTestServer } from "@/test/msw/server";
 import { DeleteConfirmDialog } from "./dialogs/DeleteConfirmDialog";
+import { RetentionDeletionSection } from "./sections/RetentionDeletionSection";
+import { SettingsSaveAction } from "./SettingsSaveAction";
 import { useRetentionDeletionData } from "./useRetentionDeletionData";
+import { useRetentionPolicy } from "./useRetentionPolicy";
+import { SettingsPage } from "../SettingsPage";
+import { useCostingSettingsData } from "./useCostingSettingsData";
+import { useSettingsPageData } from "./useSettingsPageData";
+import { useSettingsPageSectionState } from "./useSettingsPageSectionState";
+
+vi.mock("./useSettingsPageData", () => ({ useSettingsPageData: vi.fn() }));
+vi.mock("./useSettingsPageSectionState", () => ({ useSettingsPageSectionState: vi.fn(() => ({ scope: "instance" })) }));
+vi.mock("./SettingsProfileTab", () => ({ SettingsProfileTab: () => null }));
+vi.mock("./SettingsGlobalTab", () => ({ SettingsGlobalTab: () => null }));
+vi.mock("./dialogs/RuleDialog", () => ({ RuleDialog: () => null }));
+vi.mock("./dialogs/UserAgentClientRuleDialog", () => ({ UserAgentClientRuleDialog: () => null }));
 
 function affectedDomain(): RetentionAffectedDomain {
   return {
@@ -100,7 +118,52 @@ function retentionSettings(): RetentionSettingsResponse {
   };
 }
 
-describe("Destructive retention confirmation keyword", () => {
+function policyRequests(settings = retentionSettings()) {
+  const previews: PolicyChangePreflightRequest[] = [];
+  const writes: RetentionSettingsUpdate[] = [];
+  rewriteTestServer.use(
+    http.get("/api/settings/log-retention", () => HttpResponse.json(settings)),
+    http.get("/api/management/jobs", () =>
+      HttpResponse.json({ items: [], has_more: false, next_cursor: null, generated_at: settings.server_now }),
+    ),
+    http.post("/api/maintenance/log-retention/preflights", async ({ request }) => {
+      const body = (await request.json()) as PolicyChangePreflightRequest;
+      previews.push(body);
+      return HttpResponse.json({
+        ...preflight("policy_change"), operation_id: body.operation_id, preflight_token: `token-${previews.length}`,
+      });
+    }),
+    http.put("/api/settings/log-retention", async ({ request }) => {
+      const body = (await request.json()) as RetentionSettingsUpdate;
+      writes.push(body);
+      return HttpResponse.json({ settings: { ...settings, revision: "5", policies: body.policies } });
+    }),
+  );
+  return { previews, writes };
+}
+
+async function loadPolicy(settings = retentionSettings()) {
+  const requests = policyRequests(settings);
+  const { result } = renderHook(() => useRetentionDeletionData({ enabled: true }));
+  await waitFor(() => expect(result.current.retentionSettings).not.toBeNull());
+  return { result, ...requests };
+}
+
+function PolicyEditor() {
+  const data = useRetentionDeletionData({ enabled: true });
+  return (
+    <>
+      <RetentionDeletionSection {...data} renderSectionSaveState={() => null} />
+      <SettingsSaveAction
+        saving={data.retentionSettingsSaving}
+        blockedReason={data.retentionHasInvalidValue ? "保留天数超出允许范围。" : null}
+        pending={data.retentionSettingsDirty ? [{ label: "保留策略", save: data.handleSaveRetentionSettings }] : []}
+      />
+    </>
+  );
+}
+
+describe("Retention policy and cleanup confirmation", () => {
   beforeEach(() => {
     clearUserTimezonePreference();
     // Both dialogs render timestamps through `useTimezone`, which reads the
@@ -114,6 +177,85 @@ describe("Destructive retention confirmation keyword", () => {
           updated_at: "2026-08-13T00:00:00Z",
         }),
       ),
+    );
+  });
+
+  it.each(["manual_cleanup", "policy_change"] as const)("refreshes the jobs snapshot and %s preview after a timezone save without remounting Settings", async (kind) => {
+    const snapshot = (revision: string) => ({
+      jobsLoadedAt: "2026-08-13T10:15:00Z",
+      costingForm: { expected_updated_at: revision },
+    }) as ReturnType<typeof useSettingsPageData>;
+    vi.mocked(useSettingsPageData).mockReturnValue(snapshot("2026-08-13T10:10:00Z"));
+    const view = () => <LocaleProvider><SettingsPage /></LocaleProvider>;
+    const { rerender } = render(view());
+    await act(async () => { await getUserTimezonePreference("1:0"); });
+    expect(await screen.findByText(/10:15/)).toBeVisible();
+    rewriteTestServer.use(http.get("/api/settings/costing", () => HttpResponse.json({ timezone_preference: "Europe/Helsinki" })));
+    act(() => clearUserTimezonePreference());
+    const saved = snapshot("2026-08-13T10:17:00Z");
+    vi.mocked(useSettingsPageData).mockReturnValue(saved);
+    rerender(view());
+    expect(await screen.findByText(/13:15/)).toBeVisible();
+    vi.mocked(useSettingsPageData).mockReturnValue(kind === "manual_cleanup" ? {
+      ...saved, deleteConfirmDialogOpen: true, deleteConfirmPhrase: "",
+      deleteConfirm: { type: "requests", days: 30, deleteAll: false },
+      manualPreflight: preflight(kind), isManualPreflightSemanticallyComplete: true,
+    } : {
+      ...saved, policyConfirmOpen: true, policyConfirmationPhrase: "",
+      policyPreflight: preflight(kind), isPolicyPreflightSemanticallyComplete: true,
+    });
+    rerender(view());
+    expect(await screen.findByText(/预检时间：.*03:00/)).toBeVisible();
+    if (kind === "policy_change") {
+      expect(screen.getByRole("alertdialog")).toHaveAccessibleDescription(/缩短可查询的历史范围或开启自动清理/);
+      expect(screen.getByText(/检查结果有效至：.*03:05/)).toBeVisible();
+    }
+  });
+
+  it("updates the visible settings snapshot after a timezone save within the same wire second", async () => {
+    const updated_at = "2026-08-13T10:14:00Z";
+    const current = { report_currency_code: "USD", report_currency_symbol: "$", updated_at };
+    let timezone_preference = "UTC";
+    const savedRead = vi.fn(() => new HttpResponse(null, { status: 503 }));
+    rewriteTestServer.use(
+      http.get("/api/models", () => HttpResponse.json([])),
+      http.get("/api/settings/costing", () => timezone_preference === "UTC"
+        ? HttpResponse.json({ ...current, timezone_preference }) : savedRead()),
+      http.put("/api/settings/costing", () => new HttpResponse(null, { status: 409 }), { once: true }),
+      http.put("/api/settings/costing", async ({ request }) => {
+        timezone_preference = (await request.json() as { timezone_preference: string }).timezone_preference;
+        return HttpResponse.json({ ...current, timezone_preference });
+      }),
+    );
+    const options = { enabled: true, revision: 0, bumpRevision: vi.fn(), primeReportingCurrency: vi.fn(), setRecentlySavedSection: vi.fn() };
+    const { result } = renderHook(() => useCostingSettingsData(options));
+    await waitFor(() => expect(result.current.costingForm.timezone_preference).toBe("UTC"));
+    vi.mocked(useSettingsPageData).mockImplementation(() => ({
+      ...result.current, auditStorageSummary: { generated_at: "2026-08-13T10:15:00Z" },
+    }) as ReturnType<typeof useSettingsPageData>);
+    await vi.mocked(useSettingsPageSectionState).withImplementation(
+      () => ({ scope: "global" }) as ReturnType<typeof useSettingsPageSectionState>,
+      async () => {
+        const view = () => <LocaleProvider><SettingsPage /></LocaleProvider>;
+        const { rerender } = render(view());
+        expect(await screen.findByText(/10:15/)).toBeVisible();
+        act(() => result.current.setCostingForm((form) => ({ ...form, timezone_preference: "Europe/Helsinki" })));
+        rerender(view());
+        expect(screen.getByText(/10:15/)).toBeVisible();
+        await act(() => result.current.handleSaveCostingSettings());
+        rerender(view());
+        expect(options.bumpRevision).not.toHaveBeenCalled();
+        expect(screen.getByText(/10:15/)).toBeVisible();
+        expect(await getUserTimezonePreference("1:0")).toBe("UTC");
+        await act(() => result.current.handleSaveCostingSettings());
+        expect(options.bumpRevision).toHaveBeenCalledOnce();
+        expect(result.current.costingForm.expected_updated_at).toBe(updated_at);
+        expect(screen.getByText(/13:15/)).toBeVisible();
+        expect(await getUserTimezonePreference("1:0")).toBe("Europe/Helsinki");
+        rerender(view());
+        expect(await screen.findByText(/13:15/)).toBeVisible();
+        expect(savedRead).not.toHaveBeenCalled();
+      },
     );
   });
 
@@ -144,18 +286,7 @@ describe("Destructive retention confirmation keyword", () => {
   });
 
   it("accepts only the keyword the policy-change preflight issued", async () => {
-    rewriteTestServer.use(
-      http.get("/api/settings/log-retention", () => HttpResponse.json(retentionSettings())),
-      http.get("/api/management/jobs", () =>
-        HttpResponse.json({ items: [], has_more: false, next_cursor: null, generated_at: "2026-08-13T00:00:00Z" }),
-      ),
-      http.post("/api/maintenance/log-retention/preflights", () =>
-        HttpResponse.json(preflight("policy_change")),
-      ),
-    );
-
-    const { result } = renderHook(() => useRetentionDeletionData({ enabled: true }));
-    await waitFor(() => expect(result.current.retentionSettings).not.toBeNull());
+    const { result } = await loadPolicy();
 
     // Shortening 30 -> 7 days is the destructive transition that forces a
     // preflight plus typed confirmation.
@@ -172,6 +303,146 @@ describe("Destructive retention confirmation keyword", () => {
 
     act(() => result.current.setPolicyConfirmationPhrase("DELETE"));
     expect(result.current.isPolicyPhraseValid).toBe(true);
+  });
+
+  it.each(["", "DELETE"])("requires a fresh preview after cancelling with phrase %j", async (phrase) => {
+    const { previews, writes, result } = await loadPolicy();
+    act(() => result.current.setRetentionDays("request_logs_retention_days", 7));
+    await act(() => result.current.handleSaveRetentionSettings());
+    act(() => result.current.setPolicyConfirmationPhrase(phrase));
+    act(() => result.current.setPolicyConfirmOpen(false));
+    await act(() => result.current.handleSaveRetentionSettings());
+    expect(writes).toEqual([]);
+    expect(result.current.policyConfirmOpen).toBe(true);
+    expect(result.current.policyConfirmationPhrase).toBe("");
+    expect(previews).toHaveLength(2);
+    act(() => result.current.setPolicyConfirmationPhrase("DELETE"));
+    await act(() => result.current.submitRetentionSettings());
+    expect(writes).toEqual([{
+      operation_id: previews[1].operation_id, expected_revision: "4", policies: previews[1].policies,
+      preflight_token: "token-2", confirmation: { keyword: "DELETE" },
+    }]);
+    expect(result.current.retentionSettingsDirty).toBe(false);
+  });
+
+  it("ignores an outstanding preview after editing the draft", async () => {
+    const { result } = await loadPolicy();
+    act(() => result.current.setRetentionDays("request_logs_retention_days", 7));
+    await act(async () => {
+      const preview = result.current.handleSaveRetentionSettings();
+      result.current.setRetentionDays("request_logs_retention_days", 1);
+      await preview;
+    });
+    expect(result.current.policyConfirmOpen).toBe(false);
+    expect(result.current.policyPreflight).toBeNull();
+  });
+
+  it("does not restore an older revision after a newer read has been edited", async () => {
+    let release!: (value: RetentionSettingsResponse) => void;
+    const pending = new Promise<RetentionSettingsResponse>((resolve) => { release = resolve; });
+    const get = vi.spyOn(api.settings.retention, "get").mockReturnValueOnce(pending)
+      .mockResolvedValueOnce({ ...retentionSettings(), revision: "6" });
+    try {
+      const { result } = renderHook(() => useRetentionPolicy({ enabled: false, onJobsMutation: vi.fn() }));
+      let earlier!: Promise<void>;
+      act(() => { earlier = result.current.refreshRetentionSettings(); });
+      await act(() => result.current.refreshRetentionSettings());
+      act(() => result.current.setRetentionDays("request_logs_retention_days", 7));
+      await act(async () => { release(retentionSettings()); await earlier; });
+      expect(result.current.retentionSettings?.revision).toBe("6");
+      expect(result.current.retentionDraft?.request_logs_retention_days).toBe(7);
+    } finally {
+      get.mockRestore();
+    }
+  });
+
+  it.each(["preflight", "extend", "confirm"])("refreshes the policy after a concurrent revision conflict at %s", async (phase) => {
+    const { result, previews, writes } = await loadPolicy();
+    const latest = { ...retentionSettings(), revision: "6" };
+    const changed = () => HttpResponse.json({
+      code: "retention_settings_changed", detail: "retention settings changed concurrently",
+      details: { current_revision: latest.revision, recovery: "refresh" },
+    }, { status: 409 });
+    rewriteTestServer.use(
+      http.get("/api/settings/log-retention", () => HttpResponse.json(latest)),
+      phase === "preflight"
+        ? http.post("/api/maintenance/log-retention/preflights", changed, { once: true })
+        : http.put("/api/settings/log-retention", changed, { once: true }),
+    );
+    act(() => result.current.setRetentionDays("request_logs_retention_days", phase === "extend" ? 90 : 7));
+    await act(() => result.current.handleSaveRetentionSettings());
+    if (phase === "confirm") {
+      act(() => result.current.setPolicyConfirmationPhrase("DELETE"));
+      await act(() => result.current.submitRetentionSettings());
+    }
+    await waitFor(() => expect(result.current.retentionSettings?.revision).toBe("6"));
+    expect(result.current.retentionSettingsDirty).toBe(false);
+    expect(result.current.policyPreflight).toBeNull();
+    expect(result.current.policyConfirmationPhrase).toBe("");
+    expect(writes).toEqual([]);
+    act(() => result.current.setPolicyConfirmOpen(false));
+    act(() => result.current.setRetentionDays("request_logs_retention_days", 7));
+    await act(() => result.current.handleSaveRetentionSettings());
+    expect(previews.at(-1)?.expected_settings_revision).toBe("6");
+    expect(result.current.isPolicyPreflightValid).toBe(false);
+  });
+
+  it("previews the typed days, never a hidden one-day policy from an empty custom field", async () => {
+    HTMLElement.prototype.hasPointerCapture ??= () => false;
+    HTMLElement.prototype.scrollIntoView ??= () => {};
+    const settings = retentionSettings();
+    settings.policies.request_logs_retention_days = null;
+    const { previews, writes } = policyRequests(settings);
+    const user = userEvent.setup();
+    render(<LocaleProvider><PolicyEditor /></LocaleProvider>);
+    await user.click(await screen.findByRole("combobox", { name: "请求记录保留期" }));
+    await user.click(screen.getByRole("option", { name: "自定义天数" }));
+    const save = screen.getByRole("button", { name: /保存更改/ });
+    expect(save).toBeDisabled();
+    expect(screen.getByRole("spinbutton")).toHaveAccessibleDescription("请输入 1 到 36500 之间的整数。");
+    await user.type(screen.getByRole("spinbutton"), "14");
+    await user.click(save);
+    await waitFor(() => expect(previews[0]?.policies.request_logs_retention_days).toBe(14));
+    expect(writes).toEqual([]);
+  });
+
+  it("keeps a saved custom field editable through preset digits and blocks invalid input", async () => {
+    const settings = retentionSettings();
+    settings.policies.request_logs_retention_days = 45;
+    const { previews, writes } = policyRequests(settings);
+    render(<LocaleProvider><PolicyEditor /></LocaleProvider>);
+    const field = await screen.findByRole("spinbutton");
+    fireEvent.change(field, { target: { value: "1" } });
+    expect(field).toBeInTheDocument();
+    fireEvent.change(field, { target: { value: "36501" } });
+    const save = screen.getByRole("button", { name: /保存更改/ });
+    expect(save).toBeDisabled();
+    fireEvent.change(field, { target: { value: "36500" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(writes[0]?.policies.request_logs_retention_days).toBe(36500));
+    expect(previews).toEqual([]);
+  });
+
+  it("blocks partial repairs and submits all siblings when explicitly disabling an invalid policy", async () => {
+    const settings = retentionSettings();
+    settings.state = "repair_required";
+    settings.policies = {
+      request_logs_retention_days: { state: "repair_required", raw_integer: "36501" },
+      statistics_retention_days: { state: "valid", value: 30 },
+      audit_logs_retention_days: { state: "valid", value: null },
+      loadbalance_events_retention_days: { state: "valid", value: 7 },
+    };
+    const { previews, writes, result } = await loadPolicy(settings);
+    act(() => result.current.setRetentionDays("statistics_retention_days", 90));
+    await act(() => result.current.handleSaveRetentionSettings());
+    expect(writes).toEqual([]);
+    act(() => result.current.setRetentionDays("request_logs_retention_days", null));
+    await act(() => result.current.handleSaveRetentionSettings());
+    expect(previews).toEqual([]);
+    expect(writes[0].policies).toEqual({
+      request_logs_retention_days: null, statistics_retention_days: 90,
+      audit_logs_retention_days: null, loadbalance_events_retention_days: 7,
+    });
   });
 
   it("names the server keyword and preserves cleanup limits in plain language", async () => {

@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { InlineEndpointNameField } from "@/features/endpoints/InlineEndpointNameField";
+import { GeminiAuthTypeField, type GeminiAuthType } from "@/features/models/GeminiAuthTypeField";
 import {
   Field,
   FieldDescription,
@@ -20,6 +21,10 @@ import type { Endpoint } from "@/lib/types";
 import { OperatorCallout, OperatorInsetPanel } from "@/shared/design-system";
 
 interface InitialTerminalTargetFieldsProps {
+  geminiAuth?: {
+    value: GeminiAuthType | undefined;
+    onChange: (value: GeminiAuthType) => void;
+  };
   endpointId: number | null;
   endpoints: Endpoint[];
   inlineApiKey: string;
@@ -44,6 +49,7 @@ interface InitialTerminalTargetFieldsProps {
 
 /** The first Terminal Target portion of the atomic model-create form. */
 export function InitialTerminalTargetFields({
+  geminiAuth,
   endpointId,
   endpoints,
   inlineApiKey,
@@ -150,6 +156,13 @@ export function InitialTerminalTargetFields({
           {invalidField === "create-target-endpoint" ? <FieldError>{fieldError}</FieldError> : null}
           {endpointsError ? <OperatorCallout intent="danger" description={copy.servicesLoadFailed} action={<Button type="button" variant="outline" onClick={onRetryEndpoints}>{messages.common.retry}</Button>} /> : null}
         </Field>
+      )}
+      {geminiAuth && (
+        <GeminiAuthTypeField
+          id="create-target-auth-type"
+          value={geminiAuth.value}
+          onChange={geminiAuth.onChange}
+        />
       )}
       <Field
         data-invalid={upstreamModelIdError != null}

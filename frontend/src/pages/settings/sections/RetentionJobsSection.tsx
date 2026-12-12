@@ -746,6 +746,7 @@ function jobStateLabel(state: string, copy: JobCopy) {
     superseded: copy.jobSuperseded,
     waiting_for_resource: copy.jobWaitingForResource,
     waiting_for_protection: copy.jobWaitingForProtection,
+    planning_physical_reclaim: copy.jobPlanningReclaim,
     acquiring_purge_fence: copy.jobAcquiringPurgeFence,
     dropping_partitions: copy.jobDroppingPartitions,
     deleting_boundary_rows: copy.jobDeletingBoundaryRows,
@@ -759,6 +760,7 @@ function jobStateLabel(state: string, copy: JobCopy) {
 
 function visibilityStateLabel(state: string, copy: JobCopy) {
   const labels: Record<string, string> = {
+    unchanged: copy.visibilityUnchanged,
     scheduled_cutoff_active: copy.visibilityScheduledCutoffActive,
     purge_unavailable: copy.visibilityPurgeUnavailable,
     revoked: copy.visibilityRevoked,
@@ -769,6 +771,7 @@ function visibilityStateLabel(state: string, copy: JobCopy) {
 
 function purgeStateLabel(state: string, copy: JobCopy) {
   const labels: Record<string, string> = {
+    not_started: copy.jobNotStarted,
     idle: copy.purgeIdle,
     running: copy.purgeRunning,
     recovery_required: copy.purgeRecoveryRequired,

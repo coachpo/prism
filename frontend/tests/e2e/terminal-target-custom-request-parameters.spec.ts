@@ -219,14 +219,14 @@ async function mockModelDetailRoutes(
       return fulfillJson(createModelDetail(updatedConnection).access_targets);
     }
 
-    return fulfillJson({});
+    throw new Error(`Unexpected management request: ${request.method()} ${pathname}`);
   });
 
   return { getPatchPayloads: () => patchPayloads };
 }
 
 async function openEditTerminalTargetDialog(page: Page) {
-  await page.goto("/models/5");
+  await page.goto("/route/models/5");
   await expect(page.getByRole("heading", { name: "Router Model" })).toBeVisible();
   const dialog = page.getByRole("dialog", { name: editTerminalTargetDialog });
   await page.getByRole("button", { name: editTerminalTargetButton }).click();
@@ -271,12 +271,26 @@ test("service settings editor edits nested values and round-trips the complete c
   });
   await editor.getByRole("textbox", { name: "服务附加设置 · provider · only · 第 1 项" }).fill("deepinfra/turbo");
   await expect(editor.locator('textarea[name="custom_request_parameters"]')).toHaveCount(0);
-  await dialog.getByRole("button", { name: saveButton }).click();
+  const reads = ["/api/models/5/targets", "/api/models", "/api/models/5/routing-diagnostics", "/api/loadbalance/current-state"];
+  await Promise.all([
+    ...reads.map(async (path) => {
+      const response = await page.waitForResponse((response) =>
+        routes.getPatchPayloads().length > 0 && new URL(response.url()).pathname === path,
+      );
+      expect(response.ok()).toBe(true);
+      expect(await response.finished()).toBeNull();
+    }),
+    dialog.getByRole("button", { name: saveButton }).click(),
+  ]);
   await expect(dialog).toHaveCount(0);
   expect(routes.getPatchPayloads()).toHaveLength(1);
   expect(routes.getPatchPayloads()[0]).toMatchObject({ custom_request_parameters: {
     provider: { only: ["deepinfra/turbo"], allow_fallbacks: false }, options: [null, 1.5, true], empty_group: {},
   } });
+  await page.getByRole("button", { name: editTerminalTargetButton }).click();
+  await expect(dialog.getByRole("textbox", { name: "服务附加设置 · provider · only · 第 1 项" })).toHaveValue("deepinfra/turbo");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
   const reopened = await openEditTerminalTargetDialog(page);
   const reopenedEditor = await revealCustomRequestParametersEditor(reopened, { summary: "未限流 · 0 个请求头 · 有自定义参数", expanded: true });
   await expect(reopenedEditor.getByRole("textbox", { name: "服务附加设置 · provider · only · 第 1 项" })).toHaveValue("deepinfra/turbo");

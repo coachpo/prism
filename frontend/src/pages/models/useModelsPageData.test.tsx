@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/referenceData", () => ({
+  clearSharedReferenceData: vi.fn(),
   getSharedLoadbalanceStrategies: mocks.getSharedLoadbalanceStrategies,
   getSharedModels: mocks.getSharedModels,
   setSharedLoadbalanceStrategies: mocks.setSharedLoadbalanceStrategies,
@@ -165,6 +166,26 @@ describe("useModelsPageData lifecycle owners", () => {
     expect(result.current.modelMetrics24h).toEqual({});
     expect(result.current.togglingModelIds).toEqual(new Set());
     expect(mocks.setSharedModels).toHaveBeenCalledWith(3, expect.any(Array));
+  });
+
+  it("keeps a successful creation and a sibling toggle when their responses overlap", async () => {
+    const { result } = renderHook(() => useModelsPageData(3));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const sibling = result.current.models[0];
+    const created = modelListItem({ id: 12, model_id: "new-entry" });
+    const disabled = modelListItem({ is_enabled: false });
+    let finish!: (rows: ManagedModelConfigListItem[]) => void;
+    mocks.getSharedModels.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValue([disabled, created]);
+    mocks.modelUpdate.mockResolvedValue({ model: disabled });
+    let refresh!: Promise<void>;
+    act(() => { refresh = result.current.handleModelCreated(); });
+    await act(async () => { expect(await result.current.setModelEnabled(sibling, false)).toBe(true); });
+    await act(async () => { finish([sibling, created]); await refresh; });
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.models.map(row => [row.id, row.is_enabled])).toEqual([[11, false], [12, true]]);
+    expect(mocks.toastSuccess).toHaveBeenCalledWith("Model created");
   });
 
   it("refreshes local strategies after dialog close without publishing shared cache", async () => {

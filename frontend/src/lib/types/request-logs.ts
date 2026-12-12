@@ -9,6 +9,7 @@ export type StreamOutcome =
   | "completed"
   | "provider_incomplete"
   | "client_disconnected"
+  | "gateway_timeout"
   | "upstream_read_error"
   | "upstream_ended_without_terminal"
   | "unknown";
@@ -16,6 +17,7 @@ export type StreamOutcome =
 export type StreamErrorKind =
   | "client_write_failed"
   | "request_context_canceled"
+  | "gateway_stream_deadline_exceeded"
   | "upstream_read_failed"
   | "missing_terminal_event";
 

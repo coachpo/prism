@@ -52,6 +52,38 @@ describe("ProxyKeyVerifyAccessDialog", () => {
     expect(screen.getByRole("checkbox", { name: "不带密钥测试" })).toBeChecked()
   })
 
+  it("does not turn a selected image-only entry into a Responses test", async () => {
+    const image = { ...model(1, "images", true), openai_accepted_format: null, openai_image_operations: "edits" as const }
+    renderDialog({ models: [image, model(2, "text", true)], initialModelId: image.model_id })
+    const send = screen.getByRole("button", { name: "发送测试请求" })
+    await userEvent.setup().click(send)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(send).toBeDisabled()
+    expect(screen.getByText(/仅支持图片/)).toBeVisible()
+  })
+
+  it("keeps the header identity for a read-only recheck when cancelled during the body", async () => {
+    const user = userEvent.setup()
+    let received: Response
+    fetchMock.mockImplementation((_url, { signal }: RequestInit) => {
+      const body = new ReadableStream({
+        start(controller) {
+          signal?.addEventListener("abort", () => controller.error(signal.reason), { once: true })
+        },
+      })
+      received = new Response(body, { headers: { "X-Prism-Ingress-Request-Id": "early-id" } })
+      return Promise.resolve(received)
+    })
+    renderDialog()
+    await user.click(screen.getByRole("button", { name: "发送测试请求" }))
+    await waitFor(() => expect(received.body?.locked).toBe(true))
+    await user.click(screen.getByRole("button", { name: "取消等待" }))
+    await waitFor(() => expect(received.body?.locked).toBe(false))
+    await user.click(screen.getByRole("button", { name: "重新读取记录" }))
+    expect(mocks.reconcile).toHaveBeenCalledWith("early-id", expect.any(AbortSignal))
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
   it("sends once from the form and keeps a failed response separate from missing records", async () => {
     const user = userEvent.setup()
     fetchMock.mockResolvedValue(response(404, "request-123"))

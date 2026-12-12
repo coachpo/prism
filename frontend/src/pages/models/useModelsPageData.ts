@@ -32,7 +32,7 @@ export function useModelsPageData(
   const enablement = useModelEnablementMutations({
     commitModels: collection.commitModels,
   });
-  const deletion = useModelDeletion({ commitModels: collection.commitModels });
+  const deletion = useModelDeletion(collection.retryLoad);
   const metrics = useModelMetrics24h(collection.models);
   const modelMetrics24h = Object.fromEntries(
     collection.models.map((model) => [
@@ -66,6 +66,8 @@ export function useModelsPageData(
     metricsLoading: metrics.metricsLoading,
     refreshMetrics: metrics.refresh,
     refreshModels: collection.refreshModels,
+    modelsRefreshing: collection.refreshing,
+    modelsStaleAt: collection.staleAt,
     modelMetrics24h,
     modelMetricsByScope: metrics.modelMetricsByScope,
     models: collection.models,

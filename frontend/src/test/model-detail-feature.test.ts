@@ -3,7 +3,7 @@ import { moveConnectionInList } from "@/pages/model-detail/connectionCollectionS
 import { modelDetailSearchSchema, normalizeModelDetailTab } from "@/features/models/detail/modelDetailSchemas"
 import type { Connection } from "@/lib/types"
 import { canCopyTerminalTargetToModel } from "@/pages/model-detail/terminalTargetCopyCompatibility"
-import { buildConnectionDraftPayload } from "@/pages/model-detail/connectionDataSupport"
+import { buildConnectionDraftPayload, buildConnectionUpdatePayload } from "@/pages/model-detail/connectionDataSupport"
 import {
   createDefaultConnectionForm,
   createEditConnectionForm,
@@ -95,6 +95,19 @@ describe("model detail feature contracts", () => {
       null,
       null,
     )).toBe(true)
+  })
+
+  it("restores Gemini API key auth and only patches an explicit switch back to Bearer", () => {
+    const stored = { ...createConnection(6, 0, "Google"), api_family: "gemini" as const, auth_type: "gemini_api_key", openai_text_capability: null }
+    const form = createEditConnectionForm(stored)
+    expect(form.auth_type).toBe("gemini_api_key")
+    const patch = (auth_type: string) => buildConnectionUpdatePayload(buildConnectionDraftPayload({
+      apiFamily: "gemini", createMode: "select", selectedEndpointId: String(stored.endpoint_id),
+      newEndpointForm: { name: "", base_url: "", api_key: "" }, connectionForm: { ...form, auth_type },
+      headerRows: [], customRequestParametersValue: null, routingScheduleValue: null, editingConnection: stored, endpointSourceDefaultName: null,
+    }).payload!, stored)
+    expect(patch("gemini_api_key")).not.toHaveProperty("auth_type")
+    expect(patch("gemini").auth_type).toBe("gemini")
   })
 
   it("keeps an image-only owner's absent text capability out of the draft", () => {

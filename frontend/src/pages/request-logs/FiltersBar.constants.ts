@@ -13,6 +13,11 @@ export function getTimeLabel(value: string) {
       return copy.last7Days;
     case "30d":
       return copy.last30Days;
+    case "signed":
+      return copy.analysisWindow;
+    case "custom":
+      return getStaticMessages().statistics.customRange;
+    case "retained":
     case "all":
       return copy.requestLogsAllTime;
     default:

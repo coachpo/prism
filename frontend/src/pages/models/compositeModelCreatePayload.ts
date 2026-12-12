@@ -1,3 +1,4 @@
+import type { GeminiAuthType } from "@/features/models/GeminiAuthTypeField";
 import type {
   ApiFamily,
   ModelConfigCompositeCreate,
@@ -14,6 +15,7 @@ export interface CompositeModelCreatePayloadInput {
   directRequestEnabled?: boolean;
   openAIAcceptedFormat: OpenAIAcceptedFormat | null;
   openAIImageOperations: OpenAIImageOperations | null;
+  geminiAuthType?: GeminiAuthType;
   initialTerminalTarget?: {
     endpoint_id?: number;
     endpoint_create?: {
@@ -65,9 +67,14 @@ export function buildCompositeModelCreatePayload(
     };
   }
 
+  const auth = input.apiFamily === "gemini" && input.geminiAuthType
+    ? { auth_type: input.geminiAuthType }
+    : {};
   return {
     ...common,
     api_family: input.apiFamily,
-    ...(initialTarget ? { initial_terminal_target: initialTarget } : {}),
+    ...(initialTarget
+      ? { initial_terminal_target: { ...initialTarget, ...auth } }
+      : {}),
   };
 }

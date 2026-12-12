@@ -114,9 +114,12 @@ export type EndpointVerifyOutcome =
  | "unreachable"
  | "timeout";
 
+type EndpointProbeAuthType = ApiFamily | "gemini_api_key";
+
 export interface EndpointVerifyResult {
  endpoint_id: number;
  api_family: ApiFamily;
+ auth_type: EndpointProbeAuthType | null;
  config_revision: number;
  api_key_fingerprint: string | null;
  is_current: boolean;
@@ -129,6 +132,7 @@ export interface EndpointVerifyResult {
 
 export interface EndpointVerifyRequest {
  api_family: ApiFamily;
+ auth_type?: EndpointProbeAuthType | null;
  expected_config_revision: number;
 }
 

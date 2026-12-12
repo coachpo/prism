@@ -2,23 +2,11 @@ import { useCallback, useState } from "react";
 
 import { api } from "@/lib/api";
 import type { ManagedModelConfigListItem } from "@/lib/api/models";
+import { clearSharedReferenceData } from "@/lib/referenceData";
 import { getStaticMessages } from "@/i18n/staticMessages";
 import { toast } from "sonner";
 
-interface UseModelDeletionInput {
-  commitModels: (
-    updater: (
-      current: ManagedModelConfigListItem[],
-    ) => ManagedModelConfigListItem[],
-  ) => void;
-  /** 删除成功后的去向；详情页删完自己要回列表。 */
-  onDeleted?: (model: ManagedModelConfigListItem) => void;
-}
-
-export function useModelDeletion({
-  commitModels,
-  onDeleted,
-}: UseModelDeletionInput) {
+export function useModelDeletion(onDeleted: () => void) {
   const [deleteTarget, setDeleteTargetState] =
     useState<ManagedModelConfigListItem | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -37,12 +25,6 @@ export function useModelDeletion({
     setDeleteError(null);
     try {
       await api.models.delete(deleteTarget.id);
-      commitModels((current) =>
-        current.filter((model) => model.id !== deleteTarget.id),
-      );
-      toast.success(messages.modelsData.deleted);
-      setDeleteTargetState(null);
-      onDeleted?.(deleteTarget);
     } catch (error) {
       // 对话框保持打开，原因就写在里面：稍纵即逝的 toast 说不清下一步。
       setDeleteError(
@@ -50,8 +32,19 @@ export function useModelDeletion({
           ? error.message
           : messages.modelsData.deleteFailed,
       );
+      return;
     }
-  }, [commitModels, deleteTarget, onDeleted]);
+
+    // Removing the owner also removes private connections and changes the
+    // incoming counts of its targets and the attachment count of its strategy.
+    // Retire those snapshots before either host opens the model list.
+    clearSharedReferenceData("models");
+    clearSharedReferenceData("connections");
+    clearSharedReferenceData("loadbalanceStrategies");
+    setDeleteTargetState(null);
+    toast.success(messages.modelsData.deleted);
+    onDeleted();
+  }, [deleteTarget, onDeleted]);
 
   return { deleteError, deleteTarget, handleDelete, setDeleteTarget };
 }

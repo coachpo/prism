@@ -8,6 +8,9 @@ import { useRetentionDeletionData } from "./useRetentionDeletionData";
 
 const mocks = vi.hoisted(() => ({
   jobsList: vi.fn(),
+  jobDetail: vi.fn(),
+  checkpoints: vi.fn(),
+  partitions: vi.fn(),
   settingsGet: vi.fn(),
   toastInfo: vi.fn(),
 }));
@@ -27,7 +30,7 @@ vi.mock("@/lib/api", () => ({
       },
       retention: {
         get: mocks.settingsGet,
-        jobs: { list: mocks.jobsList },
+        jobs: { list: mocks.jobsList, get: mocks.jobDetail, checkpoints: mocks.checkpoints, partitions: mocks.partitions },
       },
     },
   },
@@ -91,6 +94,36 @@ describe("retention job center static snapshot (C5)", () => {
       },
       recommendations: [],
     });
+  });
+
+  it("isolates pending detail and evidence reads across close, switch and retry", async () => {
+    mocks.jobsList.mockResolvedValue(jobPage(["a", "b"], null, false));
+    const { result } = renderJobsHook();
+    await waitFor(() => expect(result.current.jobs).toHaveLength(2));
+    const [a, b] = result.current.jobs;
+    const evidence = { items: [], has_more: true, next_cursor: "more" };
+    const detail = { job: b, checkpoints: evidence, partitions: evidence };
+    let resolveOld!: (value: unknown) => void;
+    mocks.jobDetail.mockReturnValueOnce(new Promise((resolve) => { resolveOld = resolve; })).mockResolvedValue(detail);
+    act(() => { void result.current.openJobDetail(a); });
+    await act(() => result.current.openJobDetail(b));
+    await act(async () => { resolveOld({ ...detail, job: a }); });
+    expect(result.current.jobDetail?.job.id).toBe("b");
+
+    let latePage!: (value: unknown) => void;
+    mocks.checkpoints.mockReturnValueOnce(new Promise((resolve) => { latePage = resolve; }));
+    mocks.partitions.mockRejectedValueOnce(new Error("internal error")).mockResolvedValue({ items: [{ sequence: "2" }], next_cursor: null });
+    await act(async () => { result.current.loadMoreJobCheckpoints(); result.current.loadMoreJobPartitions(); });
+    expect(result.current.partitionsLane.error).toBeTruthy();
+    expect(result.current.checkpointsLane.loading).toBe(true);
+    await act(async () => result.current.loadMoreJobPartitions());
+    expect(result.current.jobDetail?.partitions.items).toHaveLength(1);
+    act(() => result.current.setSelectedJob(null));
+    expect(result.current.jobDetail).toBeNull();
+    await act(() => result.current.openJobDetail(b));
+    await act(async () => { latePage({ items: [{ sequence: "old" }], next_cursor: null }); });
+    expect(result.current.jobDetail?.checkpoints.items).toEqual([]);
+    expect(result.current.checkpointsLane.loading).toBe(false);
   });
 
   it("registers no background poll: the browser owns no timer for jobs", async () => {

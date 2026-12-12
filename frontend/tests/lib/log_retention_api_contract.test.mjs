@@ -29,21 +29,33 @@ function loadSettingsRetentionModule(requests) {
 test("settings retention API client uses the global retention endpoints", async () => {
   const requests = [];
   const settingsRetention = loadSettingsRetentionModule(requests);
-  const update = {
-    request_logs_retention_days: 7,
-    statistics_retention_days: 365,
-    audit_logs_retention_days: null,
-    loadbalance_events_retention_days: 90,
-  };
-  const job = {
-    table: "request_logs",
-    cutoff: "2026-05-09T12:00:00.000Z",
-    delete_all: false,
-    reason: "manual_ui_cleanup",
-  };
-
   await settingsRetention.get();
+
+  const update = {
+    operation_id: "extend-retention",
+    expected_revision: "4",
+    policies: {
+      request_logs_retention_days: 7,
+      statistics_retention_days: 365,
+      audit_logs_retention_days: null,
+      loadbalance_events_retention_days: 90,
+    },
+  };
   await settingsRetention.update(update);
+
+  const preview = {
+    kind: "manual_cleanup",
+    operation_id: "request-cleanup",
+    preflight_attempt_id: "request-cleanup-preview",
+    dataset: "request_logs",
+    selection: { mode: "cutoff", cutoff: "2026-05-09T12:00:00.000Z" },
+  };
+  await settingsRetention.preflight(preview);
+  const job = {
+    operation_id: preview.operation_id,
+    preflight_token: "test-preflight",
+    confirmation: { keyword: "DELETE" },
+  };
   await settingsRetention.createJob(job);
 
   assert.deepEqual(requests, [
@@ -54,6 +66,10 @@ test("settings retention API client uses the global retention endpoints", async 
         method: "PUT",
         body: JSON.stringify(update),
       },
+    },
+    {
+      url: "/api/maintenance/log-retention/preflights",
+      init: { method: "POST", body: JSON.stringify(preview) },
     },
     {
       url: "/api/maintenance/log-retention/jobs",

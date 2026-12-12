@@ -44,3 +44,7 @@ Playwright 1.59.1, Chromium, one worker: 73/73 in the full run, exit 0.
 | [Mobile comparison](../tests/e2e/request-log-comparison-mobile.spec.ts) | 1/1 |
 
 Not verified by these passes: the full manual layout and localization matrix, dashboard-to-Requests navigation across every entry point, or end-to-end parity with a populated server. These require the corresponding viewport, locale and timezone checks, dashboard journeys and a disposable backend with known cohorts.
+
+### Local working-tree evidence (2026-12-12)
+
+Uncommitted changes based on `2f737a9e18c7d6e5a0a4302ee9cb681b31d29441`, macOS arm64, Node.js 24.21.0, pnpm 10.30.1. Node 117/117, Vitest 844/844 across 149 files, mocked Chromium 73/73 with one worker, including all four groups above. The [Observe journey](../tests/e2e/shared-chart-statistics.spec.ts) also checks signed route-attempt Other filters through Requests and CSV without an implicit audit read, and distinguishes an exact ingress lookup with no time preset from an explicit 24-hour window after reload. These runs do not advance the accepted commit. [Database contracts](../../backend/tests/contract/observe_errors_other_replay_contract_test.go) check the actual list and CSV cohorts separately.

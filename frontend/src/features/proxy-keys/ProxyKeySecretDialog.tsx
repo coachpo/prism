@@ -20,7 +20,7 @@ import type { ModelConfigListItem } from "@/lib/types"
 import { RuntimeSelfTestPanel } from "@/features/runtime-self-test/RuntimeSelfTestPanel"
 import type { SelfTestRequestSpec } from "@/features/runtime-self-test/selfTestTypes"
 import type { GeneratedProxyKeyState } from "./generatedSecretSession"
-import { runtimeSelfTestModelCandidates } from "@/features/runtime-self-test/modelCandidates"
+import { runtimeSelfTestModelCandidates, supportsTextVerification } from "@/features/runtime-self-test/modelCandidates"
 
 interface ProxyKeySecretDialogProps {
   state: GeneratedProxyKeyState
@@ -79,8 +79,10 @@ export function ProxyKeySecretDialog({
     }
   }, [])
 
+  const imageOnly = selectedModel !== null && !supportsTextVerification(selectedModel)
+  const clientAddress = selectedModel?.api_family === "openai" && origin ? `${origin}/v1` : origin
   const curl: CurlBuildOutput | null = useMemo(() => {
-    if (!session || !selectedModel) {
+    if (!session || !selectedModel || imageOnly) {
       return null
     }
     try {
@@ -97,7 +99,7 @@ export function ProxyKeySecretDialog({
     } catch {
       return null
     }
-  }, [selectedModel, selectedOpenAIOperation, session])
+  }, [imageOnly, selectedModel, selectedOpenAIOperation, session])
 
   const selfTestSpec: SelfTestRequestSpec | null = useMemo(() => {
     if (!session || !curl || modelsError || modelsLoading) {
@@ -181,8 +183,8 @@ export function ProxyKeySecretDialog({
             <div className="flex flex-col gap-1">
               <span className="text-xs font-medium text-muted-foreground">{copy.accessFamilyBaseUrl}</span>
               <OperatorInsetPanel className="flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <p className="min-w-0 break-all font-mono text-xs">{selectedModel?.api_family === "openai" ? curl?.familyBaseUrl ?? copy.accessBaseUnavailable : origin ?? copy.accessOriginUnavailable}</p>
-                {origin && selectedModel ? <CopyButton value={selectedModel.api_family === "openai" ? curl?.familyBaseUrl ?? origin : origin} label={copy.copyFamilyBaseUrl} targetLabel={copy.accessFamilyBaseUrl} variant="outline" /> : null}
+                <p className="min-w-0 break-all font-mono text-xs">{selectedModel ? clientAddress ?? copy.accessOriginUnavailable : copy.accessBaseUnavailable}</p>
+                {clientAddress && selectedModel ? <CopyButton value={clientAddress} label={copy.copyFamilyBaseUrl} targetLabel={copy.accessFamilyBaseUrl} variant="outline" /> : null}
               </OperatorInsetPanel>
               <p className="text-xs text-muted-foreground">{copy.accessClientHelp}</p>
             </div>
@@ -242,6 +244,7 @@ export function ProxyKeySecretDialog({
             <RuntimeSelfTestPanel
               key={`${selectedModel?.model_id}:${selectedOpenAIOperation}`}
               spec={selfTestSpec}
+              imageOnly={imageOnly}
               context={{ source: "generated_secret", requestedModelId: selectedModel?.model_id ?? "", proxyKey: session.rawKey, explicitNoKey: false, expectedProxyApiKeyId: session.keyId }}
               onBusyChange={setSelfTestBusy}
             />

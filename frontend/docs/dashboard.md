@@ -40,6 +40,8 @@ Window KPI amounts and their selected-card breakdown come from the first currenc
 
 Trend, Errors, Activity and Terminal Targets share the selected window. Trend and Errors use the same [scope-specific metric catalog](../src/features/observe/observeSearch.ts); withdraw stale data on cohort changes, not silently alias metrics. Carry the signed error cohort into Requests. Activity opens finalized ingress chains; Terminal Targets belongs to the selected endpoint and distinguishes final execution from route attempts. Open exact Activity chains without a new time preset or query context.
 
+Open an Errors remainder only with its [server-supplied filter set](../../docs/observability-api/usage-errors.md). Each expanded service pages through its own [Terminal Target results](../src/features/observe/useTerminalTargetDetails.ts); a retry requests the failed page. These are rolling reads, not a frozen ranking. Use the service summary, not a sum of the visible rows.
+
 Read on entry, URL changes, refresh and retry. Automatic refresh is opt-in. Pause in hidden tabs, prevent overlapping cycles and cancel work on exit or identity change. Keep fragment failures independent. Mark stale data; show a separate observation time for stale or differently timed fragments. Complete the current read cycle before a page refresh. Reissue signed contexts and keep an error selection only if the new response still owns it, refreshing its filters and context together.
 
 Setup groups model access, cost reporting and client access. Only direct entries qualify as roots. Combine readiness facts from one route-witness generation and distinguish configured routes from observed model responses. Preserve a verification action and accessible disclosure; defer collapsing fresh completion until focus leaves. Hide the completed setup card when the selected window already contains a completed request.
@@ -58,6 +60,8 @@ Default to direct entries; scope counts and search to the URL-selected inventory
 
 Keep Model and Terminal Targets in one continuous position sequence with cross-type adjacent moves, including after reload. Model detail owns private service bindings and independent models.dev and pi.dev panels: a failed panel cannot hide the other panel or block target editing.
 
+When adding a binding from a service, keep that service selected and use the owning model's current capability. A committed edit and a failed reload are separate outcomes: refresh the target order and diagnostics before another mutation rather than resubmitting a successful write.
+
 Keep request limits, custom headers and structured service settings editable on validation errors. Preserve typed values including empty, nested and list values. Routing schedules govern eligibility and are not request overlays.
 
 Separate three claims:
@@ -75,6 +79,8 @@ Refresh source after binding changes or a stale digest. Ask for the key only at 
 
 Saving and verification are separate outcomes: retry verification without recreating a service. Offer to configure an existing or new model with the saved service. Carry only the action and service ID in links, never keys or fingerprints. Require fresh, complete zero-reference evidence before deletion. Replace stale previews with authoritative blockers and keep ownerless cleanup separate.
 
+Gemini offers Bearer and API-key authentication on the [metadata probe](../../docs/management-api/endpoints.md#changes-and-verification), the first model binding and the Terminal Target editor. Retrying a probe keeps its selected scheme. Saving a probe choice does not change traffic on any binding.
+
 Ban Policies owns reusable strategy preview, assignment, defaults and attached-model impact. Show authoritative replacement or blocking information on deletion. Inspect live state and history in Routing Health.
 
 Use [typed pricing](../../docs/management-api/pricing-templates.md). Show the trusted reporting currency and prices per million tokens. Block saves on currency-read failure and keep failed drafts editable. Preserve explicit null for unconfigured optional components; explicit zero means free. A request selects one whole card; unresolved schedules or missing required prices must not produce valley or zero cost.
@@ -85,9 +91,9 @@ Preview JSON imports with an explicit add-only or name-based update choice. Requ
 
 Use the [section allowlist](../src/pages/settings/settingsNavigation.ts) for both display groups and discard legacy tab selectors. The display and access groups do not determine API scope.
 
-Display the current reporting currency, not internal epochs. Use migration preflight for an existing currency change and keep historical costs read-only. Page through migration evidence without treating pending or null as zero. Archiving unused FX must not change currency or prices. Timezone shares the costing concurrency check. Preview its current offset; it affects display and Custom input interpretation.
+Display the current reporting currency, not internal epochs. Use [migration preflight](../../docs/management-api/settings.md#currency-migration-owner-handoff) for an existing currency change and keep historical costs read-only. Compare current and proposed cards by role across the sealed preview pages. Preserve zero versus unset; retry a failed page with its own cursor, but restart a stale preview. Archiving unused FX must not change currency or prices. After either write succeeds, retry only a failed settings read. Timezone shares the costing concurrency check. Preview the offset without changing displayed timestamps. Only a successful save publishes the returned preference to mounted views and Custom input interpretation. Two writes can share the same second-precision settings timestamp.
 
-- For [destructive retention changes](../../docs/log-retention.md) and manual cleanup, require a fresh preflight, impact precision, remaining coverage and keyword confirmation. Explain UTC boundaries, irreversible deletion, delayed space reclamation and possible query interruption. Keep internal table and generation names out of product copy.
+- For [destructive retention changes](../../docs/log-retention.md) and manual cleanup, require a fresh preflight, impact precision, remaining coverage and keyword confirmation. A blank custom duration is not a one-day policy. Cancelling a preview discards the keyword and does not submit the change. Explain UTC boundaries, irreversible deletion, delayed space reclamation and possible query interruption. Keep internal table and generation names out of product copy.
 - Retention jobs are a snapshot. Refresh loaded pages serially with new cursors and replace them together. Keep progress and cleanup results independently pageable. Allow queued manual cancellation, not cancellation of running manual purges. Automatic cancellation can remain pending.
 - Distinguish disabled, metadata-only and body capture in [audit settings](../../docs/audit.md). Show bounded storage and capture limits; distinguish exact, estimated and unavailable evidence.
 
@@ -97,7 +103,7 @@ Require the applicable acknowledgements for no safely active key, permissive acc
 
 Keys are global and optional under open access. Use one readiness instant and the activation safety horizon before enabling auth. Require acknowledgement of one-time secret storage or explicit confirmation to leave without saving. Leaving does not revoke a key. Keep recoverable mutation errors with the draft.
 
-[Verification](../src/features/runtime-self-test/useRuntimeSelfTest.ts) offers enabled direct entries and defaults to no key only under confirmed open access. A single explicit send may incur charges. Stopping the wait does not promise cancellation. Keep a received ID even on body interruption. Distinguish a response from confirmed execution: resolve matching finalized evidence and detail before presenting an exact link and final cost, even for HTTP 200 or multiple attempts. Explain missing records, offer recent model requests with the time to check, and retry reads without resending.
+[Verification](../src/features/runtime-self-test/useRuntimeSelfTest.ts) offers enabled direct entries and defaults to no key only under confirmed open access. The test sends text; for an image-only model keep the client address and model name available without sending a text request. A single explicit send may incur charges. Stopping the wait does not promise cancellation. Keep a received ID even on body interruption. Distinguish a response from confirmed execution: resolve matching finalized evidence and detail before presenting an exact link and final cost, even for HTTP 200 or multiple attempts. Explain missing records, offer recent model requests with the time to check, and retry reads without resending.
 
 ## Portable Personal Preferences
 

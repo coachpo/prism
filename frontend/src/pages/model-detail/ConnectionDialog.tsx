@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
@@ -30,6 +31,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useLocale } from "@/i18n/useLocale";
 import { InlineEndpointNameField } from "@/features/endpoints/InlineEndpointNameField";
+import { GeminiAuthTypeField } from "@/features/models/GeminiAuthTypeField";
 import { cn } from "@/lib/utils";
 import { classifyOpenAICoverage } from "./classifyOpenAICoverage";
 import { routeExplanationOperations } from "./routeExplanationOperations";
@@ -101,6 +103,7 @@ interface ConnectionDialogProps {
   ) => void;
   upstreamModelIdError: string | null;
   setUpstreamModelIdError: (error: string | null) => void;
+  connectionSubmitting: boolean;
   handleConnectionSubmit: (e: FormEvent<HTMLFormElement>) => Promise<void>;
   endpointSourceDefaultName: string | null;
   pricingTemplates: PricingTemplate[];
@@ -243,6 +246,7 @@ export function ConnectionDialog({
   setCustomRequestParametersError,
   upstreamModelIdError,
   setUpstreamModelIdError,
+  connectionSubmitting,
   handleConnectionSubmit,
   endpointSourceDefaultName,
   pricingTemplates,
@@ -326,8 +330,8 @@ export function ConnectionDialog({
   // capability is not imported either: it must equal this owner model's
   // accepted format, which a source under another owner need not share.
   const handlePrefill = (source: Connection) => {
-    if (source.endpoint) {
-      setSelectedEndpointId(String(source.endpoint.id));
+    if (!isEndpointLocked) {
+      setSelectedEndpointId(String(source.endpoint_id));
     }
     updateConnectionForm({
       ...connectionForm,
@@ -417,7 +421,9 @@ export function ConnectionDialog({
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={onOpenChange}>
+    <Dialog open={isOpen} onOpenChange={(open) => {
+      if (!connectionSubmitting) onOpenChange(open);
+    }}>
       <DialogContent
         size="lg"
         className="overflow-hidden p-0"
@@ -783,33 +789,13 @@ export function ConnectionDialog({
                         />
 
                         {apiFamily === "gemini" ? (
-                          <ConnectionDialogField
+                          <GeminiAuthTypeField
                             id="conn-auth-type"
-                            label={copy.authType}
-                            description={copy.authTypeGeminiHint}
-                          >
-                            <Select
-                              value={connectionForm.auth_type ?? "gemini"}
-                              onValueChange={(value) =>
-                                updateConnectionForm({
-                                  ...connectionForm,
-                                  auth_type: value,
-                                })
-                              }
-                            >
-                              <SelectTrigger id="conn-auth-type">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="gemini">
-                                  {copy.authTypeGeminiBearer}
-                                </SelectItem>
-                                <SelectItem value="gemini_api_key">
-                                  {copy.authTypeGeminiAPIKey}
-                                </SelectItem>
-                              </SelectContent>
-                            </Select>
-                          </ConnectionDialogField>
+                            value={connectionForm.auth_type}
+                            onChange={(auth_type) =>
+                              updateConnectionForm({ ...connectionForm, auth_type })
+                            }
+                          />
                         ) : null}
 
                         <ConnectionDialogField
@@ -1155,11 +1141,15 @@ export function ConnectionDialog({
                 <Button
                   type="button"
                   variant="outline"
+                  disabled={connectionSubmitting}
                   onClick={() => onOpenChange(false)}
                 >
                   {copy.cancel}
                 </Button>
-                <Button type="submit">{copy.saveConnection}</Button>
+                <Button type="submit" disabled={connectionSubmitting} aria-busy={connectionSubmitting}>
+                  {connectionSubmitting && <Spinner aria-label={messages.common.saving} />}
+                  {copy.saveConnection}
+                </Button>
               </div>
             </DialogFooter>
           </div>

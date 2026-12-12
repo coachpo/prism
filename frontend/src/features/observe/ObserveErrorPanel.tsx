@@ -1,4 +1,5 @@
 import { ObserveFragmentStamp } from "./ObserveFragmentStamp";
+import { ObserveErrorRemainder } from "./ObserveErrorRemainder";
 import { useObserveReadCycle } from "./observeReadCycleContext";
 import { useEffect, useState } from "react";
 import { useLocale } from "@/i18n/useLocale";
@@ -24,8 +25,7 @@ import type { ObserveGroupBy } from "@/features/observe/observeSearch";
 
 /**
  * Observe error analysis panel: HTTP failure ranking and stream diagnostics
- * over the finalized cohort. Every leaf carries a backend-built final_*
- * filter conjunction and deep-links into /observe/requests.
+ * over the selected cohort. Only named leaves support local activity matching.
  */
 export function ObserveErrorPanel({
   groupBy,
@@ -147,6 +147,7 @@ export function ObserveErrorPanel({
   }
 
   const data = fragment.data;
+  const replayContext = fragment.phase === "ready" && !contextError ? data.requests_context : null;
   return (
     <section className="flex flex-col gap-4" data-testid="observe-error-panel">
       <ObserveFragmentStamp generatedAt={data.generated_at} from={data.coverage.from_time} to={data.coverage.to_time} stale={fragment.stale || Boolean(contextError)} />
@@ -208,6 +209,11 @@ export function ObserveErrorPanel({
               </li>
             ))}
           </ul>
+          <ObserveErrorRemainder
+            label={messages.observe.otherHttpStatuses}
+            remainder={data.other.http_statuses}
+            requestsContext={replayContext}
+          />
         </div>
       ) : null}
       {data.stream_outcomes.length > 0 ? (
@@ -264,9 +270,20 @@ export function ObserveErrorPanel({
                     <span className="tabular-nums text-muted-foreground">{kind.count}</span>
                   </button>
                 ))}
+                <ObserveErrorRemainder
+                  label={messages.observe.otherStreamErrorKinds}
+                  outcomeLabel={getStreamOutcomeLabel(outcome.stream_outcome as StreamOutcome, messages.requestLogs) ?? messages.requestLogs.streamUnknown}
+                  remainder={outcome.other_error_kinds}
+                  requestsContext={replayContext}
+                />
               </li>
             ))}
           </ul>
+          <ObserveErrorRemainder
+            label={messages.observe.otherStreamOutcomes}
+            remainder={data.other.stream_outcomes}
+            requestsContext={replayContext}
+          />
         </div>
       ) : null}
       {data.summary.request_count === 0 ? (

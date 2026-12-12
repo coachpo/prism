@@ -139,12 +139,7 @@ export function ObserveErrorWorkbench({
               {requestsContext ? <Button asChild type="button" variant="outline" size="sm">
                 <Link
                   to="/observe/requests"
-                  search={buildRequestsSearch(
-                    selection,
-                    requestsContext,
-                    queryContext,
-                    scope,
-                  )}
+                  search={buildRequestsSearch(selection.requestFilters, requestsContext)}
                 >
                   {copy.workbenchOpenInRequests}
                 </Link>

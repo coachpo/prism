@@ -14,6 +14,7 @@ import type { Endpoint, LoadbalanceStrategy, ModelConfig, OpenAIAcceptedFormat, 
 import { OperatorCallout, OperatorInsetPanel, OperatorSwitchField } from "@/shared/design-system";
 import { DEFAULT_OPENAI_ACCEPTED_FORMAT } from "@/pages/models/modelFormState";
 import type { OpenAICapabilitySelectValue } from "@/features/models/openaiCapabilityOptions";
+import type { GeminiAuthType } from "@/features/models/GeminiAuthTypeField";
 import { buildCompositeModelCreatePayload } from "./compositeModelCreatePayload";
 import { InitialTerminalTargetFields } from "./InitialTerminalTargetFields";
 import { useInitialTerminalTargetUpstreamModelId } from "./useInitialTerminalTargetUpstreamModelId";
@@ -54,6 +55,7 @@ export function CreateModelDialog({
   const { messages } = useLocale();
   const copy = messages.modelsUi;
   const [apiFamily, setApiFamily] = useState<"openai" | "anthropic" | "gemini">("openai");
+  const [geminiAuthType, setGeminiAuthType] = useState<GeminiAuthType>();
   const [modelId, setModelId] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [acceptedFormat, setAcceptedFormat] = useState<OpenAICapabilitySelectValue<OpenAIAcceptedFormat>>(DEFAULT_OPENAI_ACCEPTED_FORMAT);
@@ -91,6 +93,7 @@ export function CreateModelDialog({
     setEndpointId(initialEndpointId ?? null);
     setInlineEndpoint(false);
     setApiFamily("openai");
+    setGeminiAuthType(undefined);
     setModelId("");
     setDisplayName("");
     setAcceptedFormat(DEFAULT_OPENAI_ACCEPTED_FORMAT);
@@ -224,6 +227,7 @@ export function CreateModelDialog({
         directRequestEnabled,
         openAIAcceptedFormat: resolvedAcceptedFormat,
         openAIImageOperations: resolvedImageOperations,
+        geminiAuthType,
         initialTerminalTarget: configureLater
           ? undefined
           : {
@@ -399,6 +403,7 @@ export function CreateModelDialog({
 
           {!configureLater ? (
             <InitialTerminalTargetFields
+              geminiAuth={apiFamily === "gemini" ? { value: geminiAuthType, onChange: setGeminiAuthType } : undefined}
               endpointId={endpointId}
               endpoints={endpoints}
               inlineApiKey={inlineApiKey}

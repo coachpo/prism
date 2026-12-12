@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useLocale } from "@/i18n/useLocale";
 import {
-  clearUserTimezonePreference,
+  currentUserTimezonePreference,
+  DEFAULT_TIMEZONE_KEY,
   formatTimestamp,
   formatTimestampWithZone,
   getUserTimezonePreference,
+  subscribeUserTimezonePreference,
 } from "@/lib/timezone";
 
 function getBrowserTimezone(): string {
@@ -17,19 +19,16 @@ function getBrowserTimezone(): string {
 
 export function useTimezone() {
   const { locale } = useLocale();
-  const [timezone, setTimezone] = useState<string | null>(null);
+  const preference = useSyncExternalStore(subscribeUserTimezonePreference, currentUserTimezonePreference);
+  const timezone = preference === undefined ? null : preference ?? getBrowserTimezone();
   const [loading, setLoading] = useState(true);
-  const timezoneKey = "1:0";
 
   useEffect(() => {
     let mounted = true;
 
     const loadTimezone = async () => {
-      setLoading(true);
       try {
-        const tz = await getUserTimezonePreference(timezoneKey);
-        if (!mounted) return;
-        setTimezone(tz ?? getBrowserTimezone());
+        await getUserTimezonePreference(DEFAULT_TIMEZONE_KEY);
       } catch {
         // Keep an unread preference unresolved; formatting already uses the
         // browser timezone. Explicit refresh errors still belong to its caller.
@@ -45,7 +44,7 @@ export function useTimezone() {
     return () => {
       mounted = false;
     };
-  }, [timezoneKey]);
+  }, []);
 
   const format = (isoString: string, options?: Intl.DateTimeFormatOptions) => {
     const effectiveTimezone = timezone ?? getBrowserTimezone();
@@ -66,13 +65,10 @@ export function useTimezone() {
     timezone,
     format,
     formatWithZone,
-    loading,
+    loading: loading && preference === undefined,
     refresh: async () => {
-      clearUserTimezonePreference(timezoneKey);
-      const tz = await getUserTimezonePreference(timezoneKey, true);
-      const effectiveTimezone = tz ?? getBrowserTimezone();
-      setTimezone(effectiveTimezone);
-      return effectiveTimezone;
+      await getUserTimezonePreference(DEFAULT_TIMEZONE_KEY, true);
+      return currentUserTimezonePreference() ?? getBrowserTimezone();
     },
   };
 }

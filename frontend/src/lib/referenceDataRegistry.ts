@@ -147,11 +147,13 @@ export function createReferenceDataStore<
         return inFlight as Promise<RegistryData<TRegistry, K>>;
       }
 
+      // Only the active read may publish. Clearing, refreshing or priming
+      // can retire that read while its original caller is still awaiting it.
+      pruneCacheEntries(kind, revision, dataCache, requestCache);
       const request = registry[kind]
         .load()
         .then((data) => {
-          pruneCacheEntries(kind, revision, dataCache, requestCache);
-          dataCache.set(key, data);
+          if (requestCache.get(key) === request) dataCache.set(key, data);
           return data as RegistryData<TRegistry, K>;
         })
         .finally(() => {
@@ -170,7 +172,9 @@ export function createReferenceDataStore<
       data: RegistryData<TRegistry, K>,
     ) {
       pruneCacheEntries(kind, revision, dataCache, requestCache);
-      dataCache.set(buildCacheKey(kind, revision), data);
+      const key = buildCacheKey(kind, revision);
+      requestCache.delete(key);
+      dataCache.set(key, data);
     },
 
     clear(kind?: RegistryKey<TRegistry>, revision?: number) {

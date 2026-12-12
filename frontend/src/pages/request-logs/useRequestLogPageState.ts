@@ -164,17 +164,15 @@ export function useRequestLogPageState() {
   );
   const clearTriage = useCallback(
     () =>
-      update(
-        {
-          ingress_final_result: "",
-          confirmed_failover: false,
+      update({
+        ...(state.ingress_final_result === "failed" && { ingress_final_result: "" }),
+        confirmed_failover: false,
+        ...(state.pricing_status === "unpriced" && {
           pricing_status: DEFAULTS.pricing_status,
           unpriced_reason: "",
-          pricing_card_role: "",
-          pricing_selection_state: "",
-        },
-      ),
-    [update],
+        }),
+      }),
+    [state.ingress_final_result, state.pricing_status, update],
   );
   const replaceState = useCallback(
     (next: RequestLogPageState) => {
@@ -188,8 +186,12 @@ export function useRequestLogPageState() {
     [navigate],
   );
   const setTimeRange = useCallback(
-    (v: TimeRange) => update({ time_range: v }),
-    [update],
+    (v: TimeRange, explicit = true) => update({
+      time_range: v,
+      explicitIngressDay: explicit && Boolean(state.ingress_request_id) && v === DEFAULTS.time_range,
+      ...(!state.query_context && { from_time: "", to_time: "" }),
+    }),
+    [state.ingress_request_id, state.query_context, update],
   );
   const setStatusFamily = useCallback(
     (v: StatusFamilyFilter) => update({ status_family: v }),
@@ -260,11 +262,10 @@ export function useRequestLogPageState() {
     });
   }, [navigate, state.request_id, state.selected_request_id]);
 
+  // The attempt table gates this action on has_more. The server stops
+  // counting before it stops serving rows, so total cannot bound the offset.
   const goToNextPage = useCallback(
-    (total: number) => {
-      if (state.offset + state.limit < total)
-        setOffset(state.offset + state.limit);
-    },
+    () => setOffset(state.offset + state.limit),
     [state.offset, state.limit, setOffset],
   );
 
@@ -310,6 +311,7 @@ export function useRequestLogPageState() {
     state.unpriced_reason ||
     state.pricing_card_role ||
     state.pricing_selection_state ||
+    (state.from_time && state.to_time) ||
     state.time_range !== DEFAULTS.time_range ||
     state.status_family !== DEFAULTS.status_family ||
     state.view !== DEFAULTS.view

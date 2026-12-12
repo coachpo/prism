@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { PricingReconciliation } from "../../src/lib/types";
+import { mockPrismRoutes } from "./request-log-dedicated-audit-fixtures";
 
 /**
  * Observe regression journey: three tabs sharing one URL preset, a Now strip
@@ -448,7 +449,9 @@ async function mockObserveRoutes(page: Page, reads?: ObserveReadLog) {
             count: 8,
             denominator: 16,
             percentage: 50,
-            request_filters: null,
+            request_filters: url.searchParams.get("query_context") === "signed-token-route_attempt"
+              ? { row_kind: ["upstream"], status_code: ["429", "502"], attempt_result: ["http_error", "__null__"] }
+              : null,
           },
           stream_outcomes: {
             count: 4,
@@ -689,6 +692,46 @@ test.describe("observe page regression", () => {
     await expect(
       page.getByRole("link", { name: "在请求记录中查看全部" }),
     ).toHaveAttribute("href", /view=attempts/);
+
+    const audit = await mockPrismRoutes(page, "full");
+    const [list] = await Promise.all([
+      page.waitForRequest(request => new URL(request.url()).pathname === "/api/stats/requests"),
+      page.getByRole("link", { name: /其他 HTTP 状态码/ }).click(),
+    ]);
+    await expect(page.getByTestId("request-logs-clear-filters")).toHaveText("退出分析并清除筛选");
+    const [csv] = await Promise.all([
+      page.waitForRequest(request => new URL(request.url()).pathname === "/api/stats/requests/export"),
+      page.waitForEvent("download"),
+      page.getByTestId("request-logs-export-csv").click(),
+    ]);
+    for (const request of [list, csv]) {
+      const filters = new URL(request.url()).searchParams;
+      expect(filters.get("view")).toBe("attempts");
+      expect(filters.get("query_context")).toBe("signed-token-route_attempt");
+      expect(filters.get("row_kind")).toBe("upstream");
+      expect(filters.getAll("status_code")).toEqual(["429", "502"]);
+      expect(filters.getAll("attempt_result")).toEqual(["http_error", "__null__"]);
+      expect(filters.has("time_range")).toBe(false);
+    }
+    await page.getByTestId("request-logs-clear-filters").click();
+    await expect(page).toHaveURL(/\/observe\/requests\?view=ingress_chains$/);
+    const exact = "/observe/requests?ingress_request_id=ingress-101&view=attempts";
+    const [implicit] = await Promise.all([
+      page.waitForRequest(req => new URL(req.url()).pathname === "/api/stats/requests" &&
+        new URL(req.url()).searchParams.get("ingress_request_id") === "ingress-101"),
+      page.goto(exact),
+    ]);
+    expect(new URL(implicit.url()).searchParams.has("time_range")).toBe(false);
+    await page.getByTestId("request-logs-time-range").click();
+    await page.getByRole("option", { name: "最近 24 小时" }).click();
+    await expect(page).toHaveURL(/time_range=24h/);
+    const [restored] = await Promise.all([
+      page.waitForRequest(req => new URL(req.url()).pathname === "/api/stats/requests"),
+      page.reload(),
+    ]);
+    expect(new URL(restored.url()).searchParams.get("time_range")).toBe("24h");
+    expect(audit.auditListSearchParams).toEqual([]);
+    expect(audit.auditDetailRequests).toEqual([]);
   });
 });
 

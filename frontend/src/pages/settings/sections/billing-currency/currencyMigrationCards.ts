@@ -1,9 +1,33 @@
+import type { Messages } from "@/i18n/messages";
 import type {
   CurrencyMigrationCard,
   CurrencyMigrationDraftChunkItem,
   PricingMigrationInventoryTemplate,
   PricingTemplateListPageRevision,
 } from "@/lib/types";
+
+type MigrationCopy = Messages["settingsCurrencyMigration"];
+
+export function priceRoleLabel(role: CurrencyMigrationCard["card_role"], copy: MigrationCopy) {
+  const labels = {
+    standard: copy.priceRoleStandard,
+    tier_base: copy.priceRoleTierBase,
+    tier_above: copy.priceRoleTierAbove,
+    peak: copy.priceRolePeak,
+    offpeak: copy.priceRoleOffpeak,
+  };
+  return labels[role] ?? copy.priceRoleUnknown;
+}
+
+export function migrationPriceFields(copy: MigrationCopy) {
+  return [
+    ["input_price", copy.repairFieldInput],
+    ["output_price", copy.repairFieldOutput],
+    ["cached_input_price", copy.repairFieldCached],
+    ["cache_creation_price", copy.repairFieldCreation],
+    ["reasoning_price", copy.repairFieldReasoning],
+  ] as const;
+}
 
 function cardForRole(
   role: CurrencyMigrationCard["card_role"],

@@ -26,6 +26,8 @@ export function getStreamOutcomeLabel(
       return messages.streamProviderIncomplete;
     case "client_disconnected":
       return messages.streamInterruptedClient;
+    case "gateway_timeout":
+      return messages.failure.gatewayTimeout.title;
     case "upstream_read_error":
       return messages.streamInterruptedUpstream;
     case "upstream_ended_without_terminal":
@@ -51,6 +53,7 @@ export function getStreamOutcomeIntent(outcome: StreamOutcome | null | undefined
     case "upstream_ended_without_terminal":
       return "degraded";
     case "client_disconnected":
+    case "gateway_timeout":
     case "upstream_read_error":
       return "failing";
     case "unknown":

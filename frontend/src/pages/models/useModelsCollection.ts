@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { getStaticMessages } from "@/i18n/staticMessages";
 import {
+  clearSharedReferenceData,
   getSharedLoadbalanceStrategies,
   getSharedModels,
   setSharedLoadbalanceStrategies,
@@ -26,75 +27,86 @@ export function useModelsCollection(revision: number) {
   const [models, setModels] = useState<ManagedModelConfigListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [staleAt, setStaleAt] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  // A rendered row can remain useful after a failed refresh, but a single
+  // model PUT cannot attest to membership of the entire shared collection.
+  const confirmedModels = useRef<ManagedModelConfigListItem[] | null>(null);
+  const activeRead = useRef<{ changed: boolean } | null>(null);
+  const lastReadAt = useRef<string | null>(null);
 
-  const applyBootstrapData = useCallback(
-    (data: {
-      loadbalanceStrategiesData: LoadbalanceStrategy[];
-      modelsData: ManagedModelConfigListItem[];
-    }) => {
-      setLoadbalanceStrategies(data.loadbalanceStrategiesData);
-      setModels(data.modelsData);
-    },
-    [],
-  );
+  const readModels = useCallback(async (force: boolean) => {
+    const full = !force || lastReadAt.current === null;
+    const read = { changed: false };
+    activeRead.current = read;
+    confirmedModels.current = null;
+    setRefreshing(!full);
+    if (full) {
+      lastReadAt.current = null;
+      setLoading(true);
+      setLoadError(null);
+    }
 
-  const fetchData = useCallback(async (currentRevision: number) => {
-    return Promise.all([
-      getSharedLoadbalanceStrategies(currentRevision),
-      getSharedModels(currentRevision),
-    ]).then(([loadbalanceStrategiesData, modelsData]) => ({
-      loadbalanceStrategiesData,
-      modelsData: modelsData as ManagedModelConfigListItem[],
-    }));
-  }, []);
+    try {
+      const [strategies, rows] = await Promise.all([
+        full ? getSharedLoadbalanceStrategies(revision) : null,
+        getSharedModels(revision, force),
+      ]);
+      // A write during the read invalidated its model snapshot. Coalesce
+      // sibling writes and await fresh membership before reporting success.
+      let next = rows;
+      while (activeRead.current === read && read.changed) {
+        read.changed = false;
+        next = await getSharedModels(revision);
+      }
+      if (activeRead.current === read) {
+        confirmedModels.current = next;
+        lastReadAt.current = new Date().toISOString();
+        setStaleAt(null);
+        setModels(next);
+        if (strategies !== null) setLoadbalanceStrategies(strategies);
+      }
+      return next;
+    } catch (error) {
+      if (activeRead.current === read) {
+        if (full) {
+          setLoadError(error instanceof Error
+            ? error.message
+            : getStaticMessages().modelsData.fetchFailed);
+        } else {
+          setStaleAt(lastReadAt.current);
+        }
+      }
+      throw error;
+    } finally {
+      if (activeRead.current === read) {
+        activeRead.current = null;
+        if (full) setLoading(false);
+        else setRefreshing(false);
+      }
+    }
+  }, [revision]);
 
   useEffect(() => {
-    let cancelled = false;
-
-    setLoading(true);
-    setLoadError(null);
-    void (async () => {
-      try {
-        const data = await fetchData(revision);
-        if (cancelled) return;
-        applyBootstrapData(data);
-        setLoadError(null);
-      } catch (error) {
-        if (!cancelled) {
-          const messages = getStaticMessages();
-          const message =
-            error instanceof Error
-              ? error.message
-              : messages.modelsData.fetchFailed;
-          // 页面已经渲染 OperatorErrorState 并带重试；再弹一条 toast
-          // 只是把同一件事说两遍。
-          setLoadError(message);
-          console.error(error);
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-
+    void readModels(false).catch((error) => console.error(error));
     return () => {
-      cancelled = true;
+      activeRead.current = null;
+      confirmedModels.current = null;
     };
-  }, [applyBootstrapData, fetchData, loadAttempt, revision]);
+  }, [loadAttempt, readModels]);
 
   const retryLoad = useCallback(() => {
+    // Deletion retires membership immediately, before the next effect runs.
+    activeRead.current = null;
+    confirmedModels.current = null;
+    lastReadAt.current = null;
+    setLoading(true);
+    setModels([]);
     setLoadAttempt((current) => current + 1);
   }, []);
 
-  const refreshModels = useCallback(async () => {
-    const next = (await getSharedModels(
-      revision,
-      true,
-    )) as ManagedModelConfigListItem[];
-    setModels(next);
-    setSharedModels(revision, next);
-    return next;
-  }, [revision]);
+  const refreshModels = useCallback(() => readModels(true), [readModels]);
 
   const commitModels = useCallback(
     (
@@ -102,11 +114,17 @@ export function useModelsCollection(revision: number) {
         current: ManagedModelConfigListItem[],
       ) => ManagedModelConfigListItem[],
     ) => {
-      setModels((current) => {
-        const next = updater(current);
-        setSharedModels(revision, next);
-        return next;
-      });
+      const current = confirmedModels.current;
+      if (current === null) {
+        clearSharedReferenceData("models", revision);
+        if (activeRead.current) activeRead.current.changed = true;
+        setModels(updater);
+        return;
+      }
+      const next = updater(current);
+      confirmedModels.current = next;
+      setModels(next);
+      setSharedModels(revision, next);
     },
     [revision],
   );
@@ -150,6 +168,8 @@ export function useModelsCollection(revision: number) {
     refreshStrategiesAfterDialogClose,
     replaceLoadbalanceStrategies,
     refreshModels,
+    refreshing,
     retryLoad,
+    staleAt,
   };
 }

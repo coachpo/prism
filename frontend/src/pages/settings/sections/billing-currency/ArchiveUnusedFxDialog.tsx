@@ -1,11 +1,16 @@
-import { useCallback, useState } from "react";
-import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
-import { OperatorCallout } from "@/shared/design-system";
-import { api } from "@/lib/api";
-import type { CostingSettingsUpdate, CurrencyMigrationPreview } from "@/lib/types";
-import { getStaticMessages } from "@/i18n/staticMessages";
+import { useState } from "react";
 import { toast } from "sonner";
+import {
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
+import { useLocale } from "@/i18n/useLocale";
+import { api, ApiError } from "@/lib/api";
+import type { CostingSettingsUpdate } from "@/lib/types";
+import { OperatorCallout } from "@/shared/design-system";
+import { previewUnusedFxArchive, reloadMigrationSettings, type UnusedFxArchive } from "../../costing/currencyMigrationProtocol";
 
 interface ArchiveUnusedFxDialogProps {
   open: boolean;
@@ -14,137 +19,93 @@ interface ArchiveUnusedFxDialogProps {
   onArchived: () => Promise<void>;
 }
 
-export function ArchiveUnusedFxDialog({ open, onOpenChange, currentCosting, onArchived }: ArchiveUnusedFxDialogProps) {
-  const copy = getStaticMessages().settingsCurrencyMigration;
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<CurrencyMigrationPreview | null>(null);
-  const [operationId, setOperationId] = useState<string | null>(null);
-  const [verifiedCount, setVerifiedCount] = useState(0);
+type ArchiveState = "idle" | "previewing" | "committing" | "refreshing" | "refreshFailed";
 
-  const reset = useCallback(() => {
+export function ArchiveUnusedFxDialog({ open, onOpenChange, currentCosting, onArchived }: ArchiveUnusedFxDialogProps) {
+  const { messages } = useLocale();
+  const copy = messages.settingsCurrencyMigration;
+  const [state, setState] = useState<ArchiveState>("idle");
+  const [error, setError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<UnusedFxArchive | null>(null);
+  const busy = state !== "idle" && state !== "refreshFailed";
+  const committed = state === "refreshing" || state === "refreshFailed";
+
+  function close() {
     setError(null);
     setPreview(null);
-    setOperationId(null);
-    setVerifiedCount(0);
-  }, []);
+    setState("idle");
+    onOpenChange(false);
+  }
 
-  const handlePreview = useCallback(async () => {
-    const inventory = currentCosting.pricing_migration_inventory;
-    const epoch = currentCosting.reporting_currency_epoch ? Number(currentCosting.reporting_currency_epoch) : NaN;
-    if (!inventory?.archive_only_available || !Number.isSafeInteger(epoch) || epoch < 1 || !currentCosting.expected_updated_at) {
-      setError(copy.previewFailed);
-      return;
-    }
+  async function handlePreview() {
     setError(null);
-    setLoading(true);
+    setState("previewing");
     try {
-      const nextOperationId = crypto.randomUUID();
-      const response = await api.settings.costing.currencyMigrationPreview({
-        operation_kind: "archive_unused_fx",
-        migration_operation_id: nextOperationId,
-        draft_id: "",
-        draft_hash: "",
-        expected_inventory_id: inventory.inventory_id,
-        expected_inventory_hash: inventory.inventory_hash,
-        expected_inventory_generation: inventory.generation,
-        expected_reporting_currency_epoch: epoch,
-        expected_settings_updated_at: currentCosting.expected_updated_at,
-      });
-      const firstPage = response.fx_evidence_page;
-      if (!firstPage) {
-        throw new Error(copy.previewFailed);
-      }
-      if (firstPage.items.some((item) => item.attribution !== "unused" || item.dependency_count !== 0)) {
-        throw new Error(copy.previewFailed);
-      }
-      let count = firstPage.items.length;
-      let cursor = firstPage.next_cursor;
-      const seen = new Set<string>();
-      while (cursor) {
-        if (seen.has(cursor)) {
-          throw new Error(copy.previewFailed);
-        }
-        seen.add(cursor);
-        const page = await api.settings.costing.currencyMigrationInventoryFXEvidence(inventory.inventory_id, { limit: 100, cursor });
-        if (page.items.some((item) => item.attribution !== "unused" || item.dependency_count !== 0)) {
-          throw new Error(copy.previewFailed);
-        }
-        count += page.items.length;
-        cursor = page.next_cursor;
-      }
-      if (count !== firstPage.total_count) {
-        throw new Error(copy.previewFailed);
-      }
-      setOperationId(nextOperationId);
-      setVerifiedCount(count);
-      setPreview(response);
+      const source = error === null ? currentCosting : await reloadMigrationSettings();
+      setPreview(await previewUnusedFxArchive(source));
     } catch {
-      setError(copy.previewFailed);
+      setError(copy.archivePreviewFailed);
     } finally {
-      setLoading(false);
+      setState("idle");
     }
-  }, [copy.previewFailed, currentCosting.expected_updated_at, currentCosting.pricing_migration_inventory, currentCosting.reporting_currency_epoch]);
+  }
 
-  const handleCommit = useCallback(async () => {
-    const inventory = currentCosting.pricing_migration_inventory;
-    const epoch = currentCosting.reporting_currency_epoch ? Number(currentCosting.reporting_currency_epoch) : NaN;
-    if (!preview || !operationId || !inventory || !Number.isSafeInteger(epoch) || !currentCosting.expected_updated_at) {
-      return;
-    }
+  async function refreshSettings(count: number) {
     setError(null);
-    setLoading(true);
+    setState("refreshing");
     try {
-      await api.settings.costing.currencyMigrationCommit({
-        operation_kind: "archive_unused_fx",
-        migration_operation_id: operationId,
-        draft_id: "",
-        draft_hash: "",
-        preview_hash: preview.preview_hash,
-        expected_inventory_id: inventory.inventory_id,
-        expected_inventory_hash: inventory.inventory_hash,
-        expected_inventory_generation: inventory.generation,
-        expected_reporting_currency_epoch: epoch,
-        expected_settings_updated_at: currentCosting.expected_updated_at,
-      });
       await onArchived();
-      toast.success(copy.archiveSucceeded(verifiedCount));
-      reset();
-      onOpenChange(false);
     } catch {
-      setError(copy.commitFailed);
-    } finally {
-      setLoading(false);
+      setState("refreshFailed");
+      setError(copy.archiveRefreshFailed(count));
+      return;
     }
-  }, [copy, currentCosting.expected_updated_at, currentCosting.pricing_migration_inventory, currentCosting.reporting_currency_epoch, onArchived, onOpenChange, operationId, preview, reset, verifiedCount]);
+    toast.success(copy.archiveSucceeded(count));
+    close();
+  }
 
-  const handleOpenChange = useCallback((next: boolean) => {
-    if (!next) reset();
-    onOpenChange(next);
-  }, [onOpenChange, reset]);
+  async function handleCommit(review: UnusedFxArchive) {
+    setError(null);
+    setState("committing");
+    try {
+      await api.settings.costing.currencyMigrationCommit(review.commit);
+    } catch (cause) {
+      const stale = cause instanceof ApiError && cause.status === 409;
+      if (stale) setPreview(null);
+      setError(stale ? copy.archiveStale : copy.archiveFailed);
+      setState("idle");
+      return;
+    }
+    await refreshSettings(review.count);
+  }
 
   return (
-    <AlertDialog open={open} onOpenChange={handleOpenChange}>
-      <AlertDialogContent aria-describedby="archive-fx-description">
+    <AlertDialog open={open} onOpenChange={(next) => { if (!next && !busy) close(); }}>
+      <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{copy.archiveButton}</AlertDialogTitle>
-          <AlertDialogDescription id="archive-fx-description">{copy.archiveDescription}</AlertDialogDescription>
+          <AlertDialogDescription>{copy.archiveDescription}</AlertDialogDescription>
         </AlertDialogHeader>
         {error ? <OperatorCallout intent="danger" role="alert" description={error} /> : null}
-        {!preview ? (
-          <OperatorCallout intent="warning" description={copy.archiveDescription} />
-        ) : (
-          <OperatorCallout intent="success" description={copy.archiveSummary(verifiedCount, preview.fx_evidence_page?.total_count ?? verifiedCount)} />
-        )}
+        {preview && !committed ? (
+          <OperatorCallout intent="success" description={copy.archiveSummary(preview.count)} />
+        ) : null}
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={loading}>{copy.cancel}</AlertDialogCancel>
+          <AlertDialogCancel disabled={busy}>{committed ? messages.common.close : copy.cancel}</AlertDialogCancel>
           {!preview ? (
-            <Button type="button" onClick={() => void handlePreview()} disabled={loading}>
-              {loading ? copy.previewing : copy.archivePreview}
+            <Button type="button" onClick={handlePreview} disabled={busy}>
+              {busy && <Spinner aria-hidden="true" />}
+              {busy ? copy.previewing : copy.archivePreview}
+            </Button>
+          ) : committed ? (
+            <Button type="button" onClick={() => refreshSettings(preview.count)} disabled={busy}>
+              {busy && <Spinner aria-hidden="true" />}
+              {busy ? copy.refreshing : copy.retryRefresh}
             </Button>
           ) : (
-            <Button type="button" variant="destructive" onClick={() => void handleCommit()} disabled={loading}>
-              {loading ? copy.committing : copy.archiveCommit}
+            <Button type="button" variant="destructive" onClick={() => handleCommit(preview)} disabled={busy}>
+              {busy && <Spinner aria-hidden="true" />}
+              {busy ? copy.archiving : copy.archiveCommit}
             </Button>
           )}
         </AlertDialogFooter>

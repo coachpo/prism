@@ -270,11 +270,7 @@ export function ModelDetailFeaturePage({
     deleteTarget,
     handleDelete,
     setDeleteTarget,
-  } = useModelDeletion({
-    commitModels: () => {},
-    // 在详情页删掉的就是当前这一页，删完必须离开。
-    onDeleted: () => navigateTo("/route/models"),
-  });
+  } = useModelDeletion(() => navigateTo("/route/models"));
 
   // 页头的标题：读不到实体时退化成路由指向的那个 id，页面绝不失去身份。
   const pageTitle =
@@ -528,7 +524,6 @@ export function ModelDetailFeaturePage({
             data.refreshCurrentState();
             roleMetrics.refresh();
             refreshDiagnostics();
-            data.refreshCatalogPricingReads();
             void data.retryLoad();
           },
         }}
@@ -692,6 +687,7 @@ export function ModelDetailFeaturePage({
         ownerOpenAIAcceptedFormat={ownerOpenAIAcceptedFormat}
         ownerModelId={model.model_id}
         editingConnection={data.editingConnection}
+        lockedEndpointId={data.lockedEndpointId}
         connectionForm={data.connectionForm}
         setConnectionForm={data.setConnectionForm}
         newEndpointForm={data.newEndpointForm}
@@ -713,6 +709,7 @@ export function ModelDetailFeaturePage({
         setCustomRequestParametersError={data.setCustomRequestParametersError}
         upstreamModelIdError={data.upstreamModelIdError}
         setUpstreamModelIdError={data.setUpstreamModelIdError}
+        connectionSubmitting={data.connectionSubmitting}
         handleConnectionSubmit={data.handleConnectionSubmit}
         endpointSourceDefaultName={data.endpointSourceDefaultName}
         pricingTemplates={data.pricingTemplates}

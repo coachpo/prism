@@ -211,6 +211,8 @@ test("switching an Observe attempts deep link clears chain-incompatible state", 
   assert.equal(chains.api_family, "");
   assert.equal(chains.row_kind, "");
   assert.equal(chains.status_code, "503");
+  const remainder = requestLogStateForView({ ...attempts, status_code: "502,503" }, "ingress_chains");
+  assert.equal(stateToParams(remainder).has("status_code"), false, "an attempt-only OR must not become the first status in Chains");
   assert.equal(chains.cost_segment_key, "e.3");
   assert.equal(chains.view, "ingress_chains");
   assert.equal(chains.limit, 100);

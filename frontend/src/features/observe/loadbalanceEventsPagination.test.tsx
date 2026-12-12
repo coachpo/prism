@@ -1,6 +1,6 @@
 // Read the page identified by the event cursor on both navigation
 // and direct deep links; changing the URL alone is insufficient.
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -9,9 +9,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { LocaleProvider } from "@/i18n/LocaleProvider";
 import { LoadbalanceEventsFragment } from "@/features/observe/LoadbalanceEventsFragment";
+import { requestLogSearchSchema } from "@/app/router/rewriteRoutes";
+import { decodeObserveReturn } from "@/lib/observeReturn";
+import { parsePageSearch } from "@/pages/request-logs/queryParams";
+import { buildRequestLogQueryParams } from "@/pages/request-logs/requestLogQuery";
+import { buildExportParams } from "@/pages/request-logs/requestLogsCsv";
+
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children, to, search }: { children: ReactNode; to: string; search: unknown }) =>
+    <a href={to} data-search={JSON.stringify(search)}>{children}</a>,
+}));
 
 const mocks = vi.hoisted(() => ({
   costingGet: vi.fn(),
+  getEvent: vi.fn(),
   issueContext: vi.fn(),
   listEvents: vi.fn(),
 }));
@@ -19,6 +30,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/api", () => ({
   api: {
     loadbalance: {
+      getEvent: mocks.getEvent,
       issueEventsQueryContext: mocks.issueContext,
       listEvents: mocks.listEvents,
     },
@@ -154,6 +166,31 @@ describe("loadbalance events cursor pagination (C1)", () => {
     expect(row).toHaveTextContent("记录了一次连接变化");
     expect(row).toHaveTextContent("暂时无法确定它的类型");
     expect(row).not.toHaveTextContent("loadbalance.private_future_event");
+  });
+
+  it("carries the connection's attempted model and bounded window into Requests and CSV", async () => {
+    const event = eventItem("42");
+    const bounds = { from_time: "2026-08-13T11:45:00Z", to_time: "2026-08-13T12:15:00Z" };
+    mocks.listEvents.mockResolvedValue(eventsPage([event], null));
+    mocks.getEvent.mockResolvedValue({ ...event, request_context_filters: { ...bounds, model_id: "leaf", endpoint_id: 3, terminal_target_id: 7 }, request_context_unavailable_reason: null });
+    render(<StatefulHarness initialSearch={{ event_id: "42", preset: "7d" }} />);
+    const link = await screen.findByRole("link", { name: /查看前后 15 分钟/ });
+    expect(link).toHaveAttribute("href", "/observe/requests");
+    const state = parsePageSearch(requestLogSearchSchema.parse(JSON.parse(link.dataset.search!)));
+    expect(decodeObserveReturn(state.observe_return)).toMatchObject({ event_id: "42", preset: "7d" });
+    for (const params of [buildRequestLogQueryParams(state), buildExportParams(state)]) {
+      expect(params).toMatchObject({ ...bounds, time_range: "custom", attempt_target_model_id: ["leaf"], endpoint_id: ["3"], terminal_target_id: ["7"] });
+      expect(params.ingress_model_id).toBeUndefined();
+    }
+  });
+
+  it("offers no unbounded Requests link without overlapping evidence", async () => {
+    const event = eventItem("43");
+    mocks.listEvents.mockResolvedValue(eventsPage([event], null));
+    mocks.getEvent.mockResolvedValue({ ...event, request_context_filters: null, request_context_unavailable_reason: "request_retention_no_overlap" });
+    render(<StatefulHarness initialSearch={{ event_id: "43" }} />);
+    await screen.findByText(/已不在保留范围内/);
+    expect(screen.queryByRole("link", { name: /查看前后 15 分钟/ })).not.toBeInTheDocument();
   });
 
 });

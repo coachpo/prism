@@ -49,7 +49,7 @@ import {
 
 export function ModelsFeaturePage() {
   const { formatNumber, messages } = useLocale();
-  const { format: formatTime } = useTimezone();
+  const { formatWithZone: formatTime } = useTimezone();
   const search = useSearch({ from: "/route/models" });
   const scope = search.scope ?? "ingress";
   const data = useModelsPageData(
@@ -311,20 +311,29 @@ export function ModelsFeaturePage() {
           )
         }
         basis={copy.listBasis}
-        badges={
-          data.metricsFailed ? (
-            <OperatorStalenessBadge
-              label={copy.metricsUnavailable}
-              reason={copy.metricsUnavailableReason}
-            />
-          ) : null
-        }
+        badges={(data.modelsStaleAt || data.metricsFailed) && (
+          <>
+            {data.modelsStaleAt ? (
+              <OperatorStalenessBadge
+                label={copy.listStale(formatTime(data.modelsStaleAt))}
+                reason={copy.listStaleReason}
+              />
+            ) : null}
+            {data.metricsFailed ? (
+              <OperatorStalenessBadge
+                label={copy.metricsUnavailable}
+                reason={copy.metricsUnavailableReason}
+              />
+            ) : null}
+          </>
+        )}
         refresh={{
           label: messages.freshness.refresh,
-          pending: data.metricsLoading,
+          pending: data.modelsRefreshing || data.metricsLoading,
           onRefresh: () => {
-            data.refreshMetrics();
-            data.refreshModels();
+            // A new list triggers the metrics batch. If the read failed,
+            // refresh metrics for the last visible IDs instead.
+            void data.refreshModels().catch(() => data.refreshMetrics());
           },
         }}
       />

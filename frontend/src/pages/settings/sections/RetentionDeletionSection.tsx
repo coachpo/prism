@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { useLocale } from "@/i18n/useLocale";
-import type { RetentionCoverageSummary, RetentionSettingsPolicies, RetentionSettingsResponse, RetentionSettingsResponsePolicies } from "@/lib/types";
+import type { RetentionCoverageSummary, RetentionSettingsResponse } from "@/lib/types";
+import { validRetentionDays, type RetentionDayInput, type RetentionPolicyDraft } from "../retentionPolicyDraft";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   OperatorCallout,
@@ -24,19 +24,18 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
-type RetentionSettingKey = keyof RetentionSettingsPolicies;
-
 interface RetentionDeletionSectionProps {
   renderSectionSaveState: (section: "retention", isDirty: boolean) => ReactNode;
   retentionSettings: RetentionSettingsResponse | null;
+  retentionDraft: RetentionPolicyDraft | null;
   retentionSettingsDirty: boolean;
   retentionSettingsLoading: boolean;
-  setRetentionDays: (key: RetentionSettingKey, value: number | null) => void;
+  retentionSettingsSaving: boolean;
+  setRetentionDays: (key: keyof RetentionPolicyDraft, value: RetentionDayInput) => void;
   applyRecommendation: () => void;
-  onInvalidCustomValueChange: (hasInvalid: boolean) => void;
 }
 
-const RETENTION_DAY_OPTIONS = [1, 7, 30, 90] as const;
+const RETENTION_DAY_OPTIONS = [1, 7, 30, 90];
 
 const COVERAGE_DATASETS = [
   ["request_logs", "requestLogsPolicy"],
@@ -45,9 +44,9 @@ const COVERAGE_DATASETS = [
   ["loadbalance_events", "loadbalanceEventsPolicy"],
 ] as const;
 
-function toRetentionSelectValue(value: number | null) {
+function toRetentionSelectValue(value: RetentionDayInput) {
   if (value === null) return "none";
-  return RETENTION_DAY_OPTIONS.includes(value as (typeof RETENTION_DAY_OPTIONS)[number]) ? String(value) : "custom";
+  return typeof value === "number" && RETENTION_DAY_OPTIONS.includes(value) ? String(value) : "custom";
 }
 
 function formatCoverageTime(value: string | null | undefined, noCutoff: string, format: (value: string) => string) {
@@ -211,54 +210,19 @@ function spanGeometry(axis: CoverageAxis, coverage: RetentionCoverageSummary) {
   return { offsetPercent, widthPercent };
 }
 
-function isValidCustomRetentionValue(value: string) {
-  if (!/^\d+$/.test(value)) return false;
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= 36500;
-}
-
-function editablePolicies(value: RetentionSettingsResponsePolicies | undefined): RetentionSettingsPolicies | null {
-  if (!value) return null;
-  if (Object.values(value).every((item) => typeof item === "number" || item === null)) {
-    return value as RetentionSettingsPolicies;
-  }
-  const tagged = value as Record<keyof RetentionSettingsPolicies, { value?: number | null; raw_integer?: string }>;
-  const editable = (item: { value?: number | null; raw_integer?: string }) => {
-    if (item.value !== undefined && item.value !== null) return item.value;
-    const parsed = item.raw_integer === undefined ? null : Number(item.raw_integer);
-    return Number.isSafeInteger(parsed) ? parsed : null;
-  };
-  return {
-    request_logs_retention_days: editable(tagged.request_logs_retention_days),
-    statistics_retention_days: editable(tagged.statistics_retention_days),
-    audit_logs_retention_days: editable(tagged.audit_logs_retention_days),
-    loadbalance_events_retention_days: editable(tagged.loadbalance_events_retention_days),
-  };
-}
-
 export function RetentionDeletionSection({
   renderSectionSaveState,
   retentionSettings,
+  retentionDraft,
   retentionSettingsDirty,
   retentionSettingsLoading,
+  retentionSettingsSaving,
   setRetentionDays,
   applyRecommendation,
-  onInvalidCustomValueChange,
 }: RetentionDeletionSectionProps) {
   const { messages } = useLocale();
   const { format } = useTimezone();
   const copy = messages.settingsRetentionDeletion;
-  const policies = editablePolicies(retentionSettings?.policies);
-  const [customKeys, setCustomKeys] = useState<Set<RetentionSettingKey>>(new Set());
-  const [customValues, setCustomValues] = useState<Partial<Record<RetentionSettingKey, string>>>({});
-  const hasInvalidCustomValue = Object.entries(customValues).some(([key, value]) =>
-    customKeys.has(key as RetentionSettingKey) && value !== undefined && value !== "" && !isValidCustomRetentionValue(value));
-
-  // The save button lives in the page header, so it needs to know whether this
-  // card currently holds a value the server would reject.
-  useEffect(() => {
-    onInvalidCustomValueChange(hasInvalidCustomValue);
-  }, [hasInvalidCustomValue, onInvalidCustomValueChange]);
 
   return (
     <section id="retention" tabIndex={-1} className="scroll-mt-24">
@@ -280,7 +244,7 @@ export function RetentionDeletionSection({
             <Skeleton className="h-9 rounded" />
             <Skeleton className="h-9 rounded" />
           </div>
-        ) : retentionSettings && policies ? (
+        ) : retentionSettings && retentionDraft ? (
           <>
             {retentionSettings.state === "repair_required" ? (
               <OperatorCallout intent="danger" title={copy.repairRequired} description={copy.repairRequiredDescription} />
@@ -289,37 +253,27 @@ export function RetentionDeletionSection({
                 逻辑 cutoff 口径提到块级说明位，只讲一次而不是每个字段各讲一次。 */}
             <OperatorInsetPanel description={copy.logicalCutoffDescription}>
               <div className="grid gap-4 md:grid-cols-2">
-                {[
+                {([
                   { key: "request_logs_retention_days", label: copy.requestLogsPolicy },
                   { key: "statistics_retention_days", label: copy.statisticsPolicy },
                   { key: "audit_logs_retention_days", label: copy.auditLogsPolicy },
                   { key: "loadbalance_events_retention_days", label: copy.loadbalanceEventsPolicy },
-                ].map(({ key, label }) => {
-                  const settingKey = key as RetentionSettingKey;
-                  const value = policies[settingKey];
-                  const selectValue = customKeys.has(settingKey) ? "custom" : toRetentionSelectValue(value);
+                ] as const).map(({ key, label }) => {
+                  const value = retentionDraft[key];
+                  const selectValue = toRetentionSelectValue(value);
+                  const invalid = !validRetentionDays(value);
                   return (
                     <Field key={key}>
-                      <FieldLabel>{label}</FieldLabel>
+                      <FieldLabel htmlFor={key}>{label}</FieldLabel>
                       <Select
                         value={selectValue}
+                        disabled={retentionSettingsSaving}
                         onValueChange={(nextValue) => {
-                          if (nextValue === "none") {
-                            setCustomKeys((current) => { const next = new Set(current); next.delete(settingKey); return next; });
-                            setCustomValues((current) => ({ ...current, [settingKey]: "" }));
-                            setRetentionDays(settingKey, null);
-                          } else if (nextValue === "custom") {
-                            setCustomKeys((current) => new Set(current).add(settingKey));
-                            setCustomValues((current) => ({ ...current, [settingKey]: value === null ? "" : String(value) }));
-                            if (value === null) setRetentionDays(settingKey, 1);
-                          } else {
-                            setCustomKeys((current) => { const next = new Set(current); next.delete(settingKey); return next; });
-                            setCustomValues((current) => ({ ...current, [settingKey]: nextValue }));
-                            setRetentionDays(settingKey, Number.parseInt(nextValue, 10));
-                          }
+                          if (nextValue === "custom") setRetentionDays(key, String(value ?? ""));
+                          else setRetentionDays(key, nextValue === "none" ? null : Number(nextValue));
                         }}
                       >
-                        <SelectTrigger>
+                        <SelectTrigger id={key}>
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -338,26 +292,19 @@ export function RetentionDeletionSection({
                           min={1}
                           max={36500}
                           step={1}
-                          value={customValues[settingKey] ?? (value ?? "")}
+                          required
+                          disabled={retentionSettingsSaving}
+                          value={value ?? ""}
                           aria-label={copy.customRetentionValue(label)}
-                          onChange={(event) => {
-                            const next = event.target.value;
-                            setCustomValues((current) => ({ ...current, [settingKey]: next }));
-                            if (next === "") {
-                              setRetentionDays(settingKey, null);
-                              return;
-                            }
-                            if (isValidCustomRetentionValue(next)) {
-                              const parsed = Number(next);
-                              setRetentionDays(settingKey, parsed);
-                            }
-                          }}
+                          aria-invalid={invalid}
+                          aria-describedby={invalid ? `${key}-error` : undefined}
+                          onChange={(event) => setRetentionDays(key, event.target.value)}
                         />
                       ) : null}
                       {/* 只有值本身另有含义时才补一句：非法输入，或者选了「不自动清理」。
                           正常态的口径说明由整块的描述承担。 */}
-                      {selectValue === "custom" && customValues[settingKey] !== undefined && customValues[settingKey] !== "" && !isValidCustomRetentionValue(customValues[settingKey] ?? "") ? (
-                        <FieldDescription>{copy.retentionRangeInvalid}</FieldDescription>
+                      {invalid ? (
+                        <FieldError id={`${key}-error`}>{copy.retentionRangeInvalid}</FieldError>
                       ) : value === null ? (
                         <FieldDescription>{copy.noAutomaticCleanupDescription}</FieldDescription>
                       ) : null}
@@ -370,7 +317,7 @@ export function RetentionDeletionSection({
                   {/* 这块嵌在 OperatorInsetPanel（同样是 bg-inset + 边框）里，
                       用 panel 底色往上提一层，才不是同色套同色。 */}
                   <p className="text-sm text-muted-foreground">{copy.recommendationDescription}</p>
-                  <Button type="button" variant="outline" size="sm" onClick={applyRecommendation}>{copy.applyRecommendation}</Button>
+                  <Button type="button" variant="outline" size="sm" disabled={retentionSettingsSaving} onClick={applyRecommendation}>{copy.applyRecommendation}</Button>
                 </div>
               ) : null}
             </OperatorInsetPanel>

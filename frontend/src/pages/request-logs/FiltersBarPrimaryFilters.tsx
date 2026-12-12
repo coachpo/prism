@@ -7,12 +7,13 @@ import { cn } from "@/lib/utils";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
 import {
-  exactIngressReadsRetainedBounds,
+  requestLogWindow,
   type RequestLogFilterOptions as FilterOptions,
 } from "./requestLogQuery";
 import type { RequestLogPageActions } from "./useRequestLogPageState";
@@ -61,6 +62,10 @@ interface FiltersBarPrimaryFiltersProps {
     | "pricing_card_role"
     | "pricing_selection_state"
     | "time_range"
+    | "explicitIngressDay"
+    | "from_time"
+    | "to_time"
+    | "query_context"
     | "request_id"
   >;
 }
@@ -119,6 +124,7 @@ export function FiltersBarPrimaryFilters({
   state,
 }: FiltersBarPrimaryFiltersProps) {
   const { messages } = useLocale();
+  const range = requestLogWindow(state);
   const activeLookupValue = state.request_id || state.ingress_request_id;
   const [requestLookupValue, setRequestLookupValue] = useState(activeLookupValue);
   const [echoedLookup, setEchoedLookup] = useState(activeLookupValue);
@@ -194,9 +200,13 @@ export function FiltersBarPrimaryFilters({
           label={messages.requestLogs.timeRange}
           className="w-[10rem] shrink-0"
         >
-          {({ controlId, labelId }) => (
+          {({ controlId, labelId }) => range === "signed" ? (
+            <output id={controlId} data-testid="request-logs-time-range" className="flex h-9 items-center text-sm">
+              {getTimeLabel(range)}
+            </output>
+          ) : (
             <Select
-              value={exactIngressReadsRetainedBounds(state) ? "all" : state.time_range}
+              value={range === "retained" ? "all" : range}
               onValueChange={(value) => actions.setTimeRange(value as typeof state.time_range)}
             >
               <SelectTrigger
@@ -208,11 +218,14 @@ export function FiltersBarPrimaryFilters({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {TIME_RANGE_OPTIONS.map((timeRange) => (
-                  <SelectItem key={timeRange} value={timeRange}>
-                    {getTimeLabel(timeRange)}
-                  </SelectItem>
-                ))}
+                <SelectGroup>
+                  {range === "custom" && <SelectItem value="custom" disabled>{getTimeLabel(range)}</SelectItem>}
+                  {TIME_RANGE_OPTIONS.map((timeRange) => (
+                    <SelectItem key={timeRange} value={timeRange}>
+                      {getTimeLabel(timeRange)}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
               </SelectContent>
             </Select>
           )}

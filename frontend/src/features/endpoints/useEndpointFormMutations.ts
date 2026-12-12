@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 
+import type { GeminiAuthType } from "@/features/models/GeminiAuthTypeField";
 import { getStaticMessages } from "@/i18n/staticMessages";
 import { api } from "@/lib/api";
 import {
@@ -17,10 +18,15 @@ import {
   type EndpointFormValues,
 } from "./endpointSchemas";
 
-export type EndpointVerificationAttempt = {
-  result: EndpointVerifyResult | null;
-  errorMessage?: string;
-  currentEndpoint?: Endpoint;
+export type EndpointProbe =
+  | { api_family: "openai" | "anthropic" }
+  | { api_family: "gemini"; auth_type?: GeminiAuthType };
+
+export type EndpointSubmitResult = {
+  endpoint: Endpoint;
+  probe?: EndpointProbe;
+  verifyResult?: EndpointVerifyResult;
+  verifyError?: string;
 };
 
 type EndpointFormReferences = Pick<
@@ -73,32 +79,28 @@ export function useEndpointFormMutations({
     setEditingEndpointState(endpoint);
   }, []);
 
+  // Retry the same probe against the latest known revision, never the save.
   const handleVerify = useCallback(
-    async (
-      endpointId: number,
-      family: string,
-      expectedRevision: number,
-    ): Promise<EndpointVerificationAttempt> => {
+    async (endpoint: Endpoint, probe: EndpointProbe): Promise<EndpointSubmitResult> => {
       const messages = getStaticMessages();
       try {
-        const result = await api.endpoints.verify(endpointId, {
-          api_family: family as never,
-          expected_config_revision: expectedRevision,
+        const verifyResult = await api.endpoints.verify(endpoint.id, {
+          ...probe,
+          expected_config_revision: endpoint.config_revision,
         });
-        return { result };
+        return { endpoint, probe, verifyResult };
       } catch (error) {
         if (isEndpointConfigChangedError(error)) {
-          const changed = innerDetail<{ endpoint: Endpoint }>(error);
-          if (changed?.endpoint) replaceEndpoint(changed.endpoint);
-          return {
-            result: null,
-            errorMessage: messages.endpointsUi.verifyResultConfigChanged,
-            currentEndpoint: changed?.endpoint,
-          };
+          const current = innerDetail<{ endpoint: Endpoint }>(error)?.endpoint;
+          if (current) {
+            replaceEndpoint(current);
+            return { endpoint: current, probe, verifyError: messages.endpointsUi.verifyResultConfigChanged };
+          }
         }
         return {
-          result: null,
-          errorMessage: messages.endpointsData.verifyFailed,
+          endpoint,
+          probe,
+          verifyError: messages.endpointsData.verifyFailed,
         };
       }
     },
@@ -106,7 +108,7 @@ export function useEndpointFormMutations({
   );
 
   const handleCreate = useCallback(
-    async (values: EndpointFormValues, verifyFamily?: string) => {
+    async (values: EndpointFormValues, probe?: EndpointProbe) => {
       const messages = getStaticMessages();
       setEndpointDialogError(null);
       setEndpointFieldErrors(null);
@@ -116,21 +118,7 @@ export function useEndpointFormMutations({
         );
         commitEndpoints((current) => [...current, created]);
         addEndpoint(created.id);
-        if (verifyFamily) {
-          const verification = await handleVerify(
-            created.id,
-            verifyFamily,
-            created.config_revision,
-          );
-          return {
-            endpoint: created,
-            verifyFamily,
-            verifyResult: verification.result,
-            verifyError: verification.errorMessage,
-            currentEndpoint: verification.currentEndpoint,
-          };
-        }
-        return { endpoint: created, verifyFamily };
+        return probe ? handleVerify(created, probe) : { endpoint: created };
       } catch (error) {
         const fieldErrors = extractEndpointFieldErrors(error);
         if (fieldErrors) setEndpointFieldErrors(fieldErrors);
@@ -146,7 +134,7 @@ export function useEndpointFormMutations({
   );
 
   const handleUpdate = useCallback(
-    async (values: EndpointFormValues, verifyFamily?: string) => {
+    async (values: EndpointFormValues, probe?: EndpointProbe) => {
       const messages = getStaticMessages();
       if (!editingEndpoint) return null;
       setEndpointDialogError(null);
@@ -158,21 +146,7 @@ export function useEndpointFormMutations({
         );
         replaceEndpoint(updated);
         invalidateEndpoint(updated.id);
-        if (verifyFamily) {
-          const verification = await handleVerify(
-            updated.id,
-            verifyFamily,
-            updated.config_revision,
-          );
-          return {
-            endpoint: updated,
-            verifyFamily,
-            verifyResult: verification.result,
-            verifyError: verification.errorMessage,
-            currentEndpoint: verification.currentEndpoint,
-          };
-        }
-        return { endpoint: updated, verifyFamily };
+        return probe ? handleVerify(updated, probe) : { endpoint: updated };
       } catch (error) {
         if (isEndpointStaleError(error)) {
           const stale = innerDetail<{ endpoint: Endpoint }>(error);

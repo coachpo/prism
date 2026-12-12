@@ -109,6 +109,10 @@ export function buildConnectionDraftPayload({
     payload.upstream_model_id = upstreamModelId;
   }
 
+  if (resolvedApiFamily === "gemini" && connectionForm.auth_type != null) {
+    payload.auth_type = connectionForm.auth_type;
+  }
+
   if (resolvedApiFamily !== "openai") {
     delete payload.openai_text_capability;
   }
@@ -149,6 +153,9 @@ export function buildConnectionUpdatePayload(
   editingConnection: Connection,
 ): ModelConnectionUpdate {
   const payload: ModelConnectionUpdate = { ...draftPayload };
+  if (payload.auth_type === editingConnection.auth_type) {
+    delete payload.auth_type;
+  }
   const nextUpstreamModelId = draftPayload.upstream_model_id?.trim();
   const currentUpstreamModelId = editingConnection.upstream_model_id ?? "";
   if (

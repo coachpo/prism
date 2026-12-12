@@ -1,5 +1,3 @@
-import type { ObserveErrorSelection } from "@/features/observe/observeErrorSelection";
-import type { ObserveScope } from "@/features/observe/observeSearch";
 import type { UsageErrorsResponse } from "@/lib/api/observability";
 
 /**
@@ -8,17 +6,14 @@ import type { UsageErrorsResponse } from "@/lib/api/observability";
  * separate keys remain an AND conjunction.
  */
 export function buildRequestsSearch(
-  selection: ObserveErrorSelection,
-  requestsContext: UsageErrorsResponse["requests_context"] | null,
-  queryContext: string | null,
-  _scope: ObserveScope,
+  requestFilters: Record<string, string[]>,
+  requestsContext: UsageErrorsResponse["requests_context"],
 ): Record<string, string> {
-  void _scope;
   const search: Record<string, string> = {
     view: "attempts",
-    query_context: requestsContext?.query_context ?? queryContext ?? "",
+    query_context: requestsContext.query_context,
   };
-  for (const [key, values] of Object.entries(selection.requestFilters)) {
+  for (const [key, values] of Object.entries(requestFilters)) {
     search[key] = values.join(",");
   }
   return search;

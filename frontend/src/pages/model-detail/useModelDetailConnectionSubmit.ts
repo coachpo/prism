@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { inlineEndpointNameError, useInlineNameSubmission } from "@/features/endpoints/inlineEndpointName";
 
@@ -6,7 +6,7 @@ import { getStaticMessages } from "@/i18n/staticMessages";
 import { api } from "@/lib/api";
 import { ApiError } from "@/lib/api/request";
 import { clearSharedReferenceData } from "@/lib/referenceData";
-import type { ApiFamily, Connection, ModelConfig } from "@/lib/types";
+import type { ApiFamily, Connection, ModelAccessTarget, ModelConfig } from "@/lib/types";
 import {
   isOwnedConnectionTarget,
 } from "./modelAccessTargetProjection";
@@ -21,8 +21,6 @@ import {
   upstreamModelIdIssueMessage,
   validateUpstreamModelIdField,
 } from "./upstreamModelIdField";
-
-
 
 interface UseModelDetailConnectionSubmitInput
   extends Omit<
@@ -45,7 +43,7 @@ interface UseModelDetailConnectionSubmitInput
   setUpstreamModelIdError: (error: string | null) => void;
   setEndpointNameError: (error: string | null) => void;
   setIsConnectionDialogOpen: (open: boolean) => void;
-  applyTargets: (targets: import("@/lib/types").ModelAccessTarget[]) => void;
+  applyTargets: (targets: ModelAccessTarget[]) => void;
   commitConnection: CommitModelDetailConnection;
 }
 
@@ -103,11 +101,19 @@ export function useModelDetailConnectionSubmit({
 }: UseModelDetailConnectionSubmitInput) {
   const modelConfigId = id ? Number.parseInt(id, 10) : NaN;
   const beginNameSubmission = useInlineNameSubmission(createMode === "new" ? newEndpointForm.name : null);
+  const [connectionSubmitting, setConnectionSubmitting] = useState(false);
+  const targetRead = useRef(0);
+
+  // The dialog is already closed during readback. A newer detail snapshot
+  // or target mutation owns the mixed order, even if this GET finishes last.
+  useEffect(() => {
+    return () => { targetRead.current += 1; };
+  }, [model?.access_targets]);
 
   const handleConnectionSubmit = useCallback(
     async (event: Pick<Event, "preventDefault">) => {
       event.preventDefault();
-      if (!id || !Number.isFinite(modelConfigId)) return;
+      if (connectionSubmitting || !id || !Number.isFinite(modelConfigId)) return;
       const nameIsCurrent = beginNameSubmission();
       setEndpointNameError(null);
       if (createMode === "new" && !newEndpointForm.name.trim()) {
@@ -157,40 +163,23 @@ export function useModelDetailConnectionSubmit({
         return;
       }
 
+      const copy = getStaticMessages().modelDetailData;
+      if (editingConnection && !isOwnedConnectionTarget(model, modelConfigId, editingConnection.id)) {
+        toast.error(copy.terminalTargetOwnerMismatch);
+        return;
+      }
+
+      let saved: Connection;
+      setConnectionSubmitting(true);
       try {
-        if (editingConnection) {
-          if (
-            !isOwnedConnectionTarget(
-              model,
+        const response = editingConnection
+          ? await api.models.connections.update(
               modelConfigId,
               editingConnection.id,
+              buildConnectionUpdatePayload(preparation.payload, editingConnection),
             )
-          ) {
-            toast.error(getStaticMessages().modelDetailData.terminalTargetOwnerMismatch);
-            return;
-          }
-          const updatedResponse = await api.models.connections.update(
-            modelConfigId,
-            editingConnection.id,
-            buildConnectionUpdatePayload(
-              preparation.payload,
-              editingConnection,
-            ),
-          );
-          if (!commitConnection(updatedResponse.connection)) return;
-          toast.success(getStaticMessages().modelDetailData.connectionUpdated);
-        } else {
-          const createdResponse = await api.models.connections.create(
-            modelConfigId,
-            preparation.payload,
-          );
-          if (!commitConnection(createdResponse.connection)) return;
-          const targets = await api.models.targets.list(modelConfigId);
-          applyTargets(targets);
-          toast.success(getStaticMessages().modelDetailData.connectionCreated);
-        }
-        clearSharedReferenceData(undefined, revision);
-        setIsConnectionDialogOpen(false);
+          : await api.models.connections.create(modelConfigId, preparation.payload);
+        saved = response.connection;
       } catch (error) {
         const nameError = createMode === "new" && inlineEndpointNameError(error);
         if (nameError) {
@@ -224,18 +213,37 @@ export function useModelDetailConnectionSubmit({
           );
           return;
         }
-        toast.error(
-          error instanceof Error
-            ? error.message
-            : getStaticMessages().modelDetailData.saveConnectionFailed,
-        );
+        toast.error(error instanceof Error ? error.message : copy.saveConnectionFailed);
+        return;
+      } finally {
+        setConnectionSubmitting(false);
       }
+
+      // The write is final. Retire the draft before refreshing the mixed list:
+      // the connection response carries row IDs, not complete Model Targets.
+      setIsConnectionDialogOpen(false);
+      clearSharedReferenceData(undefined, revision);
+      if (!commitConnection(saved)) return;
+      const read = ++targetRead.current;
+      let targets: ModelAccessTarget[];
+      try {
+        targets = await api.models.targets.list(modelConfigId);
+      } catch {
+        if (read === targetRead.current) {
+          toast.warning(editingConnection ? copy.connectionUpdatedRefreshFailed : copy.connectionCreatedRefreshFailed);
+        }
+        return;
+      }
+      if (read !== targetRead.current) return;
+      applyTargets(targets);
+      toast.success(editingConnection ? copy.connectionUpdated : copy.connectionCreated);
     },
     [
       applyTargets,
       beginNameSubmission,
       commitConnection,
       connectionForm,
+      connectionSubmitting,
       createMode,
       customRequestParametersDraft,
       editingConnection,
@@ -257,7 +265,7 @@ export function useModelDetailConnectionSubmit({
     ],
   );
 
-  return { handleConnectionSubmit };
+  return { connectionSubmitting, handleConnectionSubmit };
 }
 
 function isRoutingScheduleValidationError(

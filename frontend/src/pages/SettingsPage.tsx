@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useTimezone } from "@/hooks/useTimezone";
 import { useLocale } from "@/i18n/useLocale";
@@ -65,9 +65,14 @@ function alignSectionIntoView(sectionId: string): () => void {
   return stop;
 }
 
+function SettingsSnapshotTime({ loadedAt }: { loadedAt: string }) {
+  const { messages } = useLocale();
+  const { format } = useTimezone();
+  return messages.freshness.updatedAt(format(loadedAt));
+}
+
 export function SettingsPage() {
   const { messages } = useLocale();
-  const { format: formatTime } = useTimezone();
   const auditConfigurationRef = useRef<HTMLDivElement | null>(null);
   const sectionScrollStop = useRef<(() => void) | null>(null);
   const {
@@ -79,10 +84,6 @@ export function SettingsPage() {
     jumpToSection,
   } = useSettingsPageSectionState();
   const data = useSettingsPageData(scope);
-  const [retentionHasInvalidValue, setRetentionHasInvalidValueState] = useState(false);
-  const setRetentionHasInvalidValue = useCallback((hasInvalid: boolean) => {
-    setRetentionHasInvalidValueState(hasInvalid);
-  }, []);
   const isAuditConfigurationFocused = scope === SETTINGS_SCOPES.global && activeSectionId === "audit-privacy";
 
   // 只有 URL 里显式带了 section 才滚。没带时 activeSectionId 也会回落到默认分区，
@@ -137,7 +138,7 @@ export function SettingsPage() {
         : data.costingDirty
           ? data.costingValidationError
           : null
-    : retentionHasInvalidValue
+    : data.retentionHasInvalidValue
       ? messages.settingsPage.saveBlockedInvalidRetention
       : data.retentionSettingsDirty && data.retentionSettingsLoading
         ? messages.settingsPage.saveBlockedLoading
@@ -187,7 +188,9 @@ export function SettingsPage() {
       <OperatorFreshnessBar
         updatedAt={
           loadedAt ? (
-            messages.freshness.updatedAt(formatTime(loadedAt))
+            // A reloaded settings revision may need a fresh read. Local saves
+            // publish their timezone even if the wire second did not change.
+            <SettingsSnapshotTime key={data.costingForm.expected_updated_at} loadedAt={loadedAt} />
           ) : (
             <OperatorMissingValue reason={messages.freshness.neverLoaded} />
           )
@@ -233,24 +236,26 @@ export function SettingsPage() {
             activeSectionId={activeSectionId}
             data={data}
             onJumpToSection={handleJumpToSection}
-            onRetentionInvalidChange={setRetentionHasInvalidValue}
           />
         </TabsContent>
       </Tabs>
 
-      <DeleteConfirmDialog
-        deleteConfirm={data.deleteConfirm}
-        displayedDeleteConfirm={data.displayedDeleteConfirm}
-        open={data.deleteConfirmDialogOpen}
-        setDeleteConfirm={data.setDeleteConfirm}
-        deleteConfirmPhrase={data.deleteConfirmPhrase}
-        setDeleteConfirmPhrase={data.setDeleteConfirmPhrase}
-        handleBatchDelete={data.handleBatchDelete}
-        deleting={data.deleting}
-		isDeletePhraseValid={data.isDeletePhraseValid}
-		preflightSemanticsComplete={data.isManualPreflightSemanticallyComplete}
-		preflight={data.manualPreflight}
-      />
+      {/* Mount each preflight with the timezone in force when review begins. */}
+      {data.deleteConfirmDialogOpen && (
+        <DeleteConfirmDialog
+          deleteConfirm={data.deleteConfirm}
+          displayedDeleteConfirm={data.displayedDeleteConfirm}
+          open
+          setDeleteConfirm={data.setDeleteConfirm}
+          deleteConfirmPhrase={data.deleteConfirmPhrase}
+          setDeleteConfirmPhrase={data.setDeleteConfirmPhrase}
+          handleBatchDelete={data.handleBatchDelete}
+          deleting={data.deleting}
+          isDeletePhraseValid={data.isDeletePhraseValid}
+          preflightSemanticsComplete={data.isManualPreflightSemanticallyComplete}
+          preflight={data.manualPreflight}
+        />
+      )}
 
       <RuleDialog
         ruleDialogOpen={data.ruleDialogOpen}
@@ -278,17 +283,19 @@ export function SettingsPage() {
         handleDeleteRule={data.handleDeleteRule}
       />
 
-      <RetentionPolicyPreflightDialog
-        open={data.policyConfirmOpen}
-        onOpenChange={data.setPolicyConfirmOpen}
-        preflight={data.policyPreflight}
-        phrase={data.policyConfirmationPhrase}
-        setPhrase={data.setPolicyConfirmationPhrase}
-		valid={data.isPolicyPreflightValid}
-		preflightSemanticsComplete={data.isPolicyPreflightSemanticallyComplete}
-        submitting={data.retentionSettingsSaving}
-        onSubmit={data.submitRetentionSettings}
-      />
+      {data.policyConfirmOpen && (
+        <RetentionPolicyPreflightDialog
+          open
+          onOpenChange={data.setPolicyConfirmOpen}
+          preflight={data.policyPreflight}
+          phrase={data.policyConfirmationPhrase}
+          setPhrase={data.setPolicyConfirmationPhrase}
+          valid={data.isPolicyPreflightValid}
+          preflightSemanticsComplete={data.isPolicyPreflightSemanticallyComplete}
+          submitting={data.retentionSettingsSaving}
+          onSubmit={data.submitRetentionSettings}
+        />
+      )}
 
       <DeleteUserAgentClientRuleConfirmDialog
         deleteRuleConfirm={data.deleteUserAgentClientRuleConfirm}
