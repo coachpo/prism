@@ -214,6 +214,9 @@ func TestLogRetentionSettingsAndJobRoutesAreGlobal(t *testing.T) {
 			t.Fatalf("refresh %s actual coverage: %v", dataset, err)
 		}
 	}
+	if err := jobStore.PlanScheduledRetention(ctx); err != nil {
+		t.Fatal(err)
+	}
 	put := httptest.NewRequest(http.MethodPut, "/settings/log-retention", bytes.NewBufferString(`{"operation_id":"route-op-1","expected_revision":"1","policies":{"request_logs_retention_days":3,"audit_logs_retention_days":4,"statistics_retention_days":5,"loadbalance_events_retention_days":6}}`))
 	put.Header.Set("X-Profile-Id", "999999")
 	put.Header.Set("Content-Type", "application/json")
@@ -221,6 +224,10 @@ func TestLogRetentionSettingsAndJobRoutesAreGlobal(t *testing.T) {
 	router.ServeHTTP(putRecorder, put)
 	if putRecorder.Code != http.StatusOK {
 		t.Fatalf("PUT /settings/log-retention status=%d body=%s", putRecorder.Code, putRecorder.Body.String())
+	}
+	retired, err := jobStore.ListGlobalRetentionJobsDTO(ctx, "automatic", []string{"cancelled"}, 20, nil)
+	if err != nil || len(retired.Items) != 4 || task9CountScheduledRetentionJobs(t, ctx, pool) != 4 {
+		t.Fatalf("extension must cancel all previous cutoffs without adding work: %d cancelled, err=%v", len(retired.Items), err)
 	}
 	get := httptest.NewRequest(http.MethodGet, "/settings/log-retention", nil)
 	getRecorder := httptest.NewRecorder()
@@ -264,6 +271,19 @@ func TestLogRetentionSettingsAndJobRoutesAreGlobal(t *testing.T) {
 	job, ok := jobPayload["job"].(map[string]any)
 	if !ok || job["dataset"] != "loadbalance_events" {
 		t.Fatalf("expected loadbalance retention manual job, got %+v", jobPayload)
+	}
+
+	// A daily tick must not invalidate an accepted manual reservation.
+	tomorrow := managementjobs.NewStore(managementjobs.Options{Pool: pool, LogRetention: retentionStore, Now: func() time.Time { return phase7Now.AddDate(0, 0, 1) }})
+	if err := tomorrow.PlanScheduledRetention(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := tomorrow.ProcessDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := tomorrow.GetGlobalRetentionJobDetailDTO(ctx, job["id"].(string))
+	if err != nil || detail.Job.State != "succeeded" {
+		t.Fatalf("manual cleanup lost its reservation at UTC rollover: state=%s, err=%v", detail.Job.State, err)
 	}
 }
 
@@ -416,6 +436,13 @@ func TestManagementGlobalRunningLogRetentionCancel(t *testing.T) {
 	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "purge_not_cancellable") {
 		t.Fatalf("POST global running manual cancel status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
+	request = httptest.NewRequest(http.MethodPost, "/management/jobs/"+job.ID+"/cancel", nil)
+	recorder = httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+	detail, err := store.GetGlobalRetentionJobDetailDTO(ctx, job.ID)
+	if recorder.Code != http.StatusNotFound || err != nil || detail.Job.State != "running" {
+		t.Fatalf("unqualified cancellation: status=%d state=%s err=%v", recorder.Code, detail.Job.State, err)
+	}
 }
 
 func TestGlobalLogRetentionRunningCancelStore(t *testing.T) {
@@ -454,6 +481,13 @@ func TestManagementGlobalCancelPreservesProfileStoreErrors(t *testing.T) {
 	router.ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusInternalServerError || strings.Contains(recorder.Body.String(), "Job not found") {
 		t.Fatalf("expected profile cancel store error to remain 500, got status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	for _, path := range []string{"", "?scope=global&type=log_retention", "/checkpoints?scope=global&type=log_retention", "/partitions?scope=global&type=log_retention"} {
+		recorder = httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/management/jobs/job_missing"+path, nil))
+		if recorder.Code != http.StatusInternalServerError || strings.Contains(recorder.Body.String(), "management_jobs") {
+			t.Errorf("job read %s: expected a safe storage error, got %d", path, recorder.Code)
+		}
 	}
 }
 

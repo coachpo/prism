@@ -24,4 +24,10 @@ Preserve decimal epoch and generation strings in [costing responses](../../backe
 
 ## Currency Migration Owner Handoff
 
-With an existing epoch use [currency migration](../../backend/internal/httpapi/management/settings/currency_migration_cutover.go), not a direct currency-code update. Use bounded inventory pages, signed cursors and complete role-keyed prices. Seal the draft before preview and commit atomically. Historical FX is read-only. [Archiving unused FX](../../backend/internal/httpapi/management/settings/currency_migration_archive.go) records evidence without changing the active epoch, template prices or source mappings.
+With an existing epoch use [currency migration](../../backend/internal/httpapi/management/settings/currency_migration_cutover.go), not a direct currency-code update. Use bounded inventory pages, signed cursors and complete role-keyed prices. Seal the draft before preview.
+
+The preview covers all active templates, even when only the first page is visible. Compare current and proposed prices by card role. For [later pages](../../backend/internal/httpapi/management/settings/currency_migration_draft_routes.go), send the same draft ID and preview hash with the returned cursor. Retry a transient read failure with that cursor. If a migration or FX archive preview is stale, discard it and reread costing before building the next preview. Bind the settings timestamp, epoch and inventory to that review. A new preview needs a new confirmation.
+
+The commit applies the entire sealed draft atomically. If the commit succeeds but the settings refresh fails, retry only the settings read.
+
+Historical FX is read-only. [Archiving unused FX](../../backend/internal/httpapi/management/settings/currency_migration_archive.go) records evidence without changing the active epoch, template prices or source mappings.

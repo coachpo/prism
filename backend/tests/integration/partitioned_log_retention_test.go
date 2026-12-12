@@ -151,6 +151,95 @@ func TestScheduledGlobalLogRetentionProcessesStoredSettings(t *testing.T) {
 	}
 }
 
+func scheduledRequestLogs(t *testing.T, name string) (*managementjobs.Store, *pgxpool.Pool, time.Time, *time.Time) {
+	t.Helper()
+	ctx := t.Context()
+	_, pool, profileID := phase7JobStore(t, ctx, name)
+	t.Cleanup(pool.Close)
+	baseDay := time.Date(2026, 2, 17, 0, 0, 0, 0, time.UTC)
+	now := baseDay.AddDate(0, 0, 3).Add(9 * time.Hour)
+	clock := func() time.Time { return now }
+	retention := logretention.NewStore(logretention.Options{Pool: pool, Now: clock})
+	store := managementjobs.NewStore(managementjobs.Options{Pool: pool, LogRetention: retention, Now: clock})
+	task9SeedManagedTableRows(t, ctx, pool, retention, "request_logs", profileID, baseDay)
+	if _, err := pool.Exec(ctx, "UPDATE log_retention_settings SET request_logs_retention_days = 2 WHERE singleton_key = 'global'"); err != nil {
+		t.Fatal(err)
+	}
+	return store, pool, baseDay, &now
+}
+
+func TestScheduledRetentionKeepsEachUTCProtectionDeadline(t *testing.T) {
+	ctx := t.Context()
+	store, pool, baseDay, now := scheduledRequestLogs(t, "scheduled_retention_rollover")
+	tick := func() {
+		t.Helper()
+		// The production worker plans before claiming at every tick.
+		if err := store.PlanScheduledRetention(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.ProcessDue(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tick()
+	// An unrelated settings edit must not revoke this dataset's policy.
+	if _, err := pool.Exec(ctx, "UPDATE log_retention_settings SET revision = revision + 1 WHERE singleton_key = 'global'"); err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(24 * time.Hour)
+	tick()
+	*now = now.Add(24*time.Hour - time.Second)
+	tick()
+	task9AssertChildRows(t, ctx, pool, "request_logs", baseDay, 1)
+	*now = now.Add(time.Second)
+	tick()
+	task9AssertScheduledRetentionJobSucceeded(t, ctx, pool, "request_logs")
+	task9AssertPostCutoffRetentionWithFutureRows(t, ctx, pool, "request_logs", baseDay, baseDay.AddDate(0, 0, 1), 1, 2)
+	var configured, published time.Time
+	if err := pool.QueryRow(ctx, `SELECT configured_logical_cutoff, published_retention_floor
+		FROM log_retention_policy_resources WHERE dataset = 'request_logs'`).Scan(&configured, &published); err != nil {
+		t.Fatal(err)
+	}
+	if !configured.Equal(baseDay.AddDate(0, 0, 3)) || !published.Equal(baseDay.AddDate(0, 0, 1)) {
+		t.Fatalf("logical cutoff and protected floor must advance independently: %s, %s", configured, published)
+	}
+	*now = now.Add(24 * time.Hour)
+	tick()
+	task9AssertPartitionDropped(t, ctx, pool, "request_logs", task9PartitionName("request_logs", baseDay.AddDate(0, 0, 1)))
+	task9AssertChildRows(t, ctx, pool, "request_logs", baseDay.AddDate(0, 0, 2), 1)
+}
+
+func TestScheduledRetentionCancellationBeforeProtectionDeadline(t *testing.T) {
+	ctx := t.Context()
+	store, pool, baseDay, now := scheduledRequestLogs(t, "scheduled_retention_cancel")
+	if err := store.PlanScheduledRetention(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ProcessDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	page, err := store.ListGlobalRetentionJobsDTO(ctx, "automatic", []string{"queued"}, 20, nil)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Progress.Stage != "waiting_for_protection" {
+		t.Fatalf("protected work must not hold an execution lease: %+v, %v", page, err)
+	}
+	id := page.Items[0].ID
+	result, _, err := store.CancelGlobalRetentionJobDTO(ctx, id, "cancel-protected")
+	if err != nil || result.State != "cancelled" {
+		t.Fatalf("cancel protected job: %s, %v", result.State, err)
+	}
+	if err := store.PlanScheduledRetention(ctx); err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(48 * time.Hour)
+	if err := store.ProcessDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	task9AssertChildRows(t, ctx, pool, "request_logs", baseDay, 1)
+	if got := task9CountScheduledRetentionJobs(t, ctx, pool); got != 1 {
+		t.Fatalf("replanning recreated cancelled work, got %d jobs", got)
+	}
+}
+
 type task9Exec interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 	QueryRow(context.Context, string, ...any) pgx.Row

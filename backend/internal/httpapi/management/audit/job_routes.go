@@ -29,13 +29,23 @@ func (s *Service) handleGetJob(w http.ResponseWriter, r *http.Request) {
 		}
 		detail, err := s.jobs.GetGlobalRetentionJobDetailDTO(r.Context(), chi.URLParam(r, "job_id"))
 		if err != nil {
-			responseutil.WriteError(w, r, s.corsSnapshot(), http.StatusNotFound, "Job not found")
+			s.writeJobReadError(w, r, err)
 			return
 		}
 		responseutil.WriteJSON(w, http.StatusOK, detail)
 		return
 	}
-	s.withJob(w, r, func(job managementjobs.Job) { responseutil.WriteJSON(w, http.StatusOK, job) })
+	profile, err := profiledomain.ResolveEffectiveProfile(r.Context(), s.pool, r.Header.Get(profiledomain.ProfileIDHeader))
+	if err != nil {
+		writeDomainError(w, r, s.corsSnapshot(), err)
+		return
+	}
+	job, err := s.jobs.GetJob(r.Context(), chi.URLParam(r, "job_id"), profile.ID)
+	if err != nil {
+		s.writeJobReadError(w, r, err)
+		return
+	}
+	responseutil.WriteJSON(w, http.StatusOK, job)
 }
 
 func (s *Service) handleGetJobCheckpoints(w http.ResponseWriter, r *http.Request) {
@@ -55,11 +65,7 @@ func (s *Service) handleGetJobCheckpoints(w http.ResponseWriter, r *http.Request
 	}
 	page, err := s.jobs.GetGlobalRetentionJobCheckpointsDTO(r.Context(), chi.URLParam(r, "job_id"), limit, cursor)
 	if err != nil {
-		if managementjobs.IsInvalidJobsCursor(err) {
-			responseutil.WriteError(w, r, s.corsSnapshot(), http.StatusBadRequest, "Invalid cursor")
-			return
-		}
-		responseutil.WriteError(w, r, s.corsSnapshot(), http.StatusNotFound, "Job not found")
+		s.writeJobReadError(w, r, err)
 		return
 	}
 	responseutil.WriteJSON(w, http.StatusOK, page)
@@ -82,11 +88,7 @@ func (s *Service) handleGetJobPartitions(w http.ResponseWriter, r *http.Request)
 	}
 	page, err := s.jobs.GetGlobalRetentionJobPartitionsDTO(r.Context(), chi.URLParam(r, "job_id"), limit, cursor)
 	if err != nil {
-		if managementjobs.IsInvalidJobsCursor(err) {
-			responseutil.WriteError(w, r, s.corsSnapshot(), http.StatusBadRequest, "Invalid cursor")
-			return
-		}
-		responseutil.WriteError(w, r, s.corsSnapshot(), http.StatusNotFound, "Job not found")
+		s.writeJobReadError(w, r, err)
 		return
 	}
 	responseutil.WriteJSON(w, http.StatusOK, page)
@@ -205,9 +207,6 @@ func (s *Service) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	job, err := s.jobs.CancelJob(r.Context(), jobID, profile.ID)
-	if err != nil && managementjobs.IsNotFound(err) {
-		job, err = s.jobs.CancelGlobalLogRetentionJob(r.Context(), jobID)
-	}
 	if err != nil {
 		if managementjobs.IsNotFound(err) {
 			responseutil.WriteError(w, r, s.corsSnapshot(), http.StatusNotFound, "Job not found")
@@ -218,6 +217,7 @@ func (s *Service) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 	}
 	responseutil.WriteJSON(w, http.StatusAccepted, job)
 }
+
 func (s *Service) handleListJobs(w http.ResponseWriter, r *http.Request) {
 	writeJobNoStore(w)
 	if hasGlobalRetentionJobQuery(r) && !isGlobalLogRetentionRequest(r) {
@@ -262,11 +262,7 @@ func (s *Service) handleListJobs(w http.ResponseWriter, r *http.Request) {
 		}
 		response, err := s.jobs.ListGlobalRetentionJobsDTO(r.Context(), origin, states, limit, cursor)
 		if err != nil {
-			if managementjobs.IsInvalidJobsCursor(err) {
-				responseutil.WriteError(w, r, s.corsSnapshot(), http.StatusBadRequest, "Invalid cursor")
-				return
-			}
-			responseutil.WriteError(w, r, s.corsSnapshot(), http.StatusInternalServerError, "Internal server error")
+			s.writeJobReadError(w, r, err)
 			return
 		}
 		responseutil.WriteJSON(w, http.StatusOK, response)
@@ -288,19 +284,14 @@ func (s *Service) handleListJobs(w http.ResponseWriter, r *http.Request) {
 func writeJobNoStore(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "private, no-store")
 }
-func (s *Service) withJob(w http.ResponseWriter, r *http.Request, fn func(managementjobs.Job)) {
-	profile, err := profiledomain.ResolveEffectiveProfile(r.Context(), s.pool, r.Header.Get(profiledomain.ProfileIDHeader))
-	if err != nil {
-		writeDomainError(w, r, s.corsSnapshot(), err)
-		return
-	}
-	job, err := s.jobs.GetJob(r.Context(), chi.URLParam(r, "job_id"), profile.ID)
-	if err != nil {
-		job, err = s.jobs.GetGlobalJob(r.Context(), chi.URLParam(r, "job_id"))
-	}
-	if err != nil {
+
+func (s *Service) writeJobReadError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case managementjobs.IsInvalidJobsCursor(err):
+		responseutil.WriteError(w, r, s.corsSnapshot(), http.StatusBadRequest, "Invalid cursor")
+	case managementjobs.IsNotFound(err):
 		responseutil.WriteError(w, r, s.corsSnapshot(), http.StatusNotFound, "Job not found")
-		return
+	default:
+		responseutil.WriteError(w, r, s.corsSnapshot(), http.StatusInternalServerError, "Internal server error")
 	}
-	fn(job)
 }

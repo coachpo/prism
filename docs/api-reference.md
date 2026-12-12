@@ -6,7 +6,7 @@ Use the [management](management-api.md), [observability](observability-api.md) a
 
 The [management route contract](../backend/internal/platform/http/management_route_contract.json) distinguishes global requests without a profile header from Default-profile requests. The latter accept `X-Profile-Id` for compatibility but ignore its value. Out-of-scope resources appear missing. Runtime uses the frozen Default snapshot, never a caller-selected profile.
 
-Use [global job qualifiers](observability-api/jobs.md) for retention. Do not infer queue scope from profile headers or the ability of [legacy ID lookups](../backend/internal/httpapi/management/audit/job_routes.go) to find a job.
+Use [global job qualifiers](observability-api/jobs.md) for retention. Unqualified job reads and cancellations address only the Default profile's jobs; a global job ID alone returns 404.
 
 ## Request Boundary
 

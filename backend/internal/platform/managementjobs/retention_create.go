@@ -98,7 +98,7 @@ func (s *Store) CreateManualRetentionJobTx(ctx context.Context, tx pgx.Tx, datas
 	// A manual reservation supersedes only unclaimed automatic intent. A
 	// running automatic job was rejected above and is never silently cancelled.
 	if _, err := tx.Exec(ctx, `UPDATE management_jobs SET
-		state = 'cancelled', terminal_disposition = 'cancelled', finished_at = now(),
+		state = 'cancelled', stage = 'finished', terminal_disposition = 'cancelled', finished_at = now(),
 		cancel_requested = TRUE, updated_at = now()
 		WHERE type = 'log_retention' AND contract_version = 2 AND profile_id = 0
 		  AND origin = 'automatic' AND resource_key = $1 AND state = 'queued'`, dataset); err != nil {
@@ -131,6 +131,16 @@ func (s *Store) CreateManualRetentionJobTx(ctx context.Context, tx pgx.Tx, datas
 	return RetentionJobSummary(row), nil
 }
 
+func manualRetentionReserved(ctx context.Context, tx pgx.Tx, dataset string) (bool, error) {
+	var reserved bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM management_jobs
+		WHERE type = 'log_retention' AND contract_version = 2 AND profile_id = 0
+		  AND origin = 'manual' AND resource_key = $1 AND state IN ('queued','running','cancel_requested')
+	)`, dataset).Scan(&reserved)
+	return reserved, err
+}
+
 func (s *Store) createAutomaticRetentionJobTx(ctx context.Context, tx pgx.Tx, dataset string, cutoff time.Time, settingsRevision int64, policyGeneration int64, fenceGeneration int64, purgeState string, now time.Time) (string, error) {
 	scopeJSON, err := json.Marshal(LogRetentionScope{Table: dataset, Cutoff: &cutoff})
 	if err != nil {
@@ -145,18 +155,18 @@ func (s *Store) createAutomaticRetentionJobTx(ctx context.Context, tx pgx.Tx, da
 	idempotencyKey := fmt.Sprintf("%s:%s:%d", dataset, cutoff.UTC().Format("2006-01-02"), policyGeneration)
 	jobID := "job_" + randomHex(12)
 	initialStage := "queued"
-	if purgeState == "running" || purgeState == "recovery_required" {
-		initialStage = "waiting_for_resource"
+	var due *time.Time
+	if dataset != "audit_logs" {
+		// Protection is a queue deadline, not a running worker lease. Manual
+		// reservations may supersede this work until it is actually claimed.
+		deadline := observeProtectionDeadline(now)
+		initialStage, due = "waiting_for_protection", &deadline
 	}
-	var manualReserved bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (
-		SELECT 1 FROM management_jobs
-		WHERE type = 'log_retention' AND contract_version = 2 AND profile_id = 0
-		  AND origin = 'manual' AND resource_key = $1 AND state IN ('queued','running')
-	)`, dataset).Scan(&manualReserved); err != nil {
+	reserved, err := manualRetentionReserved(ctx, tx, dataset)
+	if err != nil {
 		return "", fmt.Errorf("check manual retention reservation for %s: %w", dataset, err)
 	}
-	if manualReserved {
+	if reserved || purgeState == "running" || purgeState == "recovery_required" {
 		initialStage = "waiting_for_resource"
 	}
 
@@ -165,14 +175,14 @@ func (s *Store) createAutomaticRetentionJobTx(ctx context.Context, tx pgx.Tx, da
 		id, type, state, requested_by, requested_at, priority, idempotency_key, profile_id,
 		scope_json, reason, contract_version, operation_id, request_hash, resource_key,
 		origin, policy_revision, policy_generation, fence_generation, purge_state, stage, visibility_state,
-		boundary_rows_deleted, worker_generation, progress_json, created_at, updated_at
+		boundary_rows_deleted, worker_generation, progress_json, created_at, updated_at, next_attempt_at
 	) VALUES ($1, 'log_retention', 'queued', $2, $3, 'maintenance', $4, 0, $5, $6,
-		2, $7, $8, $9, 'automatic', $10, $11, $12, 'not_started', $15, 'unchanged', 0, $13, $14, $3, $3)
+		2, $7, $8, $9, 'automatic', $10, $11, $12, 'not_started', $15, 'unchanged', 0, $13, $14, $3, $3, COALESCE($16, now()))
 	ON CONFLICT (type, requested_by, idempotency_key) WHERE idempotency_key IS NOT NULL
 	DO NOTHING
 	RETURNING id`,
 		jobID, scheduledLogRetentionRequestedBy, now, idempotencyKey, scopeJSON,
-		scheduledLogRetentionReason, operationID, requestHash, dataset, settingsRevision, policyGeneration, fenceGeneration, currentWorkerGeneration, progressJSON, initialStage).Scan(&insertedID)
+		scheduledLogRetentionReason, operationID, requestHash, dataset, settingsRevision, policyGeneration, fenceGeneration, currentWorkerGeneration, progressJSON, initialStage, due).Scan(&insertedID)
 	if err != nil && err != pgx.ErrNoRows {
 		return "", fmt.Errorf("insert automatic retention job for %s: %w", dataset, err)
 	}
@@ -221,7 +231,7 @@ func retentionProtectionEvidence(ctx context.Context, tx pgx.Tx, dataset, origin
 		"protection": map[string]any{
 			"kind":                  "audit_retention_fence",
 			"audit_retention_epoch": fmt.Sprintf("%d", epoch),
-			"published_floor":       formatTimePtr(publishedFloor),
+			"published_floor":       formatTimePtr(publishedFloor, time.RFC3339Nano),
 			"reader_fence_state":    projection.ReaderFenceState,
 			"materializer_state":    projection.MaterializerState,
 		},

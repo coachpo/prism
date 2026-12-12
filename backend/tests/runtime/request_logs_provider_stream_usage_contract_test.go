@@ -12,9 +12,122 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	runtimeapi "github.com/coachpo/prism/backend/internal/httpapi/runtime"
+	"github.com/coachpo/prism/backend/internal/pgxutil"
+	"github.com/coachpo/prism/backend/internal/platform/logretention"
+	"github.com/coachpo/prism/backend/internal/platform/managementjobs"
 )
+
+func pendingAuditStore(t *testing.T, h *runtimeHarness) *managementjobs.Store {
+	t.Helper()
+	pool, err := pgxpool.New(t.Context(), h.conn.Config().ConnString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return managementjobs.NewStore(managementjobs.Options{Pool: pool, LogRetention: logretention.NewStore(logretention.Options{Pool: pool})})
+}
+
+func TestRuntimePendingAuditReclaimKeepsCore(t *testing.T) {
+	gate := newRuntimeTelemetryMaterializeGate()
+	h := newRuntimeHarnessWithConfig(t, runtimeHarnessConfig{RuntimeOptions: runtimeapi.Options{TelemetryOutbox: runtimeapi.TelemetryOutboxOptions{
+		ShutdownTimeout: 150 * time.Millisecond, Hooks: &runtimeapi.TelemetryOutboxHooks{BeforeMaterialize: gate.Wait},
+	}}})
+	profile := h.activeProfileID(t)
+	seedRuntimeAuditFamilySetting(t, h, profile, "openai", true, true)
+	route := outputRateEvidenceRoute(t, h, profile, "/audit/reclaim", newOutputRateEvidenceSSEUpstream(t, []outputRateEvidenceChunk{
+		{body: outputRateEvidenceChatUsageChunk}, {body: "data: [DONE]\n\n"},
+	}))
+	response := h.requestJSON(t, http.MethodPost, "/v1/chat/completions", map[string]any{
+		"model": route.PublicModelID, "stream": true, "messages": []map[string]string{{"role": "user", "content": "test"}},
+	}, nil)
+	assertStatus(t, response, http.StatusOK)
+	readResponseBody(t, response)
+	waitForRuntimeTelemetryCounts(t, h.conn, profile, runtimeTelemetryCounts{OutboxRows: 1}, 5*time.Second)
+	h.runtimeService.Close()
+	ctx := t.Context()
+	var artifacts, mismatched int
+	if err := h.conn.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE a.audit_component_created_at <> o.created_at)
+		FROM runtime_telemetry_artifacts a JOIN runtime_telemetry_outbox o USING (profile_id, ingress_request_id)`).Scan(&artifacts, &mismatched); err != nil || artifacts == 0 || mismatched != 0 {
+		t.Errorf("single-attempt finalized artifacts=%d mismatched clocks=%d err=%v", artifacts, mismatched, err)
+	}
+	jobs := pendingAuditStore(t, h)
+	if _, err := jobs.CreateManualRetentionJob(ctx, "audit_logs", nil, true, "purge-pending"); err != nil {
+		t.Fatal(err)
+	}
+	if err := jobs.ProcessDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	restarted := restartRuntimeHarnessWithConfig(t, h.databaseName, runtimeHarnessConfig{})
+	waitForRuntimeTelemetryCounts(t, restarted.conn, profile, runtimeTelemetryCounts{RequestLogs: 1, UsageEvents: 1}, 5*time.Second)
+	var audits, tokens int
+	if err := restarted.conn.QueryRow(ctx, `SELECT (SELECT count(*) FROM audit_logs), output_tokens FROM usage_request_events`).Scan(&audits, &tokens); err != nil || audits != 0 || tokens != 4 {
+		t.Fatalf("audit resurrected or usage lost: audits=%d tokens=%d err=%v", audits, tokens, err)
+	}
+}
+
+func TestRuntimePendingAuditReclaimAcrossAttempts(t *testing.T) {
+	gate := newRuntimeTelemetryMaterializeGate()
+	defer gate.Release()
+	h := newRuntimeHarnessWithConfig(t, runtimeHarnessConfig{RuntimeOptions: runtimeapi.Options{TelemetryOutbox: runtimeapi.TelemetryOutboxOptions{
+		Hooks: &runtimeapi.TelemetryOutboxHooks{BeforeMaterialize: gate.Wait},
+	}}})
+	profile := h.activeProfileID(t)
+	seedRuntimeAuditFamilySetting(t, h, profile, "openai", true, true)
+	first := newScriptedUpstream(t, http.StatusBadRequest, textOnlyRejection)
+	second := newScriptedUpstream(t, http.StatusOK, map[string]any{"id": "retained"})
+	route := seedSelectorRoute(t, h, selectorRouteSeed{profileID: profile, prefix: "audit-cutoff", strategyType: "fill-first",
+		endpoints: []selectorEndpointSeed{{label: "old", baseURL: first.baseURL("/old")}, {label: "new", baseURL: second.baseURL("/new"), priority: 1}}})
+	response := h.requestJSON(t, http.MethodPost, "/v1/chat/completions", chatCompletionsBody(route.publicModelID, "reroute"), nil)
+	assertStatus(t, response, http.StatusOK)
+	readResponseBody(t, response)
+	waitForRuntimeTelemetryCounts(t, h.conn, profile, runtimeTelemetryCounts{OutboxRows: 1}, 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var cutoff time.Time
+	if err := h.conn.QueryRow(ctx, `SELECT created_at FROM runtime_telemetry_outbox WHERE profile_id = $1`, profile).Scan(&cutoff); err != nil {
+		t.Fatal(err)
+	}
+	jobs := pendingAuditStore(t, h)
+	job, err := jobs.CreateManualRetentionJob(ctx, "audit_logs", &cutoff, false, "cross-attempt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Hold the artifact read until the purge commits. A separate earlier
+	// tombstone read would see the old cutoff and the new artifact set.
+	concurrent := pgxutil.WithBeforeCommitHook(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var done bool
+		if err := tx.QueryRow(ctx, "SELECT state = 'succeeded' FROM management_jobs WHERE id = $1", job.ID).Scan(&done); err != nil || !done {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "LOCK TABLE runtime_telemetry_artifacts IN ACCESS EXCLUSIVE MODE"); err != nil {
+			return err
+		}
+		gate.Release()
+		for {
+			var blocked bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks
+				WHERE relation = 'runtime_telemetry_artifacts'::regclass AND NOT granted
+				  AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))`).Scan(&blocked); err != nil || blocked {
+				return err
+			}
+		}
+	})
+	if err := jobs.ProcessDue(concurrent); err != nil {
+		t.Fatal(err)
+	}
+	waitForRuntimeTelemetryCounts(t, h.conn, profile, runtimeTelemetryCounts{RequestLogs: 2, UsageEvents: 1}, 5*time.Second)
+	var count, attempt, final int
+	var body []byte
+	err = h.conn.QueryRow(ctx, `SELECT count(*) OVER (), a.attempt_number, u.final_attempt_number, a.response_body
+		FROM audit_logs a JOIN usage_request_events u USING (profile_id, ingress_request_id)
+		WHERE a.profile_id = $1`, profile).Scan(&count, &attempt, &final, &body)
+	if err != nil || count != 1 || attempt != 2 || final != attempt || !strings.Contains(string(body), "retained") {
+		t.Fatalf("expected only the final audit, got count=%d attempt=%d final=%d err=%v", count, attempt, final, err)
+	}
+}
 
 func TestRuntimeUsageEventEndpointLabelSnapshotUsesSelectedEndpointIdentity(t *testing.T) {
 	gate := newRuntimeTelemetryMaterializeGate()
@@ -194,6 +307,7 @@ func TestRuntimeRequestLogPersistsProviderIncompleteStreamOutcome(t *testing.T) 
 		t.Run(tc.name, func(t *testing.T) {
 			harness := newRuntimeHarness(t)
 			profileID := harness.activeProfileID(t)
+			seedRuntimeAuditFamilySetting(t, harness, profileID, "openai", true, true)
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "text/event-stream")
 				_, _ = io.WriteString(w, "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n")
@@ -210,6 +324,10 @@ func TestRuntimeRequestLogPersistsProviderIncompleteStreamOutcome(t *testing.T) 
 			row := loadLatestRuntimeRequestLogStreamTelemetryRow(t, harness.conn, profileID)
 			if row.StreamOutcome != "provider_incomplete" || row.StreamErrorKind.Valid || row.StreamErrorDetail.Valid || !row.CompletionDurationMS.Valid {
 				t.Fatalf("expected provider-incomplete stream telemetry with terminal duration, got %+v", row)
+			}
+			_, detail := readRuntimeAuditDetail(t, harness, profileID, route.ConnectionID)
+			if got := detail["response_body_capture_end_state"]; got != "provider_incomplete" {
+				t.Errorf("audit reports provider-incomplete response as %v", got)
 			}
 			if tc.usage == "" {
 				if !row.UnpricedReason.Valid || row.UnpricedReason.String != "STREAM_USAGE_UNAVAILABLE" {
@@ -229,6 +347,7 @@ func TestRuntimeRequestLogPersistsProviderIncompleteStreamOutcome(t *testing.T) 
 func TestRuntimeRequestLogPersistsStreamEOFWithoutTerminalOutcome(t *testing.T) {
 	harness := newRuntimeHarness(t)
 	profileID := harness.activeProfileID(t)
+	seedRuntimeAuditFamilySetting(t, harness, profileID, "openai", true, true)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "event: response.output_text.delta\n")
@@ -246,6 +365,10 @@ func TestRuntimeRequestLogPersistsStreamEOFWithoutTerminalOutcome(t *testing.T) 
 	row := loadLatestRuntimeRequestLogStreamTelemetryRow(t, harness.conn, profileID)
 	if row.StreamOutcome != "upstream_ended_without_terminal" || !row.StreamErrorKind.Valid || row.StreamErrorKind.String != "missing_terminal_event" || row.StreamErrorDetail.Valid || row.InputTokens.Valid || row.OutputTokens.Valid || row.TotalTokens.Valid || row.TotalCostUserCurrencyMicros.Valid || row.CompletionDurationMS.Valid || !row.UnpricedReason.Valid || row.UnpricedReason.String != "STREAM_USAGE_UNAVAILABLE" {
 		t.Fatalf("expected missing-terminal stream telemetry with null usage/cost and unavailable reason, got %+v", row)
+	}
+	_, detail := readRuntimeAuditDetail(t, harness, profileID, route.ConnectionID)
+	if got := detail["response_body_capture_end_state"]; got != "unknown" {
+		t.Errorf("audit reports missing terminal as %v", got)
 	}
 }
 

@@ -77,16 +77,6 @@ func (s *Store) GetJob(ctx context.Context, id string, profileID int) (Job, erro
 	return scanJob(row)
 }
 
-func (s *Store) GetGlobalJob(ctx context.Context, id string) (Job, error) {
-	row := s.pool.QueryRow(ctx, `SELECT `+jobColumns+` FROM management_jobs WHERE id = $1 AND profile_id = 0`, id)
-	return scanJob(row)
-}
-
-func (s *Store) getGlobalJobByType(ctx context.Context, id string, jobType string) (Job, error) {
-	row := s.pool.QueryRow(ctx, `SELECT `+jobColumns+` FROM management_jobs WHERE id = $1 AND profile_id = 0 AND type = $2`, id, jobType)
-	return scanJob(row)
-}
-
 func (s *Store) ListJobs(ctx context.Context, profileID int, limit int) (JobListResponse, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50
@@ -117,19 +107,6 @@ func (s *Store) CancelJob(ctx context.Context, id string, profileID int) (Job, e
 		return Job{}, err
 	}
 	job, err := s.GetJob(ctx, id, profileID)
-	if err != nil {
-		return Job{}, err
-	}
-	_ = s.appendEvent(ctx, id, "cancel_requested", "operator requested cancellation", 0)
-	return job, nil
-}
-
-func (s *Store) CancelGlobalLogRetentionJob(ctx context.Context, id string) (Job, error) {
-	_, err := s.pool.Exec(ctx, `UPDATE management_jobs SET cancel_requested = TRUE, state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE 'cancel_requested' END, finished_at = CASE WHEN state = 'queued' THEN now() ELSE finished_at END, updated_at = now() WHERE id = $1 AND profile_id = 0 AND type = $2 AND state IN ('queued', 'running')`, id, TypeLogRetention)
-	if err != nil {
-		return Job{}, err
-	}
-	job, err := s.getGlobalJobByType(ctx, id, TypeLogRetention)
 	if err != nil {
 		return Job{}, err
 	}

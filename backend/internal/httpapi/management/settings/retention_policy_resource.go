@@ -72,15 +72,7 @@ func (s *retentionService) applyPolicyResource(ctx context.Context, tx pgx.Tx, d
 	// this dataset before a replacement is created. Running work is only
 	// cancel-requested; its worker must re-check the same generation fence at
 	// its next irreversible checkpoint.
-	if _, err := tx.Exec(ctx, `UPDATE management_jobs SET
-		state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE state END,
-		terminal_disposition = CASE WHEN state = 'queued' THEN 'cancelled' ELSE NULL END,
-		cancel_requested = TRUE,
-		finished_at = CASE WHEN state = 'queued' THEN now() ELSE finished_at END,
-		updated_at = now()
-		WHERE type = 'log_retention' AND contract_version = 2 AND origin = 'automatic'
-		  AND resource_key = $1 AND state IN ('queued','running','cancel_requested')
-		  AND COALESCE(policy_generation, 0) < $2`, dataset, newGeneration); err != nil {
+	if err := s.jobs.SupersedeAutomaticRetentionTx(ctx, tx, dataset, newGeneration); err != nil {
 		return nil, nil, err
 	}
 	if isDestructiveTransition(before, after) && after != nil && cutoff != nil {

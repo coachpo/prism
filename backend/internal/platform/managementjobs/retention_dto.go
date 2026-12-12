@@ -228,7 +228,7 @@ func RetentionJobSummary(row retentionJobRow) RetentionJobSummaryDTO {
 	}
 	progress.LastCheckpointAt = persistedProgress.LastCheckpointAt
 	if progress.LastCheckpointAt == nil {
-		progress.LastCheckpointAt = formatTimePtr(row.LastHeartbeatAt)
+		progress.LastCheckpointAt = formatTimePtr(row.LastHeartbeatAt, time.RFC3339)
 	}
 
 	cancelAllowed := false
@@ -253,15 +253,15 @@ func RetentionJobSummary(row retentionJobRow) RetentionJobSummaryDTO {
 		TerminalDisposition:       row.TerminalDisposition,
 		LegacyOriginalState:       row.LegacyOriginalState,
 		Mode:                      mode,
-		Cutoff:                    formatTimePtr(row.Scope.Cutoff),
-		PurgeToTime:               formatTimePtr(row.PurgeToTime),
+		Cutoff:                    formatTimePtr(row.Scope.Cutoff, time.RFC3339Nano),
+		PurgeToTime:               formatTimePtr(row.PurgeToTime, time.RFC3339Nano),
 		PolicyRevision:            formatInt64Ptr(row.PolicyRevision),
 		PreflightID:               row.PreflightID,
 		OperationID:               row.OperationID,
 		RequestedAt:               row.RequestedAt.UTC().Format(time.RFC3339),
-		StartedAt:                 formatTimePtr(row.StartedAt),
-		FinishedAt:                formatTimePtr(row.FinishedAt),
-		LastHeartbeatAt:           formatTimePtr(row.LastHeartbeatAt),
+		StartedAt:                 formatTimePtr(row.StartedAt, time.RFC3339),
+		FinishedAt:                formatTimePtr(row.FinishedAt, time.RFC3339),
+		LastHeartbeatAt:           formatTimePtr(row.LastHeartbeatAt, time.RFC3339),
 		AttemptCount:              row.AttemptCount,
 		CancelAllowed:             cancelAllowed,
 		Progress:                  progress,
@@ -371,11 +371,11 @@ func boundedStringPreview(values []string, limit int) []string {
 	return values[:limit]
 }
 
-func formatTimePtr(value *time.Time) *string {
+func formatTimePtr(value *time.Time, layout string) *string {
 	if value == nil {
 		return nil
 	}
-	formatted := value.UTC().Format(time.RFC3339)
+	formatted := value.UTC().Format(layout)
 	return &formatted
 }
 

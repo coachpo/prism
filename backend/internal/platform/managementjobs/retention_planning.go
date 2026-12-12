@@ -59,7 +59,7 @@ func (s *Store) planScheduledRetention(ctx context.Context) error {
 		}
 		err := tx.QueryRow(ctx, `SELECT request_logs_retention_days, audit_logs_retention_days,
 			statistics_retention_days, loadbalance_events_retention_days, revision
-			FROM log_retention_settings WHERE singleton_key = 'global'`).
+			FROM log_retention_settings WHERE singleton_key = 'global' FOR SHARE`).
 			Scan(&settingsRow.RequestLogs, &settingsRow.AuditLogs, &settingsRow.Statistics, &settingsRow.Loadbalance, &settingsRow.Revision)
 		if err != nil {
 			return fmt.Errorf("load global log retention settings: %w", err)
@@ -85,10 +85,11 @@ func (s *Store) planScheduledRetention(ctx context.Context) error {
 			var resourceCutoff *time.Time
 			var resourceGeneration int64
 			var resourceFenceGeneration int64
+			var policyRevision int64
 			var resourcePurgeState string
-			err := tx.QueryRow(ctx, `SELECT configured_logical_cutoff, policy_generation, fence_generation, purge_state
+			err := tx.QueryRow(ctx, `SELECT configured_logical_cutoff, policy_generation, fence_generation, settings_revision, purge_state
 				FROM log_retention_policy_resources WHERE dataset = $1 FOR UPDATE`, item.dataset).
-				Scan(&resourceCutoff, &resourceGeneration, &resourceFenceGeneration, &resourcePurgeState)
+				Scan(&resourceCutoff, &resourceGeneration, &resourceFenceGeneration, &policyRevision, &resourcePurgeState)
 			if err != nil {
 				return fmt.Errorf("load policy resource %s: %w", item.dataset, err)
 			}
@@ -96,20 +97,32 @@ func (s *Store) planScheduledRetention(ctx context.Context) error {
 				(desiredCutoff != nil && resourceCutoff != nil && desiredCutoff.Equal(*resourceCutoff)) {
 				continue
 			}
-			// A manual purge owns the resource while running or recovering. The
-			// scheduler may observe the newer settings on its next tick, but it
-			// must not rewrite the fenced source underneath a partial purge.
+			// A manual reservation already owns its sealed source before the
+			// worker acquires the purge fence. Do not invalidate it at midnight.
 			if resourcePurgeState == "running" || resourcePurgeState == "recovery_required" {
 				continue
 			}
-			destructive := (resourceCutoff == nil && desiredCutoff != nil) ||
-				(resourceCutoff != nil && desiredCutoff != nil && desiredCutoff.Before(*resourceCutoff))
+			reserved, err := manualRetentionReserved(ctx, tx, item.dataset)
+			if err != nil {
+				return err
+			}
+			if reserved {
+				continue
+			}
+
+			// Changing a dataset's retention days updates its settings revision
+			// in the policy writer. A UTC rollover invalidates old read cursors
+			// but must keep the policy revision and earlier protection deadlines.
+			rollover := resourceCutoff != nil && desiredCutoff != nil && desiredCutoff.After(*resourceCutoff)
+			if !rollover {
+				policyRevision = settingsRow.Revision
+			}
 
 			newGeneration := resourceGeneration + 1
 			if _, err := tx.Exec(ctx, `UPDATE log_retention_policy_resources
 				SET policy_generation = $2, fence_generation = fence_generation + 1,
 					settings_revision = $3, configured_logical_cutoff = $4, updated_at = now()
-				WHERE dataset = $1`, item.dataset, newGeneration, settingsRow.Revision, desiredCutoff); err != nil {
+				WHERE dataset = $1`, item.dataset, newGeneration, policyRevision, desiredCutoff); err != nil {
 				return fmt.Errorf("advance policy resource %s: %w", item.dataset, err)
 			}
 			ownerSource, err := statsdomain.LoadRetentionSourceProjection(ctx, tx, item.dataset, now)
@@ -124,25 +137,34 @@ func (s *Store) planScheduledRetention(ctx context.Context) error {
 			// owner generation but must not manufacture work for an older cutoff;
 			// queued old-generation work is cancelled while a running worker must
 			// revalidate the owner fence before every physical step.
-			if !destructive {
-				if _, err := tx.Exec(ctx, `UPDATE management_jobs SET
-					state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE state END,
-					terminal_disposition = CASE WHEN state = 'queued' THEN 'cancelled' ELSE NULL END,
-					cancel_requested = TRUE,
-					finished_at = CASE WHEN state = 'queued' THEN now() ELSE finished_at END,
-					updated_at = now()
-					WHERE type = 'log_retention' AND contract_version = 2 AND origin = 'automatic'
-					  AND resource_key = $1 AND state IN ('queued','running','cancel_requested')
-					  AND COALESCE(policy_generation, 0) < $2`, item.dataset, newGeneration); err != nil {
+			if desiredCutoff == nil || (resourceCutoff != nil && !rollover) {
+				if err := s.SupersedeAutomaticRetentionTx(ctx, tx, item.dataset, newGeneration); err != nil {
 					return fmt.Errorf("cancel stale automatic retention work for %s: %w", item.dataset, err)
 				}
 				continue
 			}
 
-			if _, err := s.createAutomaticRetentionJobTx(ctx, tx, item.dataset, *desiredCutoff, settingsRow.Revision, newGeneration, resourceFenceGeneration+1, resourcePurgeState, now); err != nil {
+			if _, err := s.createAutomaticRetentionJobTx(ctx, tx, item.dataset, *desiredCutoff, policyRevision, newGeneration, resourceFenceGeneration+1, resourcePurgeState, now); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+// SupersedeAutomaticRetentionTx invalidates older automatic intents while
+// the caller owns the dataset resource. A claim is cancelled at a safe
+// checkpoint, not reported as physically complete by the policy writer.
+func (s *Store) SupersedeAutomaticRetentionTx(ctx context.Context, tx pgx.Tx, dataset string, generation int64) error {
+	_, err := tx.Exec(ctx, `UPDATE management_jobs SET
+		state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE 'cancel_requested' END,
+		stage = CASE WHEN state = 'queued' THEN 'finished' ELSE stage END,
+		terminal_disposition = CASE WHEN state = 'queued' THEN 'cancelled' ELSE NULL END,
+		cancel_requested = TRUE,
+		finished_at = CASE WHEN state = 'queued' THEN now() ELSE finished_at END,
+		updated_at = now()
+		WHERE type = 'log_retention' AND contract_version = 2 AND profile_id = 0 AND origin = 'automatic'
+		  AND resource_key = $1 AND state IN ('queued','running','cancel_requested')
+		  AND COALESCE(policy_generation, 0) < $2`, dataset, generation)
+	return err
 }

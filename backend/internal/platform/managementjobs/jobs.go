@@ -109,8 +109,10 @@ func deriveCursorSigningKey(secret, workerID string) []byte {
 	return append([]byte(nil), sum[:]...)
 }
 
+const insertJobEvent = `INSERT INTO management_job_events (job_id, event_type, message, rows_deleted, created_at) VALUES ($1, $2, $3, $4, now())`
+
 func (s *Store) appendEvent(ctx context.Context, jobID string, eventType string, message string, rowsDeleted int64) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO management_job_events (job_id, event_type, message, rows_deleted, created_at) VALUES ($1, $2, $3, $4, now())`, jobID, eventType, message, rowsDeleted)
+	_, err := s.pool.Exec(ctx, insertJobEvent, jobID, eventType, message, rowsDeleted)
 	return err
 }
 

@@ -38,9 +38,8 @@ type retentionPolicyReadPolicies struct {
 }
 
 // UnmarshalJSON keeps missing policy fields distinct from an explicit null.
-// A full replacement must carry all four fields; accepting a partially
-// decoded struct would silently preserve a sibling value and violate the
-// atomic four-field Settings contract.
+// All four fields are required: a missing field decoded as nil would
+// silently disable its policy during full replacement.
 func (policies *retentionPolicies) UnmarshalJSON(data []byte) error {
 	var fields map[string]json.RawMessage
 	decoder := json.NewDecoder(bytes.NewReader(data))
@@ -187,10 +186,10 @@ type archiveRetentionOwnerDriftRequest struct {
 }
 
 type putLogRetentionSettingsRequest struct {
-	OperationID      string            `json:"operation_id"`
-	ExpectedRevision string            `json:"expected_revision"`
-	Policies         retentionPolicies `json:"policies"`
-	PreflightToken   *string           `json:"preflight_token,omitempty"`
+	OperationID      string             `json:"operation_id"`
+	ExpectedRevision string             `json:"expected_revision"`
+	Policies         *retentionPolicies `json:"policies"`
+	PreflightToken   *string            `json:"preflight_token,omitempty"`
 	Confirmation     *struct {
 		Keyword string `json:"keyword"`
 	} `json:"confirmation,omitempty"`

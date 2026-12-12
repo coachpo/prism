@@ -28,7 +28,7 @@ func canonicalRequestHashForBody(request putLogRetentionSettingsRequest) string 
 	}{
 		OperationID:      request.OperationID,
 		ExpectedRevision: request.ExpectedRevision,
-		Policies:         request.Policies,
+		Policies:         *request.Policies,
 		PreflightTokenHash: func() string {
 			if request.PreflightToken == nil || strings.TrimSpace(*request.PreflightToken) == "" {
 				return ""

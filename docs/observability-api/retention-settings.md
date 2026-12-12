@@ -1,6 +1,8 @@
 # Global Log Retention Settings
 
-[Policy writes](../../backend/internal/httpapi/management/settings/retention_policy_routes.go) affect the entire instance. Submit all four datasets with the operation ID and last revision. Do not silently clamp [repair-required values](../../backend/internal/httpapi/management/settings/retention_settings_projection.go). Enabling or shortening retention needs a fresh preflight and `DELETE` confirmation. Extending or disabling a policy still requires the revision guard.
+[Policy writes](../../backend/internal/httpapi/management/settings/retention_policy_routes.go) affect the entire instance. Submit the operation ID, last revision and a complete `policies` object. Omitting the object or any of its four fields returns `400` without changing the revision. Use an integer from 1 to 36500 days or explicit `null` to disable automatic cleanup for that dataset. A blank custom input is not a policy. Do not silently clamp [repair-required values](../../backend/internal/httpapi/management/settings/retention_settings_projection.go).
+
+Enabling or shortening retention needs a fresh preflight and `DELETE` confirmation. Dismissing the confirmation or editing the draft discards the preview and typed keyword in Settings. Extending or disabling a policy still requires the revision guard.
 
 Fresh installs default to no expiry; do not overwrite existing settings during migration. Use the [owner projection](retention-model.md) for actual coverage and protection, not configured days or the oldest remaining row.
 

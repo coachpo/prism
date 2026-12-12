@@ -2,7 +2,6 @@ package managementjobs
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -122,6 +121,11 @@ func (s *Store) CancelRetentionJob(ctx context.Context, id string, operationID s
 		if err := auditdomain.AcquireAffectedWriterAdmission(ctx, tx); err != nil {
 			return fmt.Errorf("retention cancel owner admission: %w", err)
 		}
+		// Different job rows do not serialize retries of one operation ID.
+		// Lock its identity before checking the replay and touching either job.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "prism:retention-job-cancel:"+operationID); err != nil {
+			return err
+		}
 		requestHash := canonicalRequestHash("retention_job_cancel", id, operationID)
 		var recordedHash string
 		var recordedResult []byte
@@ -167,7 +171,8 @@ func (s *Store) CancelRetentionJob(ctx context.Context, id string, operationID s
 			newState = "cancel_requested"
 		}
 		if _, err := tx.Exec(ctx, `UPDATE management_jobs SET
-			state = $2, terminal_disposition = CASE WHEN $2 = 'cancelled' THEN 'cancelled' ELSE NULL END, cancel_requested = TRUE,
+			state = $2, stage = CASE WHEN $2 = 'cancelled' THEN 'finished' ELSE stage END,
+			terminal_disposition = CASE WHEN $2 = 'cancelled' THEN 'cancelled' ELSE NULL END, cancel_requested = TRUE,
 			finished_at = CASE WHEN $2 = 'cancelled' THEN now() ELSE finished_at END,
 			updated_at = now() WHERE id = $1 AND type = 'log_retention' AND profile_id = 0`, id, newState); err != nil {
 			return err
@@ -191,8 +196,7 @@ func recordRetentionCancelOperation(ctx context.Context, tx pgx.Tx, operationID,
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO settings_mutation_operations (
 		resource_kind, operation_id, request_hash, state, result_json, created_at, updated_at
-	) VALUES ('retention_job_cancel', $1, $2, 'completed', $3, now(), now())
-	ON CONFLICT (resource_kind, operation_id) DO NOTHING`, operationID, requestHash, resultJSON)
+	) VALUES ('retention_job_cancel', $1, $2, 'completed', $3, now(), now())`, operationID, requestHash, resultJSON)
 	return err
 }
 
@@ -216,35 +220,38 @@ func (s *Store) ListGlobalRetentionJobsDTO(ctx context.Context, origin string, s
 // GetGlobalRetentionJobDetailDTO returns the exact detail with embedded
 // bounded checkpoint/partition pages (SPEC §7.2).
 func (s *Store) GetGlobalRetentionJobDetailDTO(ctx context.Context, id string) (JobDetailDTO, error) {
-	row, err := s.loadGlobalRetentionRow(ctx, s.pool, id)
-	if err != nil {
-		return JobDetailDTO{}, err
-	}
-	checkpoints, err := s.checkpointPage(ctx, id, defaultJobEvidencePageLimit, "")
-	if err != nil {
-		return JobDetailDTO{}, err
-	}
-	partitions, err := s.partitionPage(ctx, row, defaultJobEvidencePageLimit, "")
-	if err != nil {
-		return JobDetailDTO{}, err
-	}
-	detail := JobDetailDTO{
-		Job:         RetentionJobSummary(row),
-		Checkpoints: checkpoints,
-		Partitions:  partitions,
-	}
-	detail.TerminalResult = terminalResultFor(row)
-	return detail, nil
+	return pgxutil.InRepeatableReadTxValue(ctx, s.pool, "retention_job_detail", func(tx pgx.Tx) (JobDetailDTO, error) {
+		row, err := s.loadGlobalRetentionRow(ctx, tx, id)
+		if err != nil {
+			return JobDetailDTO{}, err
+		}
+		checkpoints, err := s.checkpointPage(ctx, tx, row, defaultJobEvidencePageLimit, "")
+		if err != nil {
+			return JobDetailDTO{}, err
+		}
+		partitions, err := s.partitionPage(ctx, row, defaultJobEvidencePageLimit, "")
+		if err != nil {
+			return JobDetailDTO{}, err
+		}
+		detail := JobDetailDTO{
+			Job:         RetentionJobSummary(row),
+			Checkpoints: checkpoints,
+			Partitions:  partitions,
+		}
+		detail.TerminalResult = terminalResultFor(row)
+		return detail, nil
+	})
 }
 
 // GetGlobalRetentionJobCheckpointsDTO returns the bounded checkpoint page.
 func (s *Store) GetGlobalRetentionJobCheckpointsDTO(ctx context.Context, id string, limit int, cursor string) (JobCheckpointPageDTO, error) {
-	// The row load is the existence and global-scope check; the page itself is
-	// keyed by job id alone.
-	if _, err := s.loadGlobalRetentionRow(ctx, s.pool, id); err != nil {
-		return JobCheckpointPageDTO{}, err
-	}
-	return s.checkpointPage(ctx, id, limit, cursor)
+	return pgxutil.InRepeatableReadTxValue(ctx, s.pool, "retention_checkpoints", func(tx pgx.Tx) (JobCheckpointPageDTO, error) {
+		row, err := s.loadGlobalRetentionRow(ctx, tx, id)
+		if err != nil {
+			return JobCheckpointPageDTO{}, err
+		}
+		return s.checkpointPage(ctx, tx, row, limit, cursor)
+	})
 }
 
 // GetGlobalRetentionJobPartitionsDTO returns the bounded partition evidence page.
@@ -264,177 +271,4 @@ func (s *Store) CancelGlobalRetentionJobDTO(ctx context.Context, id string, oper
 		return RetentionJobSummaryDTO{}, false, err
 	}
 	return RetentionJobSummary(row), replayed, nil
-}
-
-func (s *Store) checkpointPage(ctx context.Context, jobID string, limit int, cursor string) (JobCheckpointPageDTO, error) {
-	if limit <= 0 || limit > maxJobEvidencePageLimit {
-		limit = defaultJobEvidencePageLimit
-	}
-	page := JobCheckpointPageDTO{GeneratedAt: s.now().UTC().Format(time.RFC3339)}
-	positionID := int64(0)
-	upperID := int64(0)
-	if strings.TrimSpace(cursor) != "" {
-		decoded, ok := s.decodeEvidenceCursor(cursor, "checkpoints", jobID, limit)
-		if !ok {
-			return page, errInvalidJobsCursor
-		}
-		positionID = decoded.PositionID
-		upperID = decoded.UpperID
-	}
-	// The upper bound is resolved once, on the first page only: deriving it
-	// from MAX(id) OVER () inside the paged query forces the planner to scan
-	// the whole job even though LIMIT bounds the page.
-	if upperID == 0 {
-		var maxEventID sql.NullInt64
-		if err := s.pool.QueryRow(ctx, `SELECT MAX(id) FROM management_job_events WHERE job_id = $1`, jobID).Scan(&maxEventID); err != nil {
-			return page, fmt.Errorf("resolve job checkpoint upper bound: %w", err)
-		}
-		if maxEventID.Valid {
-			upperID = maxEventID.Int64
-		}
-	}
-	args := []any{jobID}
-	where := "job_id = $1"
-	if upperID > 0 {
-		args = append(args, upperID)
-		where += fmt.Sprintf(" AND id <= $%d", len(args))
-	}
-	if positionID > 0 {
-		args = append(args, positionID)
-		where += fmt.Sprintf(" AND id > $%d", len(args))
-	}
-	args = append(args, limit+1)
-	rows, err := s.pool.Query(ctx, `SELECT id, event_type, rows_deleted, created_at
-		FROM management_job_events WHERE `+where+` ORDER BY id ASC LIMIT $`+fmt.Sprintf("%d", len(args)), args...)
-	if err != nil {
-		return page, fmt.Errorf("list job checkpoints: %w", err)
-	}
-	defer rows.Close()
-	type checkpointEvidence struct {
-		id          int64
-		eventType   string
-		rowsDeleted int64
-		createdAt   time.Time
-	}
-	items := make([]checkpointEvidence, 0, limit+1)
-	for rows.Next() {
-		var eventID int64
-		var eventType string
-		var rowsDeleted int64
-		var createdAt time.Time
-		if err := rows.Scan(&eventID, &eventType, &rowsDeleted, &createdAt); err != nil {
-			return page, fmt.Errorf("scan job checkpoint: %w", err)
-		}
-		items = append(items, checkpointEvidence{id: eventID, eventType: eventType, rowsDeleted: rowsDeleted, createdAt: createdAt})
-	}
-	if err := rows.Err(); err != nil {
-		return page, fmt.Errorf("iterate job checkpoints: %w", err)
-	}
-	if len(items) > limit {
-		page.HasMore = true
-		items = items[:limit]
-	}
-	for _, item := range items {
-		page.Items = append(page.Items, JobCheckpointDTO{
-			Sequence:              fmt.Sprintf("%d", item.id),
-			RecordedAt:            item.createdAt.UTC().Format(time.RFC3339),
-			Stage:                 mapEventStage(item.eventType),
-			Kind:                  mapEventKind(item.eventType),
-			BoundaryRowsDelta:     fmt.Sprintf("%d", item.rowsDeleted),
-			DroppedPartitionDelta: "0",
-		})
-	}
-	if page.HasMore && len(items) > 0 {
-		encoded := s.encodeEvidenceCursor(evidenceCursorPayload{Version: 2, Kind: "checkpoints", JobID: jobID, Limit: limit, Sort: evidenceCursorSort, UpperID: upperID, PositionID: items[len(items)-1].id})
-		page.NextCursor = &encoded
-	}
-	return page, nil
-}
-
-func (s *Store) partitionPage(ctx context.Context, row retentionJobRow, limit int, cursor string) (JobPartitionPageDTO, error) {
-	if limit <= 0 || limit > maxJobEvidencePageLimit {
-		limit = defaultJobEvidencePageLimit
-	}
-	page := JobPartitionPageDTO{GeneratedAt: s.now().UTC().Format(time.RFC3339)}
-	var progress struct {
-		DroppedPartitions []string `json:"dropped_partitions"`
-	}
-	_ = json.Unmarshal(row.ProgressJSON, &progress)
-	evidenceAt := "unknown"
-	if row.LastHeartbeatAt != nil {
-		evidenceAt = row.LastHeartbeatAt.UTC().Format(time.RFC3339)
-	}
-	positionID := int64(0)
-	upperID := int64(len(progress.DroppedPartitions))
-	if strings.TrimSpace(cursor) != "" {
-		decoded, ok := s.decodeEvidenceCursor(cursor, "partitions", row.ID, limit)
-		if !ok {
-			return page, errInvalidJobsCursor
-		}
-		if decoded.UpperID > 0 && decoded.UpperID < upperID {
-			upperID = decoded.UpperID
-		}
-		positionID = decoded.PositionID
-	}
-	end := int64(len(progress.DroppedPartitions))
-	if upperID > 0 && end > upperID {
-		end = upperID
-	}
-	if positionID < 0 {
-		positionID = 0
-	}
-	for index := positionID; index < end && int64(len(page.Items)) < int64(limit); index++ {
-		name := progress.DroppedPartitions[index]
-		page.Items = append(page.Items, JobPartitionEvidenceDTO{
-			Sequence:            fmt.Sprintf("%d", index+1),
-			PartitionName:       name,
-			Action:              "dropped",
-			EvidenceAt:          evidenceAt,
-			BoundaryRowsDeleted: "0",
-			DroppedRowsAccuracy: "unavailable",
-		})
-	}
-	if end > positionID+int64(len(page.Items)) {
-		page.HasMore = true
-	}
-	if page.HasMore && len(page.Items) > 0 {
-		last := positionID + int64(len(page.Items))
-		encoded := s.encodeEvidenceCursor(evidenceCursorPayload{Version: 2, Kind: "partitions", JobID: row.ID, Limit: limit, Sort: evidenceCursorSort, UpperID: upperID, PositionID: last})
-		page.NextCursor = &encoded
-	}
-	return page, nil
-}
-
-func mapEventKind(eventType string) string {
-	switch eventType {
-	case "created":
-		return "claimed"
-	case "partitions_dropped":
-		return "partition_dropped"
-	case "boundary_rows_deleted":
-		return "boundary_batch_committed"
-	case "purge_started", "purge_to_time_frozen":
-		return "purge_state_changed"
-	case "purge_published", "superseded", "succeeded", "failed", "cancelled", "finished":
-		return "coverage_published"
-	default:
-		return "coverage_published"
-	}
-}
-
-func mapEventStage(eventType string) string {
-	switch eventType {
-	case "partitions_dropped":
-		return "dropping_partitions"
-	case "boundary_rows_deleted":
-		return "deleting_boundary_rows"
-	case "purge_started":
-		return "purge_running"
-	case "purge_published":
-		return "publishing_epoch_coverage"
-	case "succeeded":
-		return "finished"
-	default:
-		return "queued"
-	}
 }

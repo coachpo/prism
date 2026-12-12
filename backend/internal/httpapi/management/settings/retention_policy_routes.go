@@ -25,7 +25,7 @@ func (s *retentionService) handleGetRetentionSettings(w http.ResponseWriter, r *
 
 func (s *retentionService) handlePutRetentionSettings(w http.ResponseWriter, r *http.Request, corsSnapshot platformcors.Snapshot) {
 	var request putLogRetentionSettingsRequest
-	if err := decodeStrictJSONBody(r, &request); err != nil {
+	if err := decodeStrictJSONBody(r, &request); err != nil || request.Policies == nil {
 		writeProblem(w, r, corsSnapshot, SettingsProblem{Code: "validation_failed", Detail: "Invalid request body", Params: map[string]any{}}, http.StatusBadRequest)
 		return
 	}
@@ -33,7 +33,8 @@ func (s *retentionService) handlePutRetentionSettings(w http.ResponseWriter, r *
 		writeProblem(w, r, corsSnapshot, SettingsProblem{Code: "validation_failed", Detail: "operation_id is required", Params: map[string]any{}}, http.StatusUnprocessableEntity)
 		return
 	}
-	violations := validateRetentionPolicies(request.Policies)
+	policies := *request.Policies
+	violations := validateRetentionPolicies(policies)
 	if len(violations) > 0 {
 		writeProblem(w, r, corsSnapshot, SettingsProblem{Code: "invalid_retention_policy", Detail: "invalid retention policy", Params: map[string]any{}, Details: map[string]any{"violations": violations}}, http.StatusUnprocessableEntity)
 		return
@@ -44,6 +45,12 @@ func (s *retentionService) handlePutRetentionSettings(w http.ResponseWriter, r *
 	err := pgxutil.InTx(r.Context(), s.pool, "settings retention put", func(tx pgx.Tx) error {
 		if err := auditdomain.AcquireAffectedWriterAdmission(r.Context(), tx); err != nil {
 			return &settingsConflictError{code: "retention_owner_unavailable"}
+		}
+		// Serialize writers before checking the operation ledger so a concurrent
+		// duplicate sees the committed result before checking its old revision.
+		current, err := loadRetentionRowForUpdate(r.Context(), tx)
+		if err != nil {
+			return err
 		}
 		// Resolve the durable operation before touching a single-use preflight.
 		// A lost response must be replayable after the original transaction has
@@ -65,10 +72,6 @@ func (s *retentionService) handlePutRetentionSettings(w http.ResponseWriter, r *
 			return operationErr
 		}
 
-		current, err := loadRetentionRowForUpdate(r.Context(), tx)
-		if err != nil {
-			return err
-		}
 		if fmt.Sprintf("%d", current.Revision) != request.ExpectedRevision {
 			return &settingsConflictError{code: "retention_settings_changed", currentRevision: fmt.Sprintf("%d", current.Revision)}
 		}
@@ -77,7 +80,7 @@ func (s *retentionService) handlePutRetentionSettings(w http.ResponseWriter, r *
 		destructiveDatasets := []string{}
 		for _, dataset := range retentionDatasets {
 			before := policyFieldForRow(current, dataset)
-			after := policyFieldValue(request.Policies, dataset)
+			after := policyFieldValue(policies, dataset)
 			if isDestructiveTransition(before, after) {
 				destructiveDatasets = append(destructiveDatasets, dataset)
 			}
@@ -89,7 +92,7 @@ func (s *retentionService) handlePutRetentionSettings(w http.ResponseWriter, r *
 			if request.Confirmation == nil || strings.TrimSpace(request.Confirmation.Keyword) == "" {
 				return &settingsConflictError{code: "retention_preflight_required"}
 			}
-			if err := s.consumePreflight(r.Context(), tx, *request.PreflightToken, request.OperationID, current.Revision, canonicalPolicyBindingHash(request.OperationID, request.ExpectedRevision, request.Policies), destructiveDatasets); err != nil {
+			if err := s.consumePreflight(r.Context(), tx, *request.PreflightToken, request.OperationID, current.Revision, canonicalPolicyBindingHash(request.OperationID, request.ExpectedRevision, policies), destructiveDatasets); err != nil {
 				return err
 			}
 			if request.Confirmation.Keyword != "DELETE" {
@@ -102,7 +105,7 @@ func (s *retentionService) handlePutRetentionSettings(w http.ResponseWriter, r *
 
 		// Owner-drift lineage: terminalize changed-field heads and append
 		// post-commit successors (SPEC §14.1 item 12).
-		if err := s.advanceOwnerDriftLineage(r.Context(), tx, current, request.Policies, now); err != nil {
+		if err := s.advanceOwnerDriftLineage(r.Context(), tx, current, policies, now); err != nil {
 			return err
 		}
 
@@ -111,8 +114,8 @@ func (s *retentionService) handlePutRetentionSettings(w http.ResponseWriter, r *
 			request_logs_retention_days = $1, audit_logs_retention_days = $2,
 			statistics_retention_days = $3, loadbalance_events_retention_days = $4,
 			revision = $5, updated_at = $6 WHERE singleton_key = 'global'`,
-			request.Policies.RequestLogsRetentionDays, request.Policies.AuditLogsRetentionDays,
-			request.Policies.StatisticsRetentionDays, request.Policies.LoadbalanceEventsRetentionDays,
+			policies.RequestLogsRetentionDays, policies.AuditLogsRetentionDays,
+			policies.StatisticsRetentionDays, policies.LoadbalanceEventsRetentionDays,
 			newRevision, now); err != nil {
 			return err
 		}
@@ -122,7 +125,7 @@ func (s *retentionService) handlePutRetentionSettings(w http.ResponseWriter, r *
 		scheduledWork := []retentionScheduledWork{}
 		for _, dataset := range retentionDatasets {
 			before := policyFieldForRow(current, dataset)
-			after := policyFieldValue(request.Policies, dataset)
+			after := policyFieldValue(policies, dataset)
 			if intPtrsEqual(before, after) {
 				continue
 			}

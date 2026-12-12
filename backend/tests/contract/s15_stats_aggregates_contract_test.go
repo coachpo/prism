@@ -158,11 +158,37 @@ func TestManagementGlobalLogRetentionJobStatusContract(t *testing.T) {
 	profileID := modelLoadDefaultProfileID(t, harness)
 	jobID := createS15LogRetentionJob(t, harness, "request_logs", map[string]any{"delete_all": true}, "status")
 
-	payload := s15GET[map[string]any](t, harness, profileID, "/api/management/jobs/"+jobID+"?scope=global&type=log_retention", http.StatusOK)
+	path := "/api/management/jobs/" + jobID
+	const scope = "?scope=global&type=log_retention"
+	payload := s15GET[map[string]any](t, harness, profileID, path+scope, http.StatusOK)
 	job := asMap(t, payload["job"])
 	if job["id"] != jobID || job["type"] != "log_retention" || job["progress"] == nil || job["dataset"] != "request_logs" || job["mode"] != "delete_all" {
 		t.Fatalf("expected global log-retention job status contract, got %+v", payload)
 	}
+	for _, lane := range []string{"checkpoints", "partitions"} {
+		page := s15GET[map[string]any](t, harness, profileID, path+"/"+lane+scope, http.StatusOK)
+		for _, evidence := range []map[string]any{asMap(t, payload[lane]), page} {
+			if _, ok := evidence["items"].([]any); !ok {
+				t.Errorf("queued job %s must have an items array, got %T", lane, evidence["items"])
+			}
+		}
+	}
+	t.Run("profile reads cannot fall back to global jobs", func(t *testing.T) {
+		s15GET[map[string]any](t, harness, profileID, path, http.StatusNotFound)
+	})
+	t.Run("global cancellation requires scope and operation identity", func(t *testing.T) {
+		s15JSON[map[string]any](t, harness, profileID, http.MethodPost, path+"/cancel", map[string]any{}, http.StatusNotFound)
+		s15JSON[map[string]any](t, harness, profileID, http.MethodPost, path+"/cancel"+scope, map[string]any{}, http.StatusUnprocessableEntity)
+		if got := asMap(t, s15GET[map[string]any](t, harness, profileID, path+scope, http.StatusOK)["job"])["state"]; got != "queued" {
+			t.Fatalf("rejected cancellation changed job state: %v", got)
+		}
+		for _, replay := range []bool{false, true} {
+			result := s15JSON[map[string]any](t, harness, profileID, http.MethodPost, path+"/cancel"+scope, map[string]any{"operation_id": "cancel-once"}, http.StatusOK)
+			if result["replayed"] != replay || asMap(t, result["job"])["state"] != "cancelled" {
+				t.Fatalf("expected cancelled state with replayed=%t", replay)
+			}
+		}
+	})
 }
 
 func TestManagementDashboardHealthReportsSnapshotFreshness(t *testing.T) {
