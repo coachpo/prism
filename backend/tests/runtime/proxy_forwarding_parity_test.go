@@ -1,8 +1,10 @@
 package runtimetest
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -28,11 +30,14 @@ func TestProxyExecutionParity(t *testing.T) {
 	})
 
 	harness.upstream.clear()
+	// Schema property order steers OpenAI Structured Outputs, so the model
+	// rewrite must forward every other member verbatim.
+	responseFormat := `{"type":"json_schema","json_schema":{"name":"r","schema":{"type":"object","properties":{"reasoning":{"type":"string"},"answer":{"type":"string"}}}}}`
 	openAIResponse := harness.requestJSON(
 		t,
 		http.MethodPost,
 		"/v1/chat/completions?trace=1",
-		chatCompletionsBody(openAIRoute.PublicModelID, "proxy parity"),
+		json.RawMessage(`{"model":"`+openAIRoute.PublicModelID+`","messages":[{"role":"user","content":"proxy parity"}],"seed":9007199254740993,"response_format":`+responseFormat+`}`),
 		nil,
 	)
 	assertStatus(t, openAIResponse, http.StatusOK)
@@ -62,6 +67,11 @@ func TestProxyExecutionParity(t *testing.T) {
 	}
 	if requestModelID(t, requests[0].Body) != openAIRoute.TargetModelID {
 		t.Fatalf("expected OpenAI upstream model rewrite to %q, got %q", openAIRoute.TargetModelID, requestModelID(t, requests[0].Body))
+	}
+	for _, verbatim := range []string{`"response_format":` + responseFormat, `"seed":9007199254740993`} {
+		if !strings.Contains(string(requests[0].Body), verbatim) {
+			t.Fatalf("expected the upstream body to keep %s verbatim, got %s", verbatim, requests[0].Body)
+		}
 	}
 	if requests[0].Headers.Get("Authorization") != "Bearer "+openAIRoute.EndpointAPIKey {
 		t.Fatalf("expected OpenAI auth header, got %q", requests[0].Headers.Get("Authorization"))

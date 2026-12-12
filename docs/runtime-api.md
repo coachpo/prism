@@ -159,10 +159,10 @@ The gateway accumulates SSE chunks during streaming and extracts usage from oper
 | Canonical operation name | Usage events | Extraction |
 | --- | --- | --- |
 | `openai.chat_completions` | Final usage chunk before `[DONE]` | Same canonical disjoint fields as non-streaming usage |
-| `openai.responses` | `response.completed` event with a `usage` object when provided by upstream | Same canonical disjoint fields as non-streaming usage |
+| `openai.responses` | `response.completed`, `response.incomplete`, or `response.failed` terminal event with a `usage` object when provided by upstream; an incomplete stream keeps that provider-reported usage | Same canonical disjoint fields as non-streaming usage |
 | `openai.images.generations` | `image_generation.completed` event with a `usage` object | Same canonical disjoint fields as non-streaming image usage; `image_generation.partial_image` events carry no usage |
 | `openai.images.edits` | `image_edit.completed` event with a `usage` object | Same canonical disjoint fields as non-streaming image usage; `image_edit.partial_image` events carry no usage |
-| `anthropic.messages` | `message_start` usage plus cumulative `message_delta.usage.output_tokens` | Base input, cache-read input, cache-creation input, and final base output stay separate |
+| `anthropic.messages` | `message_start` usage plus cumulative `message_delta.usage`: output tokens always, and input, cache-read, and cache-creation counts only when they raise the values already seen | Base input, cache-read input, cache-creation input, and final base output stay separate |
 | `gemini.stream_generate_content` | Stream terminal or final chunk carrying `usageMetadata` | Same canonical disjoint fields as Gemini non-stream `usageMetadata` |
 
 Image operations are priced through the ordinary `PER_1M` token pipeline because GPT image models return a token `usage` object. The pricing template has no per-component slot for the text/image input split, so both kinds of input token are priced at the single `input_price`; an image template's `input_price` must therefore be authored as a weighted rate. Models that return no usage at all (the DALL-E family) record `MISSING_TOKEN_USAGE` and stay unpriced.

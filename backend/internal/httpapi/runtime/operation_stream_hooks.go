@@ -231,7 +231,9 @@ func hasOpenAIChatCompletionsTerminalFinishReason(choice map[string]any) bool {
 }
 
 func mergeOpenAIResponsesStreamUsage(rule runtimeUsageNormalizationRule, usage *responseUsage, event string, payload map[string]any) {
-	if !isOpenAIResponsesCompletedStreamEvent(event, payload) {
+	// response.incomplete (for example max_output_tokens) and response.failed
+	// carry the same final usage as response.completed, and the provider bills it.
+	if classifyOpenAIResponsesStreamTerminal(event, payload) == sseTerminalSignalNone {
 		return
 	}
 	if usagePayload, ok := runtimeUsagePayloadFromCarrier(payload, runtimeUsageCarrierRootUsage); ok {
@@ -240,14 +242,6 @@ func mergeOpenAIResponsesStreamUsage(rule runtimeUsageNormalizationRule, usage *
 	if usagePayload, ok := runtimeUsagePayloadFromCarrier(payload, runtimeUsageCarrierResponseUsage); ok {
 		usage.mergeRuntimeUsagePayload(rule, runtimeUsageCarrierResponseUsage, usagePayload)
 	}
-}
-
-func isOpenAIResponsesCompletedStreamEvent(event string, payload map[string]any) bool {
-	if event == "response.completed" {
-		return true
-	}
-	payloadType, _ := payload["type"].(string)
-	return payloadType == "response.completed"
 }
 
 func mergeAnthropicMessagesStreamUsage(_ runtimeUsageNormalizationRule, usage *responseUsage, event string, payload map[string]any) {

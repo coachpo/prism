@@ -30,12 +30,13 @@ func TestSSEStreamHooksByOperation(t *testing.T) {
 			wantUsage:    responseUsage{InputTokens: intPtr(3), OutputTokens: intPtr(5), TotalTokens: intPtr(13), CacheReadInputTokens: intPtr(2), ReasoningTokens: intPtr(3)},
 		},
 		{
-			name:         "openai responses incomplete owns provider incomplete terminal",
+			name:         "openai responses incomplete keeps the usage it reports",
 			requestPath:  "/v1/responses",
-			stream:       "event: response.incomplete\ndata: {\"type\":\"response.incomplete\"}\n\n",
+			stream:       "event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"},\"usage\":{\"input_tokens\":50,\"output_tokens\":64,\"total_tokens\":114,\"output_tokens_details\":{\"reasoning_tokens\":60}}}}\n\n",
 			wantProvider: "openai",
 			wantKind:     operationResponseKindTextGeneration,
 			wantOutcome:  runtimeStreamOutcomeProviderIncomplete,
+			wantUsage:    responseUsage{InputTokens: intPtr(50), OutputTokens: intPtr(4), TotalTokens: intPtr(114), ReasoningTokens: intPtr(60)},
 		},
 		{
 			name:         "openai responses failed owns provider incomplete terminal",
@@ -53,6 +54,15 @@ func TestSSEStreamHooksByOperation(t *testing.T) {
 			wantKind:     operationResponseKindTextGeneration,
 			wantOutcome:  runtimeStreamOutcomeCompleted,
 			wantUsage:    responseUsage{InputTokens: intPtr(11), OutputTokens: intPtr(7), TotalTokens: intPtr(18)},
+		},
+		{
+			name:         "anthropic message_delta raises cumulative input",
+			requestPath:  "/v1/messages",
+			stream:       "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":0}}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"input_tokens\":1200,\"cache_read_input_tokens\":300,\"output_tokens\":42}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+			wantProvider: "anthropic",
+			wantKind:     operationResponseKindTextGeneration,
+			wantOutcome:  runtimeStreamOutcomeCompleted,
+			wantUsage:    responseUsage{InputTokens: intPtr(1200), OutputTokens: intPtr(42), TotalTokens: intPtr(1542), CacheReadInputTokens: intPtr(300)},
 		},
 		{
 			name:         "gemini stream generate owns usage metadata terminal",

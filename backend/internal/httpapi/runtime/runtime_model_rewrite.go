@@ -42,6 +42,8 @@ package runtime
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/coachpo/prism/backend/internal/gateway/provider"
 )
 
 func extractModelFromBody(rawBody []byte) string {
@@ -60,13 +62,8 @@ func rewriteModelInBody(rawBody []byte, targetModelID string) []byte {
 	if len(rawBody) == 0 {
 		return rawBody
 	}
-	var payload map[string]any
-	if err := json.Unmarshal(rawBody, &payload); err != nil {
-		return rawBody
-	}
-	payload["model"] = targetModelID
-	rewritten, err := json.Marshal(payload)
-	if err != nil {
+	rewritten, ok := provider.ReplaceJSONModel(rawBody, targetModelID)
+	if !ok {
 		return rawBody
 	}
 	return rewritten

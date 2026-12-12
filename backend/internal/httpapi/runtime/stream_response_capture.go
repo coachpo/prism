@@ -92,8 +92,12 @@ func (capture *sseCompletedResponseCapture) runtimeResponseCapture(classificatio
 	usage := capture.usage.canonicalizedForRuntimeUsage(capture.streamHooks.UsageRule)
 	body := capture.completedResponse
 	if outcome != runtimeStreamOutcomeCompleted {
-		usage = responseUsage{}
 		body = nil
+		// Only a provider terminal event that ends the stream as incomplete
+		// reports final usage; every other unfinished stream has none to trust.
+		if outcome != runtimeStreamOutcomeProviderIncomplete {
+			usage = responseUsage{}
+		}
 	}
 	return runtimeResponseCapture{
 		Body:                     body,

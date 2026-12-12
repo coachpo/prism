@@ -78,25 +78,50 @@ func TestExtractTokenCountUsageIgnoresGenerationUsage(t *testing.T) {
 }
 
 func TestParseMessagesStreamUsesCumulativeDeltaUsage(t *testing.T) {
-	stream := "event: message_start\n" +
-		"data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":7,\"cache_read_input_tokens\":2,\"cache_creation_input_tokens\":3,\"output_tokens\":1}}}\n\n" +
-		"event: message_delta\n" +
-		"data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":5}}\n\n" +
-		"event: message_delta\n" +
-		"data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":13}}\n\n" +
-		"event: message_stop\n" +
-		"data: {\"type\":\"message_stop\"}\n\n"
-	usage, completed, terminal := ParseMessagesStream([]byte(stream))
-	want := provider.UsageEnvelope{
-		InputTokens:              intPtr(7),
-		OutputTokens:             intPtr(13),
-		TotalTokens:              intPtr(25),
-		CacheReadInputTokens:     intPtr(2),
-		CacheCreationInputTokens: intPtr(3),
-		NormalizationRule:        OperationMessages,
+	tests := []struct {
+		name   string
+		start  string
+		deltas []string
+		want   provider.UsageEnvelope
+	}{
+		{
+			name:   "output grows across deltas",
+			start:  `{"input_tokens":7,"cache_read_input_tokens":2,"cache_creation_input_tokens":3,"output_tokens":1}`,
+			deltas: []string{`{"output_tokens":5}`, `{"output_tokens":13}`},
+			want:   provider.UsageEnvelope{InputTokens: intPtr(7), OutputTokens: intPtr(13), TotalTokens: intPtr(25), CacheReadInputTokens: intPtr(2), CacheCreationInputTokens: intPtr(3)},
+		},
+		{
+			name:   "input and cache reported only in the delta",
+			start:  `{"input_tokens":0}`,
+			deltas: []string{`{"input_tokens":1200,"cache_read_input_tokens":300,"output_tokens":42}`},
+			want:   provider.UsageEnvelope{InputTokens: intPtr(1200), OutputTokens: intPtr(42), TotalTokens: intPtr(1542), CacheReadInputTokens: intPtr(300)},
+		},
+		{
+			name:   "server tool turn raises input after message_start",
+			start:  `{"input_tokens":2679,"output_tokens":3}`,
+			deltas: []string{`{"input_tokens":10682,"cache_read_input_tokens":0,"output_tokens":510}`},
+			want:   provider.UsageEnvelope{InputTokens: intPtr(10682), OutputTokens: intPtr(510), TotalTokens: intPtr(11192), CacheReadInputTokens: intPtr(0)},
+		},
+		{
+			name:   "a lower delta count never replaces message_start",
+			start:  `{"input_tokens":7,"cache_read_input_tokens":2}`,
+			deltas: []string{`{"input_tokens":0,"cache_read_input_tokens":0,"output_tokens":4}`},
+			want:   provider.UsageEnvelope{InputTokens: intPtr(7), OutputTokens: intPtr(4), TotalTokens: intPtr(13), CacheReadInputTokens: intPtr(2)},
+		},
 	}
-	if !completed || terminal != StreamTerminalCompleted || !reflect.DeepEqual(usage, want) {
-		t.Fatalf("unexpected stream result completed=%v terminal=%q usage=%+v", completed, terminal, usage)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			stream := "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":" + test.start + "}}\n\n"
+			for _, delta := range test.deltas {
+				stream += "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":" + delta + "}\n\n"
+			}
+			stream += "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+			usage, completed, terminal := ParseMessagesStream([]byte(stream))
+			test.want.NormalizationRule = OperationMessages
+			if !completed || terminal != StreamTerminalCompleted || !reflect.DeepEqual(usage, test.want) {
+				t.Fatalf("unexpected stream result completed=%v terminal=%q usage=%+v", completed, terminal, usage)
+			}
+		})
 	}
 }
 

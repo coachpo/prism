@@ -183,27 +183,46 @@ func TestRuntimeRequestLogPersistsStreamedResponsesUsage(t *testing.T) {
 }
 
 func TestRuntimeRequestLogPersistsProviderIncompleteStreamOutcome(t *testing.T) {
-	harness := newRuntimeHarness(t)
-	profileID := harness.activeProfileID(t)
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, "event: response.output_text.delta\n")
-		_, _ = io.WriteString(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n")
-		_, _ = io.WriteString(w, "event: response.incomplete\n")
-		_, _ = io.WriteString(w, "data: {\"type\":\"response.incomplete\",\"response\":{\"status\":\"incomplete\"}}\n\n")
-	}))
-	defer upstream.Close()
-	route := harness.seedProxyRoute(t, runtimeRouteSeed{ProfileID: profileID, APIFamily: "openai", PublicModelID: "stream-incomplete-public-" + randomSuffix(), TargetModelID: "stream-incomplete-target-" + randomSuffix(), EndpointBaseURL: upstream.URL, EndpointAPIKey: "runtime-stream-incomplete-key"})
-	pricingTemplateID := insertRuntimePricingTemplate(t, harness.conn, profileID, "runtime-stream-incomplete-pricing-"+randomSuffix(), loadRuntimeReportCurrencyCode(t, harness.conn, profileID), "2", "5", "0", "0", "0")
-	attachRuntimeConnectionPricingTemplate(t, harness, route.ConnectionID, pricingTemplateID)
+	for _, tc := range []struct {
+		name  string
+		usage string
+		want  runtimePersistedUsageRow
+	}{
+		{name: "without usage"},
+		{name: "with provider-reported usage", usage: `,"usage":{"input_tokens":4,"output_tokens":6,"total_tokens":10}`, want: runtimePersistedUsageRow{InputTokens: runtimeNullInt64(4), OutputTokens: runtimeNullInt64(6), TotalTokens: runtimeNullInt64(10)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			harness := newRuntimeHarness(t)
+			profileID := harness.activeProfileID(t)
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n")
+				_, _ = io.WriteString(w, "event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"status\":\"incomplete\""+tc.usage+"}}\n\n")
+			}))
+			defer upstream.Close()
+			route := harness.seedProxyRoute(t, runtimeRouteSeed{ProfileID: profileID, APIFamily: "openai", PublicModelID: "stream-incomplete-public-" + randomSuffix(), TargetModelID: "stream-incomplete-target-" + randomSuffix(), EndpointBaseURL: upstream.URL, EndpointAPIKey: "runtime-stream-incomplete-key"})
+			attachRuntimeConnectionPricingTemplate(t, harness, route.ConnectionID, insertRuntimePricingTemplate(t, harness.conn, profileID, "runtime-stream-incomplete-pricing-"+randomSuffix(), loadRuntimeReportCurrencyCode(t, harness.conn, profileID), "2", "5", "0", "0", "0"))
 
-	response := harness.requestJSON(t, http.MethodPost, "/v1/responses", map[string]any{"model": route.PublicModelID, "input": "provider incomplete stream", "stream": true}, nil)
-	assertStatus(t, response, http.StatusOK)
-	waitForRuntimeTelemetryCounts(t, harness.conn, profileID, runtimeTelemetryCounts{RequestLogs: 1, UsageEvents: 1, OutboxRows: 0}, 5*time.Second)
+			response := harness.requestJSON(t, http.MethodPost, "/v1/responses", map[string]any{"model": route.PublicModelID, "input": "provider incomplete stream", "stream": true}, nil)
+			assertStatus(t, response, http.StatusOK)
+			waitForRuntimeTelemetryCounts(t, harness.conn, profileID, runtimeTelemetryCounts{RequestLogs: 1, UsageEvents: 1, OutboxRows: 0}, 5*time.Second)
 
-	row := loadLatestRuntimeRequestLogStreamTelemetryRow(t, harness.conn, profileID)
-	if row.StreamOutcome != "provider_incomplete" || row.StreamErrorKind.Valid || row.StreamErrorDetail.Valid || !row.CompletionDurationMS.Valid || !row.UnpricedReason.Valid || row.UnpricedReason.String != "STREAM_USAGE_UNAVAILABLE" {
-		t.Fatalf("expected provider-incomplete stream telemetry with terminal duration and unavailable usage reason, got %+v", row)
+			row := loadLatestRuntimeRequestLogStreamTelemetryRow(t, harness.conn, profileID)
+			if row.StreamOutcome != "provider_incomplete" || row.StreamErrorKind.Valid || row.StreamErrorDetail.Valid || !row.CompletionDurationMS.Valid {
+				t.Fatalf("expected provider-incomplete stream telemetry with terminal duration, got %+v", row)
+			}
+			if tc.usage == "" {
+				if !row.UnpricedReason.Valid || row.UnpricedReason.String != "STREAM_USAGE_UNAVAILABLE" {
+					t.Fatalf("expected an incomplete stream without usage to stay unpriced, got %+v", row)
+				}
+				return
+			}
+			// The terminal event reports what the provider billed, so the incomplete stream is priced from it.
+			assertLatestRuntimeUsageRows(t, harness.conn, profileID, true, tc.want)
+			if !row.PricingStatus.Valid || row.PricingStatus.String != "priced" || row.UnpricedReason.Valid || !row.TotalCostUserCurrencyMicros.Valid || row.TotalCostUserCurrencyMicros.Int64 != 38 {
+				t.Fatalf("expected the incomplete stream to be priced from its terminal usage, got %+v", row)
+			}
+		})
 	}
 }
 
@@ -301,55 +320,36 @@ func TestRuntimeRequestLogMissingTerminalUsageDiscard(t *testing.T) {
 }
 
 func TestRuntimeAnthropicStreamRequestLogPersistsSplitUsage(t *testing.T) {
-	harness := newRuntimeHarness(t)
-	profileID := harness.activeProfileID(t)
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, "event: message_start\n")
-		_, _ = io.WriteString(w, "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"claude-sonnet-4-6\",\"usage\":{\"input_tokens\":7,\"cache_read_input_tokens\":2,\"cache_creation_input_tokens\":3,\"output_tokens\":1}}}\n\n")
-		_, _ = io.WriteString(w, "event: message_delta\n")
-		_, _ = io.WriteString(w, "data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":5}}\n\n")
-		_, _ = io.WriteString(w, "event: message_delta\n")
-		_, _ = io.WriteString(w, "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":13}}\n\n")
-		_, _ = io.WriteString(w, "event: message_stop\n")
-		_, _ = io.WriteString(w, "data: {\"type\":\"message_stop\"}\n\n")
-	}))
-	defer upstream.Close()
+	for _, tc := range []struct {
+		name       string
+		finalDelta string
+		want       runtimePersistedUsageRow
+	}{
+		{name: "output-only deltas keep message_start input", finalDelta: `{"output_tokens":13}`, want: runtimePersistedUsageRow{InputTokens: runtimeNullInt64(7), OutputTokens: runtimeNullInt64(13), TotalTokens: runtimeNullInt64(25), CacheReadInputTokens: runtimeNullInt64(2), CacheCreationInputTokens: runtimeNullInt64(3)}},
+		{name: "cumulative delta raises input and cache reads", finalDelta: `{"input_tokens":9,"cache_read_input_tokens":4,"output_tokens":13}`, want: runtimePersistedUsageRow{InputTokens: runtimeNullInt64(9), OutputTokens: runtimeNullInt64(13), TotalTokens: runtimeNullInt64(29), CacheReadInputTokens: runtimeNullInt64(4), CacheCreationInputTokens: runtimeNullInt64(3)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			harness := newRuntimeHarness(t)
+			profileID := harness.activeProfileID(t)
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"claude-sonnet-4-6\",\"usage\":{\"input_tokens\":7,\"cache_read_input_tokens\":2,\"cache_creation_input_tokens\":3,\"output_tokens\":1}}}\n\n")
+				_, _ = io.WriteString(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":5}}\n\n")
+				_, _ = io.WriteString(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":"+tc.finalDelta+"}\n\n")
+				_, _ = io.WriteString(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+			}))
+			defer upstream.Close()
+			route := harness.seedProxyRoute(t, runtimeRouteSeed{ProfileID: profileID, APIFamily: "anthropic", PublicModelID: "stream-anthropic-public-" + randomSuffix(), TargetModelID: "stream-anthropic-target-" + randomSuffix(), EndpointBaseURL: upstream.URL, EndpointAPIKey: "runtime-anthropic-stream-key"})
 
-	route := harness.seedProxyRoute(t, runtimeRouteSeed{
-		ProfileID:       profileID,
-		APIFamily:       "anthropic",
-		PublicModelID:   "stream-anthropic-public-" + randomSuffix(),
-		TargetModelID:   "stream-anthropic-target-" + randomSuffix(),
-		EndpointBaseURL: upstream.URL,
-		EndpointAPIKey:  "runtime-anthropic-stream-key",
-	})
+			response := harness.requestJSON(t, http.MethodPost, "/v1/messages", map[string]any{"model": route.PublicModelID, "max_tokens": 16, "stream": true, "messages": []map[string]any{{"role": "user", "content": "你好"}}}, nil)
+			assertStatus(t, response, http.StatusOK)
+			waitForRuntimeTelemetryCounts(t, harness.conn, profileID, runtimeTelemetryCounts{RequestLogs: 1, UsageEvents: 1, OutboxRows: 0}, 5*time.Second)
 
-	response := harness.requestJSON(
-		t,
-		http.MethodPost,
-		"/v1/messages",
-		map[string]any{
-			"model":      route.PublicModelID,
-			"max_tokens": 16,
-			"stream":     true,
-			"messages":   []map[string]any{{"role": "user", "content": "你好"}},
-		},
-		nil,
-	)
-	assertStatus(t, response, http.StatusOK)
-	waitForRuntimeTelemetryCounts(t, harness.conn, profileID, runtimeTelemetryCounts{RequestLogs: 1, UsageEvents: 1, OutboxRows: 0}, 5*time.Second)
-
-	assertRuntimeResponseIngressLookup(t, harness, profileID, response, 1)
-
-	assertLatestRuntimeUsageRows(t, harness.conn, profileID, true, runtimePersistedUsageRow{
-		InputTokens:              runtimeNullInt64(7),
-		OutputTokens:             runtimeNullInt64(13),
-		TotalTokens:              runtimeNullInt64(25),
-		CacheReadInputTokens:     runtimeNullInt64(2),
-		CacheCreationInputTokens: runtimeNullInt64(3),
-	})
-	assertLatestRuntimeWinningRequestLogTiming(t, harness.conn, profileID, false)
+			assertRuntimeResponseIngressLookup(t, harness, profileID, response, 1)
+			assertLatestRuntimeUsageRows(t, harness.conn, profileID, true, tc.want)
+			assertLatestRuntimeWinningRequestLogTiming(t, harness.conn, profileID, false)
+		})
+	}
 }
 
 func TestRuntimeRequestLogPersistsStreamedGeminiUsage(t *testing.T) {

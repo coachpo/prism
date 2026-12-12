@@ -80,13 +80,8 @@ func rewriteJSONModel(rawBody []byte, targetModelID string) []byte {
 	if len(rawBody) == 0 || strings.TrimSpace(targetModelID) == "" {
 		return append([]byte(nil), rawBody...)
 	}
-	var payload map[string]any
-	if err := json.Unmarshal(rawBody, &payload); err != nil {
-		return append([]byte(nil), rawBody...)
-	}
-	payload["model"] = targetModelID
-	rewritten, err := json.Marshal(payload)
-	if err != nil {
+	rewritten, ok := provider.ReplaceJSONModel(rawBody, targetModelID)
+	if !ok {
 		return append([]byte(nil), rawBody...)
 	}
 	return rewritten
@@ -125,14 +120,14 @@ func ensureChatCompletionsStreamUsage(body []byte) []byte {
 			return body
 		}
 		options["include_usage"] = json.RawMessage(`true`)
-		merged, err := json.Marshal(options)
-		if err != nil {
+		merged, ok := provider.EncodeJSON(options)
+		if !ok {
 			return body
 		}
 		payload["stream_options"] = merged
 	}
-	injected, err := json.Marshal(payload)
-	if err != nil {
+	injected, ok := provider.EncodeJSON(payload)
+	if !ok {
 		return body
 	}
 	return injected

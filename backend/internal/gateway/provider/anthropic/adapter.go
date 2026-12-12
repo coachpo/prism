@@ -234,16 +234,30 @@ func MergeMessagesStreamUsage(current provider.UsageEnvelope, event string, payl
 		if !ok {
 			return current
 		}
-		deltaUsage := provider.UsageEnvelope{}
-		if outputTokens := intPointerFromAny(usagePayload["output_tokens"]); outputTokens != nil {
-			deltaUsage.OutputTokens = outputTokens
-		}
-		if totalTokens := intPointerFromAny(usagePayload["total_tokens"]); totalTokens != nil {
-			deltaUsage.TotalTokens = totalTokens
+		// message_delta counts are cumulative. Some Anthropic-compatible
+		// upstreams report input and cache counts only here, and server-tool
+		// turns raise them after message_start, so a larger value wins; a
+		// smaller one (some upstreams send 0) never lowers what message_start
+		// reported.
+		deltaUsage := provider.UsageEnvelope{
+			InputTokens:              laterCumulativeCount(current.InputTokens, intPointerFromAny(usagePayload["input_tokens"])),
+			OutputTokens:             intPointerFromAny(usagePayload["output_tokens"]),
+			TotalTokens:              intPointerFromAny(usagePayload["total_tokens"]),
+			CacheReadInputTokens:     laterCumulativeCount(current.CacheReadInputTokens, intPointerFromAny(usagePayload["cache_read_input_tokens"])),
+			CacheCreationInputTokens: laterCumulativeCount(current.CacheCreationInputTokens, intPointerFromAny(usagePayload["cache_creation_input_tokens"])),
 		}
 		return mergeUsage(current, deltaUsage)
 	}
 	return current
+}
+
+// laterCumulativeCount returns reported only when it raises current; nil keeps
+// the value already merged.
+func laterCumulativeCount(current *int, reported *int) *int {
+	if reported == nil || (current != nil && *reported <= *current) {
+		return nil
+	}
+	return reported
 }
 
 func IsMessagesStreamTerminal(event string, payload map[string]any) bool {
@@ -267,7 +281,7 @@ func mergeUsage(current provider.UsageEnvelope, parsed provider.UsageEnvelope) p
 	}
 	if parsed.TotalTokens != nil {
 		current.TotalTokens = parsed.TotalTokens
-	} else if parsed.OutputTokens != nil {
+	} else if usageHasComponents(parsed) {
 		current.TotalTokens = nil
 	}
 	if parsed.CacheReadInputTokens != nil {
@@ -382,13 +396,8 @@ func rewriteJSONModel(rawBody []byte, targetModelID string) []byte {
 	if len(rawBody) == 0 || strings.TrimSpace(targetModelID) == "" {
 		return append([]byte(nil), rawBody...)
 	}
-	payload := map[string]any{}
-	if err := json.Unmarshal(rawBody, &payload); err != nil {
-		return append([]byte(nil), rawBody...)
-	}
-	payload["model"] = targetModelID
-	rewritten, err := json.Marshal(payload)
-	if err != nil {
+	rewritten, ok := provider.ReplaceJSONModel(rawBody, targetModelID)
+	if !ok {
 		return append([]byte(nil), rawBody...)
 	}
 	return rewritten
