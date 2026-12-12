@@ -22,7 +22,6 @@ function point(overrides: Partial<SeriesPoint> = {}): SeriesPoint {
     p50_ttft_ms: null,
     p95_ttft_ms: null,
     total_tokens: null,
-    known_cost_micros: null,
     output_rate_sample_count: 0,
     avg_output_rate_tps: null,
     cache_basis_request_count: 0,

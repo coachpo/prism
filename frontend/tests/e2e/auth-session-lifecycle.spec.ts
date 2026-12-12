@@ -3,10 +3,6 @@ import {
   createDashboardRecentActivityResponse,
   createEmptyDashboardSnapshot,
 } from "./dashboard-aggregate-fixtures";
-import {
-  createEmptyIngressSpendingReport,
-  expectIngressSpendingRequest,
-} from "./spending-report-fixtures";
 
 const timestamp = "2026-04-28T12:00:00Z";
 const clientReadyTimeoutMs = 45_000;
@@ -308,12 +304,6 @@ if (pathname === "/api/stats/usage-errors") {
         total_tokens: 0,
         items: [],
       });
-      return;
-    }
-
-    if (pathname === "/api/stats/spending") {
-      expectIngressSpendingRequest(request);
-      await fulfillJson(route, createEmptyIngressSpendingReport());
       return;
     }
 

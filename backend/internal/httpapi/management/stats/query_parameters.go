@@ -109,10 +109,6 @@ func validateAggregateEndpointQueryKeys(endpoint string, scope string, keys []st
 	switch endpoint {
 	case "summary":
 		allowed["group_by"] = struct{}{}
-	case "spending":
-		for _, key := range []string{"group_by", "limit", "offset", "top_n"} {
-			allowed[key] = struct{}{}
-		}
 	case "throughput":
 	default:
 		return &statsdomain.HTTPError{StatusCode: http.StatusInternalServerError, Code: "endpoint_contract_invalid", Detail: "unknown aggregate endpoint contract"}
@@ -125,11 +121,9 @@ func validateAggregateEndpointQueryKeys(endpoint string, scope string, keys []st
 		allowed["endpoint_id"] = struct{}{}
 		allowed["terminal_target_id"] = struct{}{}
 	case statsdomain.ScopeRouteAttempt:
-		if endpoint != "spending" {
-			allowed["attempt_target_model_id"] = struct{}{}
-			allowed["endpoint_id"] = struct{}{}
-			allowed["terminal_target_id"] = struct{}{}
-		}
+		allowed["attempt_target_model_id"] = struct{}{}
+		allowed["endpoint_id"] = struct{}{}
+		allowed["terminal_target_id"] = struct{}{}
 		if endpoint == "summary" {
 			allowed["attempt_trigger"] = struct{}{}
 			allowed["attempt_result"] = struct{}{}

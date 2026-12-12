@@ -65,9 +65,6 @@ func (s *Service) handleModelMetrics(w http.ResponseWriter, r *http.Request) {
 		if body.SummaryWindowHours <= 0 {
 			body.SummaryWindowHours = 24
 		}
-		if strings.TrimSpace(body.SpendingPreset) == "" {
-			body.SpendingPreset = "last_30_days"
-		}
 		return statsdomain.GetModelMetrics(r.Context(), tx, statsdomain.ModelMetricsParams{ProfileID: profile.ID, ModelIDs: body.ModelIDs, SummaryWindowHours: body.SummaryWindowHours, SpendingPreset: body.SpendingPreset, ReferenceNow: s.nowUTC()})
 	})
 	if err != nil {
@@ -163,66 +160,6 @@ func (s *Service) handleThroughput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response, err := statsdomain.GetThroughput(r.Context(), s.pool, params)
-	if err != nil {
-		writeDomainError(w, r, s.corsSnapshot(), err)
-		return
-	}
-	responseutil.WriteJSON(w, http.StatusOK, response)
-}
-
-func (s *Service) handleSpending(w http.ResponseWriter, r *http.Request) {
-	scope, err := statsdomain.NormalizeScope(r.URL.Query().Get("scope"))
-	if err != nil {
-		writeDomainError(w, r, s.corsSnapshot(), err)
-		return
-	}
-	keys := make([]string, 0, len(r.URL.Query()))
-	for key := range r.URL.Query() {
-		keys = append(keys, key)
-	}
-	if err := statsdomain.ValidateScopeQueryKeys(scope, keys); err != nil {
-		writeDomainError(w, r, s.corsSnapshot(), err)
-		return
-	}
-	if err := validateAggregateEndpointQueryKeys("spending", scope, keys); err != nil {
-		writeDomainError(w, r, s.corsSnapshot(), err)
-		return
-	}
-	response, err := pgxutil.InTxValue(r.Context(), s.pool, "stats", func(tx pgx.Tx) (statsdomain.SpendingReportResponse, error) {
-		profile, err := profiledomain.ResolveEffectiveProfile(r.Context(), tx, r.Header.Get(profiledomain.ProfileIDHeader))
-		if err != nil {
-			return statsdomain.SpendingReportResponse{}, err
-		}
-		fromTime, err := parseOptionalTime(r, "from_time")
-		if err != nil {
-			return statsdomain.SpendingReportResponse{}, err
-		}
-		toTime, err := parseOptionalTime(r, "to_time")
-		if err != nil {
-			return statsdomain.SpendingReportResponse{}, err
-		}
-		endpointID, err := parseOptionalPositiveStatsID(r, "endpoint_id")
-		if err != nil {
-			return statsdomain.SpendingReportResponse{}, err
-		}
-		connectionID, err := parseOptionalPositiveStatsID(r, "terminal_target_id")
-		if err != nil {
-			return statsdomain.SpendingReportResponse{}, err
-		}
-		limit, err := parsePositiveIntWithDefault(r, "limit", 50)
-		if err != nil {
-			return statsdomain.SpendingReportResponse{}, err
-		}
-		offset, err := parseNonNegativeIntWithDefault(r, "offset", 0)
-		if err != nil {
-			return statsdomain.SpendingReportResponse{}, err
-		}
-		topN, err := parsePositiveIntWithDefault(r, "top_n", 5)
-		if err != nil {
-			return statsdomain.SpendingReportResponse{}, err
-		}
-		return statsdomain.GetSpending(r.Context(), tx, statsdomain.SpendingParams{ProfileID: profile.ID, Preset: queryStringOrDefault(r, "preset", "24h"), FromTime: fromTime, ToTime: toTime, APIFamily: normalizedQueryString(r, "api_family"), IngressModelID: normalizedQueryString(r, "ingress_model_id"), FinalTargetModelID: normalizedQueryString(r, "final_target_model_id"), EndpointID: endpointID, ConnectionID: connectionID, GroupBy: queryStringOrDefault(r, "group_by", "none"), Limit: limit, Offset: offset, TopN: topN, ReferenceNow: s.nowUTC(), Scope: scope})
-	})
 	if err != nil {
 		writeDomainError(w, r, s.corsSnapshot(), err)
 		return

@@ -3,13 +3,14 @@ package contracttest
 import (
 	"context"
 	"net/http"
+	"reflect"
 	"testing"
 	"time"
 )
 
 // TestModelMetricsSeparatesIngressFinalExecutionAndRouteAttempt is the
-// A -> B(503) -> C(200) acceptance fixture. One served-final cost is projected
-// independently by ingress and final_execution; route_attempt never claims it.
+// A -> B(503) -> C(200) acceptance fixture. Only the entry and the winning
+// target have a cost sample.
 func TestModelMetricsSeparatesIngressFinalExecutionAndRouteAttempt(t *testing.T) {
 	harness := newS15ContractHarness(t)
 	profileID := modelLoadDefaultProfileID(t, harness)
@@ -36,8 +37,7 @@ func TestModelMetricsSeparatesIngressFinalExecutionAndRouteAttempt(t *testing.T)
 			t.Fatalf("update request attempt %d: %v", update.id, err)
 		}
 	}
-	cost := int64(2500)
-	insertUsageEvent(t, harness, usageEventSeed{ID: 9801, ProfileID: profileID, IngressRequestID: "scope-chain", ModelID: "A", APIFamily: "openai", StatusCode: http.StatusOK, SuccessFlag: true, EndpointID: &endpointC, ConnectionID: &connectionC, InputTokens: intPtr(10), OutputTokens: intPtr(20), TotalTokens: intPtr(30), TotalCostUserCurrencyMicros: &cost, BillableFlag: boolPtr(true), PricedFlag: boolPtr(true), AttemptCount: 2, RequestPath: "/v1/chat/completions", CreatedAt: createdAt.Add(time.Second), ResponseTimeMS: intPtr(200)})
+	insertUsageEvent(t, harness, usageEventSeed{ID: 9801, ProfileID: profileID, IngressRequestID: "scope-chain", ModelID: "A", APIFamily: "openai", StatusCode: http.StatusOK, SuccessFlag: true, EndpointID: &endpointC, ConnectionID: &connectionC, InputTokens: intPtr(10), OutputTokens: intPtr(20), TotalTokens: intPtr(30), TotalCostUserCurrencyMicros: int64Ptr(2500), BillableFlag: boolPtr(true), PricedFlag: boolPtr(true), AttemptCount: 2, RequestPath: "/v1/chat/completions", CreatedAt: createdAt.Add(time.Second), ResponseTimeMS: intPtr(200)})
 	if _, err := harness.conn.Exec(context.Background(), `UPDATE usage_request_events SET resolved_target_model_id='C', final_attempt_number=2, stream_outcome='not_streaming' WHERE profile_id=$1 AND id=9801`, profileID); err != nil {
 		t.Fatalf("update finalized usage event: %v", err)
 	}
@@ -52,21 +52,28 @@ func TestModelMetricsSeparatesIngressFinalExecutionAndRouteAttempt(t *testing.T)
 		item := asMap(t, raw)
 		byID[item["model_id"].(string)] = item
 	}
-	if ingress := asMap(t, byID["A"]["ingress"]); jsonInt(t, ingress["request_count"]) != 1 || jsonInt(t, ingress["known_cost_micros"]) != int(cost) {
+	if ingress := asMap(t, byID["A"]["ingress"]); jsonInt(t, ingress["request_count"]) != 1 || jsonInt(t, asMap(t, ingress["samples"])["cost_sample_count"]) != 1 {
 		t.Fatalf("A ingress = %#v", ingress)
 	}
-	if final := asMap(t, byID["C"]["final_execution"]); jsonInt(t, final["request_count"]) != 1 || jsonInt(t, final["p95_latency_ms"]) != 120 || jsonInt(t, final["known_cost_micros"]) != int(cost) {
+	if final := asMap(t, byID["C"]["final_execution"]); jsonInt(t, final["request_count"]) != 1 || jsonInt(t, final["p95_latency_ms"]) != 120 || jsonInt(t, asMap(t, final["samples"])["cost_sample_count"]) != 1 {
 		t.Fatalf("C final_execution = %#v", final)
 	}
-	if attempt := asMap(t, byID["B"]["route_attempt"]); jsonInt(t, attempt["request_count"]) != 1 || attempt["known_cost_micros"] != nil {
+	if attempt := asMap(t, byID["B"]["route_attempt"]); jsonInt(t, attempt["request_count"]) != 1 || jsonInt(t, asMap(t, attempt["samples"])["cost_sample_count"]) != 0 {
 		t.Fatalf("B route_attempt = %#v", attempt)
 	}
-	if attempt := asMap(t, byID["C"]["route_attempt"]); jsonInt(t, attempt["request_count"]) != 1 || jsonInt(t, attempt["p95_latency_ms"]) != 120 || attempt["known_cost_micros"] != nil {
+	if attempt := asMap(t, byID["C"]["route_attempt"]); jsonInt(t, attempt["request_count"]) != 1 || jsonInt(t, attempt["p95_latency_ms"]) != 120 || jsonInt(t, asMap(t, attempt["samples"])["cost_sample_count"]) != 0 {
 		t.Fatalf("C route_attempt = %#v", attempt)
 	}
 	coverage := asMap(t, payload["coverage"])
 	if coverage["quality"] == nil || coverage["spending"] == nil {
 		t.Fatalf("coverage = %#v", coverage)
+	}
+	winnerOnly := s15JSON[map[string]any](t, harness, profileID, http.MethodPost, "/api/stats/models/metrics", map[string]any{"model_ids": []string{"C"}}, http.StatusOK)
+	winner := asMap(t, winnerOnly["items"].([]any)[0])
+	for _, scope := range []string{"ingress", "final_execution", "route_attempt"} {
+		if !reflect.DeepEqual(winner[scope], byID["C"][scope]) {
+			t.Fatalf("requesting C without A changed %s: %#v", scope, winner[scope])
+		}
 	}
 }
 

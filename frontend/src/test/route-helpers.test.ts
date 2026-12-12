@@ -74,6 +74,7 @@ describe("rewrite route helpers", () => {
     expect(observeSearchSchema.parse({ metric: "output_rate" }).metric).toBe("output_rate")
     expect(observeSearchSchema.parse({ metric: "cache_read_share" }).metric).toBe("cache_read_share")
     expect(observeSearchSchema.parse({ metric: "unknown" }).metric).toBe("requests")
+    expect(observeSearchSchema.parse({ metric: "cost" }).metric).toBe("requests")
     expect(observeSearchSchema.parse({ scope: "final_execution", group_by: "final_target_model" })).toMatchObject({
       scope: "final_execution",
       group_by: "final_target_model",

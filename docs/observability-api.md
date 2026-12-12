@@ -60,10 +60,6 @@ Stats APIs are pinned to Default profile id `1`; `X-Profile-Id` is accepted for 
 
 [Read the Global Log Retention Data Model contract](observability-api/retention-model.md).
 
-### Get Spending Reports
-
-[Read the Get Spending Reports contract](observability-api/spending.md).
-
 ## Audit API
 
 Audit APIs are pinned to Default profile id `1`; `X-Profile-Id` is accepted for compatibility and ignored.

@@ -5,5 +5,5 @@
 - Model contracts require `direct_request_enabled`, `incoming_model_target_count`, and `configuration_warnings`. Routing summaries remain authoritative full-graph projections; family-discriminated create shapes omit OpenAI-only fields for other families.
 - `request-logs.ts` preserves retained attempt `upstream_model_id` separately from winner `final_upstream_model_id`; historical NULL remains unknown. Request-log IDs are decimal strings even where counts/micros are JSON numbers.
 - Request-log entry, attempt, and final model fields remain distinct. Pricing selection state and card role are independent nullable evidence; peak schedule evidence is independently nullable.
-- `model-stats.ts` retains all three scoped blocks and nullable trusted cost/coverage. `currency-migration.ts` retains complete role-keyed cards and explicit template kinds, rather than a projected base/offpeak scalar.
+- `model-stats.ts` retains all three model metric blocks, sample counts, and their separate coverage windows. `currency-migration.ts` retains complete role-keyed cards and explicit template kinds, rather than a projected base/offpeak scalar.
 

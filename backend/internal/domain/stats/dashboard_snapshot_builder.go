@@ -516,7 +516,7 @@ type DashboardAggregateSnapshot struct {
 	SourceWatermark           DashboardSnapshotSourceWatermark
 	StatsSummary24H           StatsSummaryResponse
 	APIFamilySummary24H       StatsSummaryResponse
-	SpendingSummary30D        SpendingReportResponse
+	PricingCounts30D          UsagePricingCounts
 	Throughput24H             ThroughputStatsResponse
 	UsageSnapshotPreset1      UsageSnapshotResponse
 	StreamRequestCount24H     int
@@ -535,7 +535,6 @@ type DashboardSnapshot struct {
 	Health               DashboardSnapshotHealth          `json:"health"`
 	MetricSnapshot       DashboardMetricSnapshot          `json:"metric_snapshot"`
 	APIFamilyRows        []StatGroup                      `json:"api_family_rows"`
-	TopSpendingModels    []SpendingTopModel               `json:"top_spending_models"`
 	RoutingHealthMap     DashboardRoutingHealthMap        `json:"routing_health_map"`
 	Caliber              ScopeCaliber                     `json:"caliber"`
 	DatasetCoverage      DatasetCoverage                  `json:"dataset_coverage"`
@@ -558,7 +557,6 @@ type DashboardMetricSnapshot struct {
 	PricedRequestCount     int      `json:"priced_request_count"`
 	StreamShare            float64  `json:"stream_share"`
 	SuccessRate            *float64 `json:"success_rate"`
-	TotalCost              int64    `json:"total_cost"`
 	TotalModels            int      `json:"total_models"`
 	TotalRequests          int      `json:"total_requests"`
 	UnpricedRequestCount   int      `json:"unpriced_request_count"`
@@ -629,7 +627,6 @@ func NewDashboardSnapshot(aggregate DashboardAggregateSnapshot, referenceNow tim
 		generatedAt = referenceNow.UTC()
 	}
 	apiFamilyRows := append([]StatGroup{}, aggregate.APIFamilySummary24H.Groups...)
-	topSpendingModels := append([]SpendingTopModel{}, aggregate.SpendingSummary30D.TopSpendingModels...)
 	return DashboardSnapshot{
 		GeneratedAt:          generatedAt,
 		SnapshotRevision:     aggregate.SnapshotRevision,
@@ -639,7 +636,6 @@ func NewDashboardSnapshot(aggregate DashboardAggregateSnapshot, referenceNow tim
 		Health:               NewDashboardSnapshotHealth(generatedAt, referenceNow),
 		MetricSnapshot:       newDashboardMetricSnapshot(aggregate),
 		APIFamilyRows:        apiFamilyRows,
-		TopSpendingModels:    topSpendingModels,
 		RoutingHealthMap:     cloneDashboardRoutingHealthMap(aggregate.RoutingHealthMap),
 		Caliber:              CaliberForScope(ScopeIngress),
 		DatasetCoverage:      aggregate.StatsSummary24H.Coverage,
@@ -657,12 +653,11 @@ func newDashboardMetricSnapshot(aggregate DashboardAggregateSnapshot) DashboardM
 		ActiveModels:           aggregate.ActiveModelCount,
 		AverageRPM:             aggregate.Throughput24H.AverageRPM,
 		AverageRPMRequestTotal: aggregate.Throughput24H.TotalRequests,
-		PricedRequestCount:     aggregate.SpendingSummary30D.Summary.PricedRequestCount,
+		PricedRequestCount:     aggregate.PricingCounts30D.PricedRequestCount,
 		StreamShare:            streamShare,
-		TotalCost:              aggregate.SpendingSummary30D.Summary.TotalCostMicros,
 		TotalModels:            aggregate.TotalModelCount,
 		TotalRequests:          aggregate.StatsSummary24H.TotalRequests,
-		UnpricedRequestCount:   aggregate.SpendingSummary30D.Summary.UnpricedRequestCount,
+		UnpricedRequestCount:   aggregate.PricingCounts30D.UnpricedRequestCount,
 	}
 	if total := aggregate.StatsSummary24H.TotalRequests; total > 0 {
 		// Error rate comes straight from the counts instead of 100 minus
@@ -691,7 +686,7 @@ func BuildDashboardAggregateSnapshot(ctx context.Context, exec queryExecutor, pr
 	if err != nil {
 		return DashboardAggregateSnapshot{}, err
 	}
-	spendingSummary, err := GetSpending(ctx, exec, SpendingParams{ProfileID: profileID, Preset: "last_30_days", ToTime: &generatedAt, GroupBy: GroupNone, Limit: 50, Offset: 0, TopN: 5, ReferenceNow: generatedAt, Scope: ScopeFinal})
+	pricingCounts, err := loadDashboardPricingCounts(ctx, exec, profileID, generatedAt)
 	if err != nil {
 		return DashboardAggregateSnapshot{}, err
 	}
@@ -722,7 +717,7 @@ func BuildDashboardAggregateSnapshot(ctx context.Context, exec queryExecutor, pr
 		SourceWatermark:           sourceWatermark,
 		StatsSummary24H:           statsSummary,
 		APIFamilySummary24H:       apiFamilySummary,
-		SpendingSummary30D:        spendingSummary,
+		PricingCounts30D:          pricingCounts,
 		Throughput24H:             throughput,
 		UsageSnapshotPreset1:      usageSnapshot,
 		StreamRequestCount24H:     streamRequestCount,
@@ -731,6 +726,23 @@ func BuildDashboardAggregateSnapshot(ctx context.Context, exec queryExecutor, pr
 		TotalModelCount:           len(models),
 		ActiveModelCount:          countDashboardActiveModels(models),
 	}, nil
+}
+
+func loadDashboardPricingCounts(ctx context.Context, exec queryExecutor, profileID int, generatedAt time.Time) (UsagePricingCounts, error) {
+	bounds, _, err := ResolveDatasetCoverage(ctx, exec, "usage_request_events", "30d", nil, &generatedAt, generatedAt)
+	if err != nil {
+		return UsagePricingCounts{}, err
+	}
+	var counts UsagePricingCounts
+	err = exec.QueryRow(ctx, `SELECT
+		COUNT(*) FILTER (WHERE pricing_status = 'priced'),
+		COUNT(*) FILTER (WHERE pricing_status IS DISTINCT FROM 'priced')
+		FROM usage_request_events
+		WHERE `+usageWindowPredicate+` AND success_flag`, profileID, bounds.UsageFrom, bounds.UsageTo).Scan(&counts.PricedRequestCount, &counts.UnpricedRequestCount)
+	if err != nil {
+		return UsagePricingCounts{}, fmt.Errorf("query dashboard pricing counts for profile %d: %w", profileID, err)
+	}
+	return counts, nil
 }
 
 func loadDashboardStreamRequestCounts(ctx context.Context, exec queryExecutor, profileID int, fromTime time.Time, toTime time.Time) (int, int, error) {

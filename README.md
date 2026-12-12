@@ -12,7 +12,7 @@ A single Go binary, a React dashboard, and PostgreSQL are all it needs.
 - Routes by model name: a direct-entry model ID resolves through an ordered list of targets, where a *Terminal Target* is the final binding of a model to a specific provider endpoint. Models with `direct_request_enabled=false` remain valid recursive Model Targets but are not client-addressable. Swap or chain providers behind a stable model name.
 - Load-balances across endpoints with `single`, `fill-first`, or `round-robin` strategies, with automatic retries.
 - Applies *ban policies*: a failing Terminal Target is excluded temporarily or until reset, according to its configured strategy.
-- Records request logs, token usage, latency, and spending in PostgreSQL, with dashboard analysis by entry request, final target, or routing attempt.
+- Records request logs, token usage, latency, and per-request costs in PostgreSQL. The dashboard analyzes traffic by entry request, final target, or routing attempt and reports costs by currency segment.
 - Prices each request from reusable pricing templates you define per provider, with optional import from the [models.dev](https://models.dev) catalog: model metadata on the model detail page plus one-click source-linked price templates assigned atomically to a Terminal Target.
 - Exports Pi and OpenCode configuration from enabled text entries; see [catalog and client export](docs/catalog-and-export.md) for supported versions and behavior.
 - Protects access with optional operator login for the dashboard and optional API keys for proxy callers; provider keys are encrypted at rest.

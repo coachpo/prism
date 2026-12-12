@@ -8,7 +8,7 @@ package stats
 //
 // Dashboard routes expose the aggregate snapshot plus its activity feed.
 // Request routes expose attempts, ingress chains, details, and CSV export.
-// Aggregate routes cover summary, metrics, throughput, spending, and usage.
+// Aggregate routes cover summary, metrics, throughput, and usage.
 // Observe routes issue signed contexts. Endpoint routes expose drilldowns.
 // Cost routes expose segment pages and symbol pages.
 //
@@ -51,7 +51,6 @@ func (s *Service) MountManagementRoutes(api chi.Router) {
 		router.Post("/models/metrics", s.handleModelMetrics)
 		router.Get("/connection-success-rates", s.handleConnectionSuccessRates)
 		router.Get("/throughput", s.handleThroughput)
-		router.Get("/spending", s.handleSpending)
 		router.Get("/usage-snapshot", s.handleUsageSnapshot)
 		router.Get("/query-context", s.handleQueryContext)
 		router.Get("/usage-summary", s.handleUsageSummary)

@@ -4,7 +4,6 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useLocale } from "@/i18n/useLocale";
 import { useTimezone } from "@/hooks/useTimezone";
 import { cn } from "@/lib/utils";
-import { readSpendingRetentionClip } from "./metricsCoverage";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -19,7 +18,6 @@ import {
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import {
   OperatorCallout,
-  OperatorClippedBadge,
   OperatorErrorState,
   OperatorEmptyState,
   OperatorFreshnessBar,
@@ -182,15 +180,6 @@ export function ModelsFeaturePage() {
       singleTruncated: visibleModels.filter(isSingleTruncated).length,
     };
   }, [visibleModels]);
-  // 后端说清了成本只覆盖到哪一天；列头与新鲜度条都要把这件事说出来。
-  const spendRetentionClip = readSpendingRetentionClip(data.metricsCoverage);
-  const spendRetentionFrom = spendRetentionClip?.retentionFrom
-    ? formatTime(spendRetentionClip.retentionFrom, {
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-      })
-    : null;
 
   // 同一个计数只渲染一次：页头副标题与分页各自的数字曾经互相矛盾。
   const listCountSummary = hasActiveFilters
@@ -323,20 +312,12 @@ export function ModelsFeaturePage() {
         }
         basis={copy.listBasis}
         badges={
-          <>
-            {data.metricsFailed ? (
-              <OperatorStalenessBadge
-                label={copy.metricsUnavailable}
-                reason={copy.metricsUnavailableReason}
-              />
-            ) : null}
-            {spendRetentionFrom ? (
-              <OperatorClippedBadge
-                label={messages.honesty.outsideRetention}
-                reason={copy.spendWindowClippedReason(spendRetentionFrom)}
-              />
-            ) : null}
-          </>
+          data.metricsFailed ? (
+            <OperatorStalenessBadge
+              label={copy.metricsUnavailable}
+              reason={copy.metricsUnavailableReason}
+            />
+          ) : null
         }
         refresh={{
           label: messages.freshness.refresh,
@@ -580,7 +561,6 @@ export function ModelsFeaturePage() {
         <CardContent className="p-0" data-table-row-count={filtered.length}>
           <ModelsTable
             scope={scope}
-            spendRetentionFrom={spendRetentionFrom}
             metricsScopeControl={
               <ModelsMetricsScopeSwitch
                 onScopeChange={(value) =>
@@ -596,7 +576,6 @@ export function ModelsFeaturePage() {
             metricsFailed={data.metricsFailed}
             metricsLoading={data.metricsLoading}
             modelMetrics24h={data.modelMetrics24h}
-            modelSpend30dMicros={data.modelSpend30dMicros}
             onClearFilters={() =>
               patchSearch({
                 search: undefined,

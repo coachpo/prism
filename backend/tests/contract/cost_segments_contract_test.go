@@ -191,6 +191,44 @@ func TestCostSegmentsCatalogue(t *testing.T) {
 	assertErrorCode(t, rejected, "cost_segment_cursor_invalid")
 }
 
+func TestUnknownCurrencyKeepsCountsWithoutAmounts(t *testing.T) {
+	h := newS15ContractHarness(t)
+	profile := modelLoadDefaultProfileID(t, h)
+	seedObserveUsageRows(t, h, profile, []map[string]any{
+		{"seq": 1, "reporting_currency_epoch": nil, "report_currency_code": nil, "total_cost_user_currency_micros": int64(400)},
+		{"seq": 2, "reporting_currency_epoch": nil, "report_currency_code": "US", "total_cost_user_currency_micros": int64(500)},
+		{"seq": 3, "reporting_currency_epoch": nil, "report_currency_code": "USD", "total_cost_user_currency_micros": int64(0)},
+	})
+	if _, err := h.conn.Exec(t.Context(), `UPDATE usage_request_events SET pricing_selection_state='selected', pricing_template_kind='standard', pricing_card_role='standard' WHERE profile_id=$1`, profile); err != nil {
+		t.Fatal(err)
+	}
+	token := s15GET[map[string]any](t, h, profile, "/api/stats/query-context?preset=24h", http.StatusOK)["query_context"].(string)
+	for _, path := range []string{"cost-segments", "usage-summary?query_context=" + url.QueryEscape(token)} {
+		payload := s15GET[map[string]any](t, h, profile, "/api/stats/"+path, http.StatusOK)
+		segments := payload["cost_segments"].([]any)
+		if len(segments) != 2 {
+			t.Fatalf("unexpected segments: %+v", segments)
+		}
+		for i, want := range []struct {
+			key   string
+			count int
+			cost  any
+		}{{"l.USD", 1, "0"}, {"l.__unknown__", 2, nil}} {
+			segment := asMap(t, segments[i])
+			roles := segment["pricing_card_role_breakdown"].([]any)
+			if segment["segment_key"] != want.key || len(roles) != 1 || asMap(t, roles[0])["card_role"] != "standard" {
+				t.Fatalf("unexpected segment or roles: %+v", segment)
+			}
+			for _, row := range []map[string]any{segment, asMap(t, roles[0])} {
+				assertJSONIntFields(t, row, map[string]int{"request_count": want.count, "priced_request_count": want.count})
+				if got, ok := row["known_cost_micros"]; !ok || got != want.cost {
+					t.Errorf("%s %s: known_cost_micros = %v, want %v", strings.Split(path, "?")[0], want.key, got, want.cost)
+				}
+			}
+		}
+	}
+}
+
 func TestCostSegmentsPropagateCoverageOwnerFailure(t *testing.T) {
 	harness := newS15ContractHarness(t)
 	profileID := modelLoadDefaultProfileID(t, harness)

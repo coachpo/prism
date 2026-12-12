@@ -24,10 +24,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { useReportingCurrencyContext } from "@/context/ReportingCurrencyContext"
 import { useLocale } from "@/i18n/useLocale"
 import type { ManagedModelConfigListItem } from "@/lib/api/models"
-import { formatMoneyMicros } from "@/lib/costing"
 import { formatApiFamily } from "@/components/apiFamilyPresentation"
 import { cn } from "@/lib/utils"
 import {
@@ -59,11 +57,10 @@ import { ModelExitMappingCell } from "./ModelExitMappingCell"
 import type { ModelInventoryView } from "./modelView"
 
 const MODEL_PAGE_SIZES = [25, 50, 100] as const
-const MODEL_COLUMN_COUNT = 10
 /** 勾选列 + 身份/家族/状态/出口映射/策略：口径列组之前的那几列。 */
 const MODEL_COLUMNS_BEFORE_METRICS = 6
-/** 四个指标列之后只剩「操作」。 */
-const MODEL_METRIC_COLUMN_COUNT = 4
+const MODEL_METRIC_COLUMN_COUNT = 3
+const MODEL_COLUMN_COUNT = MODEL_COLUMNS_BEFORE_METRICS + MODEL_METRIC_COLUMN_COUNT + 1
 
 export type ModelSortColumn =
   | "name"
@@ -74,20 +71,16 @@ export type ModelSortColumn =
   | "success"
   | "p95"
   | "requests"
-  | "spend"
 
 type Props = {
   scope: ObservabilityScope
-  /** 口径分段控件，渲染在它重算的四列正上方。 */
+  /** 口径分段控件紧挨对应的指标列。 */
   metricsScopeControl?: ReactNode
-  /** 成本口径被保留期裁剪时的实际起点（已本地化的日期）。 */
-  spendRetentionFrom?: string | null
   filtered: ManagedModelConfigListItem[]
   hasActiveFilters: boolean
   metricsFailed: boolean
   metricsLoading: boolean
   modelMetrics24h: Record<number, ModelDerivedMetric>
-  modelSpend30dMicros: Record<number, number | null>
   onClearFilters: () => void
   onCreate: () => void
   onEdit: (model?: ManagedModelConfigListItem) => void
@@ -176,7 +169,6 @@ function ModelIdentityCell({
 /** A metric column head that names its own window and basis. */
 function MetricHead({
   basis,
-  clipped,
   label,
   onSort,
   sort,
@@ -191,7 +183,6 @@ function MetricHead({
   sortKey: ModelSortColumn
   stale: boolean
   window: string
-  clipped?: ReactNode
 }) {
   const { messages } = useLocale()
   const copy = messages.modelsPage
@@ -234,7 +225,6 @@ function MetricHead({
         <span id={basisId} className="sr-only">
           {basis}
         </span>
-        {clipped}
         {stale ? (
           <OperatorStalenessBadge label={copy.metricsUnavailable} reason={copy.metricsUnavailableReason} />
         ) : null}
@@ -253,7 +243,7 @@ function MetricValue({
 }: {
   failed: boolean
   loading: boolean
-  /** 这一格为什么没有数：无流量、无样本、无可信成本，三者必须能分辨。 */
+  /** 区分没有流量和缺少延迟样本。 */
   missingReason?: string
   partialReason?: string
   render: (value: number) => string
@@ -294,13 +284,11 @@ function MetricValue({
 export function ModelsTable({
   scope,
   metricsScopeControl,
-  spendRetentionFrom,
   filtered,
   hasActiveFilters,
   metricsFailed,
   metricsLoading,
   modelMetrics24h,
-  modelSpend30dMicros,
   onClearFilters,
   onCreate,
   onEdit,
@@ -319,7 +307,6 @@ export function ModelsTable({
   togglingModelIds,
   view,
 }: Props) {
-  const { currencyState } = useReportingCurrencyContext()
   const { formatNumber, locale, messages } = useLocale()
   const copy = messages.modelsPage
   const tableCopy = messages.operationalTable
@@ -342,11 +329,10 @@ export function ModelsTable({
       if (column === "strategy") return model.loadbalance_strategy ? modelStrategyLabel(model.loadbalance_strategy) : null
       if (column === "success") return modelMetrics24h[model.id]?.success_rate ?? null
       if (column === "p95") return modelMetrics24h[model.id]?.p95_latency_ms ?? null
-      if (column === "requests") return modelMetrics24h[model.id]?.request_count_24h ?? null
-      return modelSpend30dMicros[model.id] ?? null
+      return modelMetrics24h[model.id]?.request_count_24h ?? null
     }
     return sortOperationalRows(filtered, sort, getValue, locale)
-  }, [filtered, locale, modelMetrics24h, modelSpend30dMicros, sort])
+  }, [filtered, locale, modelMetrics24h, sort])
 
   const pageState = paginateOperationalRows(sortedModels, Math.max(0, page - 1), effectivePageSize)
   const pageRowIds = pageState.pageRows.map((model) => model.id)
@@ -426,8 +412,6 @@ export function ModelsTable({
       <div className="border-t border-border">
         <Table scrollAreaClassName="max-h-[calc(100dvh-18rem)]">
           <TableHeader className="z-20">
-            {/* 口径控件必须挨着它重算的那四列：它原来在卡头，与被它改名的
-                列头相距一千多像素，切换后首屏看不到任何变化。 */}
             <TableRow className="hover:bg-transparent">
               <TableHead colSpan={MODEL_COLUMNS_BEFORE_METRICS} className="border-b-0" />
               <TableHead colSpan={MODEL_METRIC_COLUMN_COUNT} className="border-b-0 py-1">
@@ -496,31 +480,6 @@ export function ModelsTable({
                 stale={metricsFailed}
                 window={copy.window24h}
               />
-              <MetricHead
-                basis={copy.scopeSpendBasis(scope)}
-                label={copy.scopeSpendColumn()}
-                onSort={updateSort}
-                sort={sort}
-                sortKey="spend"
-                stale={metricsFailed}
-                // 路由尝试口径明说不声明成本，再给它挂一个 30 天时间窗，
-                // 读起来就成了「这一列只是取不到数」。没有量，就没有窗口。
-                window={
-                  scope === "route_attempt"
-                    ? messages.common.notApplicable
-                    : spendRetentionFrom
-                      ? copy.spendWindowClipped(spendRetentionFrom)
-                      : copy.window30d
-                }
-                clipped={
-                  scope !== "route_attempt" && spendRetentionFrom ? (
-                    <OperatorClippedBadge
-                      label={messages.honesty.outsideRetention}
-                      reason={copy.spendWindowClippedReason(spendRetentionFrom)}
-                    />
-                  ) : null
-                }
-              />
               <TableHead className="sticky right-0 z-20 bg-inset text-right shadow-[inset_1px_0_0_0_var(--color-border)]">
                 {messages.pricingTemplatesUi.actions}
               </TableHead>
@@ -529,7 +488,7 @@ export function ModelsTable({
           <TableBody>
             {emptyState ? (
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={MODEL_COLUMN_COUNT + 1} className="p-0">
+                <TableCell colSpan={MODEL_COLUMN_COUNT} className="p-0">
                   {emptyState}
                 </TableCell>
               </TableRow>
@@ -537,7 +496,6 @@ export function ModelsTable({
             {pageState.pageRows.map((model) => {
               const title = modelTitle(model)
               const metrics = modelMetrics24h[model.id]
-              const spend = modelSpend30dMicros[model.id] ?? null
               const enabledTargets = model.routing_summary?.enabled_access_target_count
               const truncated = isSingleTruncated(model)
 
@@ -687,30 +645,6 @@ export function ModelsTable({
                       render={(value) => formatNumber(value)}
                       value={metrics?.request_count_24h}
                     />
-                  </TableCell>
-                  <TableCell className="align-top text-right">
-                    {scope === "route_attempt" ? (
-                      <OperatorMissingValue
-                        className="text-xs"
-                        reason={copy.routeAttemptCostUnavailable}
-                      />
-                    ) : (
-                      <MetricValue
-                        failed={metricsFailed}
-                        loading={metricsLoading}
-                        render={(value) => formatMoneyMicros(value, currencyState.currency.symbol, undefined, 2, 2, locale)}
-                        value={spend}
-                        missingReason={messages.modelDetail.roleMetricsNoTrustedCost}
-                        partialReason={
-                          (metrics?.samples?.cost_missing_count ?? 0) > 0
-                            ? copy.metricPartialCost(
-                                metrics?.samples?.cost_sample_count ?? 0,
-                                metrics?.samples?.cost_missing_count ?? 0,
-                              )
-                            : undefined
-                        }
-                      />
-                    )}
                   </TableCell>
                   <TableCell className="sticky right-0 z-10 bg-panel align-top text-right shadow-[inset_1px_0_0_0_var(--color-border)]">
                     <div className="flex items-center justify-end gap-1">
@@ -884,5 +818,3 @@ function SortGlyph({
     </span>
   )
 }
-
-export { MODEL_COLUMN_COUNT }

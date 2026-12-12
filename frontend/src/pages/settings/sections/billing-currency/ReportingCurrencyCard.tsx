@@ -79,7 +79,7 @@ export function ReportingCurrencyCard({
           </FieldDescription>
         ) : null}
         <FieldDescription>
-          {copy.usedForSpendingReports}
+          {copy.currencyHistory}
         </FieldDescription>
         {normalizedCurrentCosting.reporting_currency_epoch === undefined ? <p className="text-xs font-medium text-degraded">{copy.migrationRequired}</p> : null}
       </FieldGroup>

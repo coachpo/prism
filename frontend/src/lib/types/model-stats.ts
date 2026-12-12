@@ -214,11 +214,11 @@ export interface StatGroup {
   total_requests: number;
   success_count: number;
   error_count: number;
-  success_rate?: number | null;
+  success_rate: number | null;
   avg_response_time_ms: number | null;
-  p95_response_time_ms?: number | null;
+  p95_response_time_ms: number | null;
   total_tokens: number;
-  samples?: ScopeMetricSamples;
+  samples: ScopeMetricSamples;
 }
 
 export interface StatsSummary {
@@ -283,8 +283,6 @@ export interface EndpointModelStatistic {
   p50_ttft_ms: number | null;
   p95_ttft_ms: number | null;
   total_tokens: number;
-  total_cost_micros: number;
-  known_cost_micros: number | null;
   avg_output_rate_tps: number | null;
   samples: ScopeMetricSamples;
 }
@@ -293,14 +291,19 @@ export interface EndpointModelStatisticsResponse {
   items: EndpointModelStatistic[];
   scope: "final_execution" | "route_attempt";
   caliber: ScopeCaliber;
-  coverage: Record<string, unknown>;
+  coverage: StatsCoverageByDataset;
   samples: ScopeMetricSamples;
 }
 
 export interface ModelMetricsBatchParams {
   model_ids: string[];
   summary_window_hours?: number;
-  spending_preset?: "today" | "last_7_days" | "last_30_days" | "custom" | "all";
+  /** Cost sample window; independent of summary_window_hours. */
+  spending_preset?:
+    | "today" | "24h"
+    | "last_7_days" | "7d"
+    | "last_30_days" | "30d"
+    | "all";
 }
 
 export type ObservabilityScope =
@@ -330,7 +333,6 @@ export interface ScopeMetricBlock {
   request_count: number;
   success_rate: number | null;
   p95_latency_ms: number | null;
-  known_cost_micros: number | null;
   caliber: ScopeCaliber;
   samples: ScopeMetricSamples;
 }
@@ -358,26 +360,28 @@ export interface StatsDatasetCoverage {
   source: string;
   complete: boolean;
   gaps: StatsCoverageGap[];
+  precision?: {
+    ttft: "exact" | "approximate";
+    output_rate: "exact" | "approximate";
+  };
   retention_epoch?: string;
   retention_generation?: string;
   purge_state?: string;
   source_revision?: string;
 }
 
-/**
- * coverage 按数据集嵌套：`spending.usage_request_events.complete`。
- * 父层没有 `complete` —— 在父层读它恒为 undefined，裁剪徽章会永远不渲染。
- */
+/** Coverage is reported separately for each dataset in the window. */
 export interface StatsCoverageByDataset {
-  usage_request_events?: StatsDatasetCoverage | null;
-  request_logs?: StatsDatasetCoverage | null;
-  loadbalance_events?: StatsDatasetCoverage | null;
+  usage_request_events?: StatsDatasetCoverage;
+  request_logs?: StatsDatasetCoverage;
+  loadbalance_events?: StatsDatasetCoverage;
 }
 
 export interface ModelMetricsBatchResponse {
   items: ModelMetricsBatchItem[];
   coverage: {
     quality: StatsCoverageByDataset;
+    /** Window for the ingress and final-execution cost sample counts. */
     spending: StatsCoverageByDataset;
   };
 }
@@ -393,88 +397,6 @@ export interface ConnectionSuccessRate {
 export interface ConnectionSuccessRateParams {
   from_time?: string;
   to_time?: string;
-}
-
-export type SpendingGroupBy =
-  | "none"
-  | "day"
-  | "week"
-  | "month"
-  | "api_family"
-  | "ingress_model"
-  | "final_target_model"
-  | "attempt_target_model"
-  | "endpoint"
-  | "terminal_target";
-
-export interface SpendingReportParams {
-  preset?: "today" | "last_7_days" | "last_30_days" | "custom" | "all";
-  from_time?: string;
-  to_time?: string;
-  api_family?: ApiFamily;
-  ingress_model_id?: string;
-  final_target_model_id?: string;
-  endpoint_id?: number;
-  terminal_target_id?: number;
-  group_by?: SpendingGroupBy;
-  limit?: number;
-  offset?: number;
-  top_n?: number;
-  scope?: ObservabilityScope;
-}
-
-export interface SpendingSummary {
-  known_cost_micros: number | null;
-  cost_sample_count: number;
-  cost_missing_count: number;
-  successful_request_count: number;
-  priced_request_count: number;
-  unpriced_request_count: number;
-  /** Base input tokens only; cache-read and cache-creation input are excluded. */
-  total_input_tokens: number;
-  /** Base output tokens only; reasoning output is excluded. */
-  total_output_tokens: number;
-  total_cache_read_input_tokens: number;
-  total_cache_creation_input_tokens: number;
-  total_reasoning_tokens: number;
-  total_tokens: number;
-  avg_cost_per_successful_request_micros: number;
-}
-
-export interface SpendingGroupRow {
-  key: string;
-  known_cost_micros: number | null;
-  cost_sample_count: number;
-  total_requests: number;
-  priced_requests: number;
-  unpriced_requests: number;
-  total_tokens: number;
-}
-
-export interface SpendingTopModel {
-  model_id: string;
-  model_label: string;
-  known_cost_micros: number | null;
-}
-
-export interface SpendingTopEndpoint {
-  endpoint_id: number | null;
-  endpoint_label: string;
-  known_cost_micros: number | null;
-}
-
-export interface SpendingReportResponse {
-  scope: ObservabilityScope;
-  caliber: ScopeCaliber;
-  coverage: Record<string, unknown>;
-  summary: SpendingSummary;
-  groups: SpendingGroupRow[];
-  groups_total: number;
-  top_spending_models: SpendingTopModel[];
-  top_spending_endpoints: SpendingTopEndpoint[];
-  unpriced_breakdown: Record<string, number>;
-  report_currency_code: string;
-  report_currency_symbol: string;
 }
 
 export interface ThroughputBucket {
@@ -529,7 +451,6 @@ export interface DashboardMetricSnapshot {
   priced_request_count: number;
   stream_share: number;
   success_rate: number | null;
-  total_cost: number;
   total_models: number;
   total_requests: number;
   unpriced_request_count: number;
@@ -545,7 +466,7 @@ export interface DashboardRoutingNode {
   modelId: string | null;
   modelConfigId: number | null;
   activeConnectionCount: number;
-  activeTerminalTargetCount?: number;
+  activeTerminalTargetCount: number;
   trafficRequestCount24h: number;
   requestCount24h: number;
   successCount24h: number;
@@ -563,7 +484,7 @@ export interface DashboardRoutingLink {
   endpointId: number;
   endpointLabel: string;
   activeConnectionCount: number;
-  activeTerminalTargetCount?: number;
+  activeTerminalTargetCount: number;
   trafficRequestCount24h: number;
   requestCount24h: number;
   successCount24h: number;
@@ -577,7 +498,7 @@ export interface DashboardRoutingHealthMap {
   endpointCount: number;
   modelCount: number;
   activeConnectionTotal: number;
-  activeTerminalTargetTotal?: number;
+  activeTerminalTargetTotal: number;
   trafficRequestTotal24h: number;
 }
 
@@ -600,8 +521,11 @@ export interface DashboardSnapshot {
   health: DashboardSnapshotHealth;
   metric_snapshot: DashboardMetricSnapshot;
   api_family_rows: StatGroup[];
-  top_spending_models: SpendingTopModel[];
   routing_health_map: DashboardRoutingHealthMap;
+  caliber: ScopeCaliber;
+  dataset_coverage: StatsCoverageByDataset;
+  samples: ScopeMetricSamples;
+  routing_health_caliber: ScopeCaliber;
 }
 
 export interface DashboardRecentActivityItem {
@@ -630,6 +554,9 @@ export interface DashboardRecentActivityResponse {
   generated_at: string;
   activity_watermark: DashboardRecentActivityWatermark;
   items: DashboardRecentActivityItem[];
+  caliber: ScopeCaliber;
+  dataset_coverage: StatsCoverageByDataset;
+  samples: ScopeMetricSamples;
 }
 
 export interface DashboardRecentActivityParams {

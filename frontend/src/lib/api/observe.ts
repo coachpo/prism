@@ -1,3 +1,4 @@
+import type { ObserveMetric, PricingReconciliation } from "../types/usage-statistics";
 import { buildQuery, request } from "./request";
 
 export type ObserveCoverage = {
@@ -40,7 +41,7 @@ export type ObserveSamples = {
   cost_missing_count: number;
 };
 
-export type ObserveCostSegment = {
+export type ObserveCostSegment = PricingReconciliation & {
   segment_key: string;
   reporting_currency_epoch: number | null;
   currency_attribution: "identified" | "legacy_unknown";
@@ -50,22 +51,6 @@ export type ObserveCostSegment = {
   observed_symbol_count: number;
   observed_symbols_truncated: boolean;
   request_count: number;
-  pricing_eligible_request_count: number;
-  pricing_ineligible_request_count: number;
-  priced_request_count: number;
-  unpriced_request_count: number;
-  pricing_unknown_request_count: number;
-  unpriced_reason_counts: {
-    PRICING_DISABLED: number;
-    MISSING_TOKEN_USAGE: number;
-    STREAM_USAGE_UNAVAILABLE: number;
-    MISSING_PRICE_DATA: number;
-  };
-  pricing_coverage_state:
-    | "complete"
-    | "partial"
-    | "no_trusted_cost"
-    | "no_eligible";
   known_cost_micros: string | null;
   pricing_card_role_breakdown: {
     card_role: "standard" | "tier_base" | "tier_above" | "peak" | "offpeak";
@@ -95,7 +80,6 @@ export type UsageSummaryResponse = {
   dataset_coverage: ObserveDatasetCoverage;
   caliber: ObserveCaliber;
   samples: ObserveSamples;
-  known_cost_micros: string | null;
   cost_segments: ObserveCostSegment[];
   request_count: number;
   http_success_count: number;
@@ -135,24 +119,7 @@ export type UsageSummaryResponse = {
   cache_basis_cache_read_tokens: number | null;
   cache_basis_cache_creation_tokens: number | null;
   pricing_selector_unresolved_count: number;
-  pricing_reconciliation: {
-    pricing_eligible_request_count: number;
-    pricing_ineligible_request_count: number;
-    priced_request_count: number;
-    unpriced_request_count: number;
-    pricing_unknown_request_count: number;
-    unpriced_reason_counts: {
-      PRICING_DISABLED: number;
-      MISSING_TOKEN_USAGE: number;
-      STREAM_USAGE_UNAVAILABLE: number;
-      MISSING_PRICE_DATA: number;
-    };
-    pricing_coverage_state:
-      | "complete"
-      | "partial"
-      | "no_trusted_cost"
-      | "no_eligible";
-  };
+  pricing_reconciliation: PricingReconciliation;
   window_average_rpm: number | null;
   window_average_tpm: number | null;
 };
@@ -163,9 +130,9 @@ export type UsageSeriesResponse = {
   dataset_coverage: ObserveDatasetCoverage;
   caliber: ObserveCaliber;
   samples: ObserveSamples;
-  metric: string;
+  metric: ObserveMetric;
   group_by: string;
-  selection_basis: string;
+  selection_basis: "request_count" | "attempt_count";
   interval: string;
   series_limit: number;
   truncated: boolean;
@@ -186,14 +153,13 @@ export type UsageSeriesResponse = {
       p50_ttft_ms: number | null;
       p95_ttft_ms: number | null;
       total_tokens: number | null;
-      known_cost_micros: string | null;
       output_rate_sample_count: number;
       avg_output_rate_tps: number | null;
       cache_basis_request_count: number;
       cache_basis_input_tokens: number | null;
       cache_basis_cache_read_tokens: number | null;
       cache_basis_cache_creation_tokens: number | null;
-      pricing_reconciliation: UsageSummaryResponse["pricing_reconciliation"];
+      pricing_reconciliation: PricingReconciliation;
     }[];
   }[];
 };
@@ -259,7 +225,7 @@ export const observe = {
     ),
   usageSeries: (
     queryContext: string,
-    params: { metric?: string; group_by?: string; interval?: string },
+    params: { metric?: ObserveMetric; group_by?: string; interval?: string },
     signal?: AbortSignal,
   ) => {
     const query = buildQuery({ ...params, query_context: queryContext });

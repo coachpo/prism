@@ -9,9 +9,7 @@ import (
 )
 
 type usageEventRecord struct {
-	ID                             int
 	CreatedAt                      time.Time
-	ProfileID                      int
 	IngressRequestID               string
 	ModelID                        string
 	ResolvedTargetModelID          *string
@@ -21,13 +19,10 @@ type usageEventRecord struct {
 	ConnectionID                   *int
 	ProxyAPIKeyID                  *int
 	ProxyAPIKeyNameSnapshot        *string
-	ProxyKeyAttributionState       string
-	ProxyKeyAuthEnforcedAtRequest  *bool
 	StatusCode                     int
 	SuccessFlag                    bool
 	PricingStatus                  string
 	PricingEvidenceTrust           string
-	UnpricedReason                 *string
 	InputTokens                    int
 	HasInputTokens                 bool
 	OutputTokens                   int
@@ -41,7 +36,6 @@ type usageEventRecord struct {
 	ReasoningTokens                int
 	HasReasoningTokens             bool
 	CacheBasisEligible             bool
-	TotalCostUserCurrencyMicros    int64
 	HasTotalCostUserCurrencyMicros bool
 	AttemptCount                   int
 	FinalAttemptNumber             *int
@@ -54,27 +48,12 @@ type usageEventRecord struct {
 	OutputRateReason               *string
 	OutputDeliverySpanMS           *int
 	CurrentModelLabel              *string
-	CurrentEndpointName            *string
-	CurrentEndpointBaseURL         *string
 	CurrentProxyAPIKeyName         *string
 	CurrentProxyAPIKeyPrefix       *string
 }
 
-// Priced reports whether the record is in the priced four-state bucket.
-func (record usageEventRecord) Priced() bool {
-	return record.PricingStatus == "priced"
-}
-
-// Unpriced reports whether the record is in the unpriced four-state bucket.
-func (record usageEventRecord) Unpriced() bool {
-	return record.PricingStatus == "unpriced"
-}
-
-// TrustedKnownCost reports whether the record carries a canonical trusted
-// known cost that may enter sums/sorts (priced + trusted only; legacy
-// untrusted evidence never sums).
-func (record usageEventRecord) TrustedKnownCost() bool {
-	return record.PricingStatus == "priced" && record.PricingEvidenceTrust == "trusted"
+func (record usageEventRecord) hasTrustedCost() bool {
+	return record.PricingStatus == "priced" && record.PricingEvidenceTrust == "trusted" && record.HasTotalCostUserCurrencyMicros
 }
 
 func usageEventEndpointLabel(record usageEventRecord) string {
@@ -84,24 +63,28 @@ func usageEventEndpointLabel(record usageEventRecord) string {
 	return "Unknown Endpoint"
 }
 
-func loadUsageEventRecords(ctx context.Context, exec queryExecutor, profileID int, startAt *time.Time, endAt *time.Time, apiFamily *string, modelID *string, endpointID *int, connectionID *int) ([]usageEventRecord, error) {
-	clauses := []string{"usage_request_events.profile_id = $1"}
-	args := []any{profileID}
-	if endAt != nil {
-		args = append(args, endAt.UTC())
-		clauses = append(clauses, fmt.Sprintf("usage_request_events.created_at < $%d", len(args)))
+// A batch may include only the entry model or only the winner. Restricting
+// either window to the other identity would discard valid observations.
+func modelMetricFilterSQL(parameter int) string {
+	return fmt.Sprintf(`(usage_request_events.model_id = ANY($%[1]d::text[])
+		OR (usage_request_events.final_attempt_number IS NOT NULL
+			AND usage_request_events.resolved_target_model_id = ANY($%[1]d::text[])))`, parameter)
+}
+
+func loadUsageEventRecords(ctx context.Context, exec queryExecutor, profileID int, bounds QueryBounds, apiFamily *string, modelIDs []string, endpointID *int, connectionID *int) ([]usageEventRecord, error) {
+	clauses := []string{
+		"usage_request_events.profile_id = $1",
+		"usage_request_events.created_at >= $2",
+		"usage_request_events.created_at < $3",
 	}
-	if startAt != nil {
-		args = append(args, startAt.UTC())
-		clauses = append(clauses, fmt.Sprintf("usage_request_events.created_at >= $%d", len(args)))
-	}
+	args := []any{profileID, bounds.UsageFrom, bounds.UsageTo}
 	if apiFamily != nil && strings.TrimSpace(*apiFamily) != "" {
 		args = append(args, strings.TrimSpace(*apiFamily))
 		clauses = append(clauses, fmt.Sprintf("usage_request_events.api_family = $%d", len(args)))
 	}
-	if modelID != nil && strings.TrimSpace(*modelID) != "" {
-		args = append(args, strings.TrimSpace(*modelID))
-		clauses = append(clauses, fmt.Sprintf("usage_request_events.model_id = $%d", len(args)))
+	if len(modelIDs) > 0 {
+		args = append(args, modelIDs)
+		clauses = append(clauses, modelMetricFilterSQL(len(args)))
 	}
 	if endpointID != nil {
 		args = append(args, *endpointID)
@@ -111,11 +94,27 @@ func loadUsageEventRecords(ctx context.Context, exec queryExecutor, profileID in
 		args = append(args, *connectionID)
 		clauses = append(clauses, fmt.Sprintf("usage_request_events.connection_id = $%d", len(args)))
 	}
-	rows, err := exec.Query(ctx, `SELECT usage_request_events.id, usage_request_events.created_at, usage_request_events.profile_id, usage_request_events.ingress_request_id, usage_request_events.model_id, usage_request_events.resolved_target_model_id, usage_request_events.api_family, usage_request_events.endpoint_id, usage_request_events.endpoint_label_snapshot, usage_request_events.connection_id, usage_request_events.proxy_api_key_id_snapshot, usage_request_events.proxy_api_key_name_snapshot, usage_request_events.status_code, usage_request_events.success_flag, usage_request_events.pricing_status, usage_request_events.pricing_evidence_trust, usage_request_events.unpriced_reason, usage_request_events.input_tokens, usage_request_events.output_tokens, usage_request_events.total_tokens, usage_request_events.cache_read_input_tokens, usage_request_events.cache_creation_input_tokens, usage_request_events.reasoning_tokens, usage_request_events.total_cost_user_currency_micros, usage_request_events.attempt_count, usage_request_events.final_attempt_number, usage_request_events.request_path, usage_request_events.stream_outcome, usage_request_events.response_time_ms, usage_request_events.ttft_ms, usage_request_events.completion_duration_ms, usage_request_events.output_rate_state, usage_request_events.output_rate_reason, usage_request_events.output_delivery_span_ms, model_configs.display_name, endpoints.name, endpoints.base_url, proxy_api_keys.name, proxy_api_keys.key_prefix,
+	rows, err := exec.Query(ctx, `SELECT
+		usage_request_events.created_at, usage_request_events.ingress_request_id,
+		usage_request_events.model_id, usage_request_events.resolved_target_model_id,
+		usage_request_events.api_family, usage_request_events.endpoint_id,
+		usage_request_events.endpoint_label_snapshot, usage_request_events.connection_id,
+		usage_request_events.proxy_api_key_id_snapshot, usage_request_events.proxy_api_key_name_snapshot,
+		usage_request_events.status_code, usage_request_events.success_flag,
+		usage_request_events.pricing_status, usage_request_events.pricing_evidence_trust,
+		usage_request_events.total_cost_user_currency_micros IS NOT NULL AS has_cost,
+		usage_request_events.input_tokens, usage_request_events.output_tokens, usage_request_events.total_tokens,
+		usage_request_events.cache_read_input_tokens, usage_request_events.cache_creation_input_tokens,
+		usage_request_events.reasoning_tokens, usage_request_events.attempt_count,
+		usage_request_events.final_attempt_number, usage_request_events.request_path,
+		usage_request_events.stream_outcome, usage_request_events.response_time_ms,
+		usage_request_events.ttft_ms, usage_request_events.completion_duration_ms,
+		usage_request_events.output_rate_state, usage_request_events.output_rate_reason,
+		usage_request_events.output_delivery_span_ms, model_configs.display_name,
+		proxy_api_keys.name, proxy_api_keys.key_prefix,
 		`+cacheBasisEligibleSQL+` AS cache_basis_eligible
 		 FROM usage_request_events
 		 LEFT JOIN model_configs ON model_configs.profile_id = usage_request_events.profile_id AND model_configs.model_id = usage_request_events.model_id
-		 LEFT JOIN endpoints ON endpoints.profile_id = usage_request_events.profile_id AND endpoints.id = usage_request_events.endpoint_id
 		 LEFT JOIN proxy_api_keys ON proxy_api_keys.id = usage_request_events.proxy_api_key_id_snapshot
 		 WHERE `+strings.Join(clauses, " AND ")+`
 		 ORDER BY usage_request_events.created_at DESC, usage_request_events.id DESC`, args...)
@@ -146,14 +145,12 @@ func scanUsageEventRecord(scanner interface{ Scan(...any) error }) (usageEventRe
 	var proxyAPIKeyNameSnapshot sql.NullString
 	var pricingStatus sql.NullString
 	var pricingEvidenceTrust sql.NullString
-	var unpricedReason sql.NullString
 	var inputTokens sql.NullInt32
 	var outputTokens sql.NullInt32
 	var totalTokens sql.NullInt32
 	var cacheReadInputTokens sql.NullInt32
 	var cacheCreationInputTokens sql.NullInt32
 	var reasoningTokens sql.NullInt32
-	var totalCostUserCurrencyMicros sql.NullInt64
 	var finalAttemptNumber sql.NullInt32
 	var streamOutcome sql.NullString
 	var responseTimeMS sql.NullInt32
@@ -163,12 +160,29 @@ func scanUsageEventRecord(scanner interface{ Scan(...any) error }) (usageEventRe
 	var outputRateReason sql.NullString
 	var outputDeliverySpanMS sql.NullInt32
 	var currentModelLabel sql.NullString
-	var currentEndpointName sql.NullString
-	var currentEndpointBaseURL sql.NullString
 	var currentProxyAPIKeyName sql.NullString
 	var currentProxyAPIKeyPrefix sql.NullString
 	item := usageEventRecord{}
-	if err := scanner.Scan(&item.ID, &item.CreatedAt, &item.ProfileID, &item.IngressRequestID, &item.ModelID, &resolvedTargetModelID, &item.APIFamily, &endpointID, &endpointLabelSnapshot, &connectionID, &proxyAPIKeyID, &proxyAPIKeyNameSnapshot, &item.StatusCode, &item.SuccessFlag, &pricingStatus, &pricingEvidenceTrust, &unpricedReason, &inputTokens, &outputTokens, &totalTokens, &cacheReadInputTokens, &cacheCreationInputTokens, &reasoningTokens, &totalCostUserCurrencyMicros, &item.AttemptCount, &finalAttemptNumber, &item.RequestPath, &streamOutcome, &responseTimeMS, &ttftMS, &completionDurationMS, &outputRateState, &outputRateReason, &outputDeliverySpanMS, &currentModelLabel, &currentEndpointName, &currentEndpointBaseURL, &currentProxyAPIKeyName, &currentProxyAPIKeyPrefix, &item.CacheBasisEligible); err != nil {
+	if err := scanner.Scan(
+		&item.CreatedAt, &item.IngressRequestID,
+		&item.ModelID, &resolvedTargetModelID,
+		&item.APIFamily, &endpointID,
+		&endpointLabelSnapshot, &connectionID,
+		&proxyAPIKeyID, &proxyAPIKeyNameSnapshot,
+		&item.StatusCode, &item.SuccessFlag,
+		&pricingStatus, &pricingEvidenceTrust,
+		&item.HasTotalCostUserCurrencyMicros,
+		&inputTokens, &outputTokens, &totalTokens,
+		&cacheReadInputTokens, &cacheCreationInputTokens,
+		&reasoningTokens, &item.AttemptCount,
+		&finalAttemptNumber, &item.RequestPath,
+		&streamOutcome, &responseTimeMS,
+		&ttftMS, &completionDurationMS,
+		&outputRateState, &outputRateReason,
+		&outputDeliverySpanMS, &currentModelLabel,
+		&currentProxyAPIKeyName, &currentProxyAPIKeyPrefix,
+		&item.CacheBasisEligible,
+	); err != nil {
 		return usageEventRecord{}, fmt.Errorf("scan usage event: %w", err)
 	}
 	item.CreatedAt = item.CreatedAt.UTC()
@@ -180,7 +194,6 @@ func scanUsageEventRecord(scanner interface{ Scan(...any) error }) (usageEventRe
 	item.ProxyAPIKeyNameSnapshot = nullableString(proxyAPIKeyNameSnapshot)
 	item.PricingStatus = stringValue(nullableString(pricingStatus))
 	item.PricingEvidenceTrust = stringValue(nullableString(pricingEvidenceTrust))
-	item.UnpricedReason = nullableString(unpricedReason)
 	item.InputTokens = intValue(nullableInt32(inputTokens))
 	item.HasInputTokens = inputTokens.Valid
 	item.OutputTokens = intValue(nullableInt32(outputTokens))
@@ -193,8 +206,6 @@ func scanUsageEventRecord(scanner interface{ Scan(...any) error }) (usageEventRe
 	item.HasCacheCreationInputTokens = cacheCreationInputTokens.Valid
 	item.ReasoningTokens = intValue(nullableInt32(reasoningTokens))
 	item.HasReasoningTokens = reasoningTokens.Valid
-	item.TotalCostUserCurrencyMicros = int64Value(nullableInt64(totalCostUserCurrencyMicros))
-	item.HasTotalCostUserCurrencyMicros = totalCostUserCurrencyMicros.Valid
 	item.FinalAttemptNumber = nullableInt32(finalAttemptNumber)
 	item.StreamOutcome = stringValue(nullableString(streamOutcome))
 	item.ResponseTimeMS = nullableInt32(responseTimeMS)
@@ -204,8 +215,6 @@ func scanUsageEventRecord(scanner interface{ Scan(...any) error }) (usageEventRe
 	item.OutputRateReason = nullableString(outputRateReason)
 	item.OutputDeliverySpanMS = nullableInt32(outputDeliverySpanMS)
 	item.CurrentModelLabel = nullableString(currentModelLabel)
-	item.CurrentEndpointName = nullableString(currentEndpointName)
-	item.CurrentEndpointBaseURL = nullableString(currentEndpointBaseURL)
 	item.CurrentProxyAPIKeyName = nullableString(currentProxyAPIKeyName)
 	item.CurrentProxyAPIKeyPrefix = nullableString(currentProxyAPIKeyPrefix)
 	return item, nil

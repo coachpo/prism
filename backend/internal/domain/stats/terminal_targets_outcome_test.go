@@ -12,7 +12,7 @@ func TestTerminalTargetRouteAttemptRowMatchesUsageSummary(t *testing.T) {
 	}
 	aggregate.countAttemptOutcome(sql.NullString{})
 
-	item := terminalTargetStatisticFromAggregate(ScopeRouteAttempt, aggregate, QueryCoverage{}, true)
+	item := terminalTargetStatisticFromAggregate(aggregate, QueryCoverage{}, true)
 	counts := [5]int{item.RequestCount, item.HTTPSuccessCount, item.HTTPFailedCount, item.FinalFailedCount, item.ClientDisconnectedCount}
 	if want := [5]int{8, 3, 1, 5, 1}; counts != want {
 		t.Fatalf("expected request/http success/http failed/final failed/client disconnected %v, got %v", want, counts)

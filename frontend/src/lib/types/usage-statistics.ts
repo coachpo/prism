@@ -1,3 +1,43 @@
+import type {
+  ScopeCaliber,
+  ScopeMetricSamples,
+  StatsCoverageByDataset,
+} from "./model-stats";
+
+/** Wire values accepted by usage-series, in the dashboard's selector order. */
+export const OBSERVE_METRICS = [
+  "requests",
+  "errors",
+  "ttft",
+  "output_rate",
+  "tokens",
+  "cache_read_share",
+  "attempts",
+  "final_attempt_latency",
+  "attempt_latency",
+] as const;
+export type ObserveMetric = (typeof OBSERVE_METRICS)[number];
+
+/** Pricing counts are shared by segments, window summaries and series points. */
+export interface PricingReconciliation {
+  pricing_eligible_request_count: number;
+  pricing_ineligible_request_count: number;
+  priced_request_count: number;
+  unpriced_request_count: number;
+  pricing_unknown_request_count: number;
+  unpriced_reason_counts: {
+    PRICING_DISABLED: number;
+    MISSING_TOKEN_USAGE: number;
+    STREAM_USAGE_UNAVAILABLE: number;
+    MISSING_PRICE_DATA: number;
+  };
+  pricing_coverage_state:
+    | "complete"
+    | "partial"
+    | "no_trusted_cost"
+    | "no_eligible";
+}
+
 export const USAGE_SNAPSHOT_PRESETS = ["1h", "6h", "24h", "7d", "30d", "all"] as const;
 export type UsageSnapshotPreset = (typeof USAGE_SNAPSHOT_PRESETS)[number];
 
@@ -9,7 +49,6 @@ export interface UsageStatisticsChartGranularityState {
   latencyTrends: UsageChartGranularity;
   tokenUsageTrends: UsageChartGranularity;
   tokenTypeBreakdown: UsageChartGranularity;
-  costOverview: UsageChartGranularity;
 }
 
 export type UsageStatisticsChartKey = keyof UsageStatisticsChartGranularityState;
@@ -24,11 +63,6 @@ export interface UsageSnapshotTimeRange {
   preset: UsageSnapshotPreset;
   start_at: string | null;
   end_at: string;
-}
-
-export interface UsageSnapshotCurrency {
-  code: string;
-  symbol: string;
 }
 
 export interface UsageSnapshotOverview {
@@ -50,12 +84,11 @@ export interface UsageSnapshotOverview {
   uncategorized_tokens: number;
   average_rpm: number;
   average_tpm: number;
-  total_cost_micros: number;
-  rolling_window_minutes?: number;
-  rolling_request_count?: number;
-  rolling_token_count?: number;
-  rolling_rpm?: number;
-  rolling_tpm?: number;
+  rolling_window_minutes: number;
+  rolling_request_count: number;
+  rolling_token_count: number;
+  rolling_rpm: number;
+  rolling_tpm: number;
 }
 
 export interface UsageRequestTrendPoint {
@@ -133,17 +166,9 @@ export interface UsageTokenTypeBreakdown {
   daily: UsageTokenTypeBreakdownPoint[];
 }
 
-export interface UsageCostOverviewPoint {
-  bucket_start: string;
-  total_cost_micros: number;
-}
-
-export interface UsageCostOverview {
-  total_cost_micros: number;
+export interface UsagePricingCounts {
   priced_request_count: number;
   unpriced_request_count: number;
-  hourly: UsageCostOverviewPoint[];
-  daily: UsageCostOverviewPoint[];
 }
 
 export interface UsageEndpointStatistic {
@@ -155,7 +180,6 @@ export interface UsageEndpointStatistic {
   success_rate: number;
   total_tokens: number;
   avg_output_rate_tps: number | null;
-  total_cost_micros: number;
 }
 
 export interface UsageModelStatistic {
@@ -165,8 +189,8 @@ export interface UsageModelStatistic {
   p95_ttft_ms: number | null;
   success_count: number | null;
   failed_count: number | null;
-   priced_request_count: number | null;
-   unpriced_request_count: number | null;
+  priced_request_count: number | null;
+  unpriced_request_count: number | null;
   request_count: number;
   success_rate: number;
   input_tokens: number | null;
@@ -175,7 +199,6 @@ export interface UsageModelStatistic {
   reasoning_tokens: number | null;
   total_tokens: number;
   avg_output_rate_tps: number | null;
-  total_cost_micros: number;
 }
 
 export interface UsageProxyApiKeyStatistic {
@@ -184,33 +207,21 @@ export interface UsageProxyApiKeyStatistic {
   request_count: number;
   success_rate: number;
   total_tokens: number;
-  total_cost_micros: number;
 }
 
 export interface UsageSnapshotResponse {
   generated_at: string;
   time_range: UsageSnapshotTimeRange;
-  currency: UsageSnapshotCurrency;
   overview: UsageSnapshotOverview;
   request_trends: UsageRequestTrends;
   latency_trends: UsageLatencyTrends;
   token_usage_trends: UsageTokenUsageTrends;
   token_type_breakdown: UsageTokenTypeBreakdown;
-  cost_overview: UsageCostOverview;
+  cost_overview: UsagePricingCounts;
   endpoint_statistics: UsageEndpointStatistic[];
   model_statistics: UsageModelStatistic[];
   proxy_api_key_statistics: UsageProxyApiKeyStatistic[];
-  caliber: {
-    scope: "ingress" | "final_execution" | "route_attempt";
-    [key: string]: unknown;
-  };
-  dataset_coverage: Record<string, unknown>;
-  samples: {
-    observation_count: number;
-    latency_sample_count: number;
-    latency_missing_count: number;
-    cost_sample_count: number;
-    cost_missing_count: number;
-  };
-  known_cost_micros: number | null;
+  caliber: ScopeCaliber;
+  dataset_coverage: StatsCoverageByDataset;
+  samples: ScopeMetricSamples;
 }

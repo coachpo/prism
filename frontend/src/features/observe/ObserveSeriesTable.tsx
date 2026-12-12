@@ -19,9 +19,7 @@ import {
 } from "@/features/observe/seriesMetricStates";
 import type { FragmentState } from "@/features/observe/useObserveFragments";
 import { useLocale } from "@/i18n/useLocale";
-import { formatMoneyMicros } from "@/lib/costing";
 import type { UsageSeriesResponse } from "@/lib/api/observability";
-import { getActiveReportingCurrency } from "@/lib/reportingCurrency";
 import {
   OperatorClippedBadge,
   OperatorMissingValue,
@@ -75,11 +73,6 @@ export function ObserveSeriesTable({
             {metric === "tokens" ? (
               <TableHead className="text-right">
                 {copy.windowTotalColumn} · {copy.tokenCount}
-              </TableHead>
-            ) : null}
-            {metric === "cost" ? (
-              <TableHead className="text-right">
-                {copy.windowTotalColumn} · {copy.cost}
               </TableHead>
             ) : null}
             {metric === "requests" ? (
@@ -153,22 +146,7 @@ export function ObserveSeriesTable({
                   <TableCell className="text-right font-mono tabular-nums">
                     <Cell
                       reason={copy.seriesNoWindowSample}
-                      value={sumWindowValues(
-                        item.points.map((point) => point.total_tokens),
-                      )}
-                    />
-                  </TableCell>
-                ) : null}
-                {metric === "cost" ? (
-                  <TableCell className="text-right font-mono tabular-nums">
-                    <MoneyCell
-                      micros={sumWindowValues(
-                        item.points.map((point) =>
-                          point.known_cost_micros === null
-                            ? null
-                            : Number(point.known_cost_micros),
-                        ),
-                      )}
+                      value={sumWindowTokens(item.points)}
                     />
                   </TableCell>
                 ) : null}
@@ -331,25 +309,11 @@ function Cell({
   return <>{formatNumber(value)}</>;
 }
 
-function sumWindowValues(
-  values: readonly (number | null | undefined)[],
-): number | null {
-  let total = 0;
-  let sawValue = false;
-  for (const value of values) {
-    if (value === null || value === undefined || Number.isNaN(value)) continue;
-    total += value;
-    sawValue = true;
+function sumWindowTokens(points: readonly SeriesPoint[]): number | null {
+  let total: number | null = null;
+  for (const { total_tokens } of points) {
+    if (total_tokens === null) continue;
+    total = total === null ? total_tokens : total + total_tokens;
   }
-  return sawValue ? total : null;
-}
-
-function MoneyCell({ micros }: { micros: number | null }) {
-  const { messages } = useLocale();
-  if (micros === null) {
-    return (
-      <OperatorMissingValue reason={messages.observe.noTrustedCostSample} />
-    );
-  }
-  return <>{formatMoneyMicros(micros, getActiveReportingCurrency().symbol)}</>;
+  return total;
 }

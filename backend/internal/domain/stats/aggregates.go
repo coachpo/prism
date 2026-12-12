@@ -37,7 +37,7 @@ type scopedStatObservation struct {
 	HasReasoningTokens          bool
 	CacheBasisEligible          bool
 	PricingStatus               string
-	TrustedCost                 *int64
+	HasTrustedCost              bool
 	OutputRateTPS               *float64
 	OutputRateState             string
 	OutputRateReason            *string
@@ -94,8 +94,7 @@ func GetStatsSummary(ctx context.Context, exec queryExecutor, params StatsSummar
 }
 
 func loadUsageStatObservations(ctx context.Context, exec queryExecutor, params StatsSummaryParams, scope string, usageBounds QueryBounds, requestBounds QueryBounds) ([]scopedStatObservation, error) {
-	from, to := usageBounds.UsageFrom, usageBounds.UsageTo
-	records, err := loadUsageEventRecords(ctx, exec, params.ProfileID, &from, &to, params.APIFamily, nil, params.EndpointID, params.ConnectionID)
+	records, err := loadUsageEventRecords(ctx, exec, params.ProfileID, usageBounds, params.APIFamily, nil, params.EndpointID, params.ConnectionID)
 	if err != nil {
 		return nil, err
 	}
@@ -133,13 +132,10 @@ func loadUsageStatObservations(ctx context.Context, exec queryExecutor, params S
 			ReasoningTokens: record.ReasoningTokens, HasReasoningTokens: record.HasReasoningTokens,
 			CacheBasisEligible: record.CacheBasisEligible,
 			PricingStatus:      record.PricingStatus,
+			HasTrustedCost:     record.hasTrustedCost(),
 			OutputRateTPS:      requestOutputRateTPS(record.OutputTokens, record.HasOutputTokens, record.OutputRateState, record.OutputDeliverySpanMS),
 			OutputRateState:    record.OutputRateState,
 			OutputRateReason:   record.OutputRateReason,
-		}
-		if record.TrustedKnownCost() && record.HasTotalCostUserCurrencyMicros {
-			cost := record.TotalCostUserCurrencyMicros
-			item.TrustedCost = &cost
 		}
 		if scope == ScopeFinal {
 			if latency, ok := finalLatencies[modelAttemptKey(record.IngressRequestID, *record.FinalAttemptNumber)]; ok {
@@ -270,7 +266,7 @@ func buildScopedStatsSummary(observations []scopedStatObservation, scope string,
 			response.Samples.LatencyMissingCount++
 		}
 		if scope != ScopeRouteAttempt {
-			if observation.TrustedCost != nil {
+			if observation.HasTrustedCost {
 				response.Samples.CostSampleCount++
 			} else if observation.PricingStatus == "priced" || observation.PricingStatus == "unpriced" || observation.PricingStatus == "unknown" {
 				response.Samples.CostMissingCount++
@@ -299,7 +295,7 @@ func buildScopedStatsSummary(observations []scopedStatObservation, scope string,
 			group.missing++
 		}
 		if scope != ScopeRouteAttempt {
-			if observation.TrustedCost != nil {
+			if observation.HasTrustedCost {
 				group.costSamples++
 			} else if observation.PricingStatus == "priced" || observation.PricingStatus == "unpriced" || observation.PricingStatus == "unknown" {
 				group.costMissing++

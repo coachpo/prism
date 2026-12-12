@@ -29,7 +29,7 @@ type TerminalTargetStatisticsParams struct {
 
 // TerminalTargetStatistic is one connection (Terminal Target) row of the
 // bounded endpoint drill-down. HTTP failure, final failure, client
-// disconnects, TTFT, output rate, segment spend, the pricing four states and
+// disconnects, TTFT, output rate, the pricing four states and
 // four reasons, coverage, and recorded ban/admission events all use the same
 // definitions as the model/endpoint tables (OB-28..33).
 type TerminalTargetStatistic struct {
@@ -44,7 +44,6 @@ type TerminalTargetStatistic struct {
 	P95LatencyMS            *int                 `json:"p95_latency_ms"`
 	AvgOutputRateTPS        *float64             `json:"avg_output_rate_tps"`
 	TotalTokens             int                  `json:"total_tokens"`
-	KnownCostMicros         *int64               `json:"known_cost_micros"`
 	PricingStatusCounts     PricingStatusCounts  `json:"pricing_status_counts"`
 	UnpricedReasonCounts    UnpricedReasonCounts `json:"unpriced_reason_counts"`
 	Coverage                QueryCoverage        `json:"coverage"`
@@ -86,7 +85,6 @@ type terminalTargetAggregate struct {
 	outputRateSum           float64
 	eligibleRates           int
 	totalTokens             int
-	totalCostMicros         int64
 	costSamples             int
 	pricingStatus           map[string]int
 	unpricedReasons         map[string]int
@@ -184,7 +182,7 @@ func GetEndpointTerminalTargetStatistics(ctx context.Context, exec queryExecutor
 	eventCoverageComplete := eventWindow.coverage.State == "known" && eventWindow.coverage.Complete && len(eventWindow.coverage.Gaps) == 0
 	all := make([]TerminalTargetStatistic, 0, len(aggregates))
 	for _, aggregate := range aggregates {
-		all = append(all, terminalTargetStatisticFromAggregate(scope, aggregate, primaryCoverage, eventCoverageComplete))
+		all = append(all, terminalTargetStatisticFromAggregate(aggregate, primaryCoverage, eventCoverageComplete))
 	}
 	items := all[min(offset, len(all)):]
 	if len(items) > limit {
@@ -314,7 +312,7 @@ func resolveTerminalTargetCoverageWindow(ctx context.Context, exec queryExecutor
 	return terminalTargetCoverageWindow{bounds: bounds, coverage: QueryCoverageFromActualBounds(bounds, source, actual)}, nil
 }
 
-func terminalTargetStatisticFromAggregate(scope string, aggregate *terminalTargetAggregate, coverage QueryCoverage, eventCoverageComplete bool) TerminalTargetStatistic {
+func terminalTargetStatisticFromAggregate(aggregate *terminalTargetAggregate, coverage QueryCoverage, eventCoverageComplete bool) TerminalTargetStatistic {
 	p50, p95 := percentileContInt(aggregate.ttftValues, 0.50), percentileContInt(aggregate.ttftValues, 0.95)
 	var avgOutputRate *float64
 	if aggregate.eligibleRates > 0 {
@@ -352,10 +350,6 @@ func terminalTargetStatisticFromAggregate(scope string, aggregate *terminalTarge
 		Samples:                 ScopeSampleCounts{ObservationCount: aggregate.requestCount, LatencySampleCount: len(aggregate.ttftValues), LatencyMissingCount: aggregate.requestCount - len(aggregate.ttftValues), CostSampleCount: aggregate.costSamples},
 	}
 	item.Samples.CostMissingCount = aggregate.pricingStatus["unpriced"] + aggregate.pricingStatus["unknown"]
-	if scope == ScopeFinal && aggregate.costSamples > 0 {
-		cost := aggregate.totalCostMicros
-		item.KnownCostMicros = &cost
-	}
 	return item
 }
 
@@ -374,8 +368,6 @@ func loadTerminalTargetAggregates(ctx context.Context, exec queryExecutor, profi
 		final_attempt.attempt_duration_ms,
 		usage_request_events.output_tokens,
 		COALESCE(usage_request_events.total_tokens, 0),
-		COALESCE(usage_request_events.total_cost_user_currency_micros, 0),
-		usage_request_events.pricing_status,
 		usage_request_events.pricing_evidence_trust,
 		usage_request_events.output_rate_state,
 		usage_request_events.output_delivery_span_ms,
@@ -414,14 +406,12 @@ func loadTerminalTargetAggregates(ctx context.Context, exec queryExecutor, profi
 		var ttftMS sql.NullInt32
 		var outputTokens sql.NullInt32
 		var totalTokens int
-		var totalCostMicros int64
-		var rawPricingStatus sql.NullString
 		var pricingEvidenceTrust sql.NullString
 		var outputRateState sql.NullString
 		var outputDeliverySpanMS sql.NullInt32
 		var createdAt time.Time
 		var rowEndpointID sql.NullInt32
-		if err := rows.Scan(&connectionID, &connectionLabel, &statusCode, &successFlag, &streamOutcome, &pricingStatus, &unpricedReason, &ttftMS, &outputTokens, &totalTokens, &totalCostMicros, &rawPricingStatus, &pricingEvidenceTrust, &outputRateState, &outputDeliverySpanMS, &createdAt, &rowEndpointID); err != nil {
+		if err := rows.Scan(&connectionID, &connectionLabel, &statusCode, &successFlag, &streamOutcome, &pricingStatus, &unpricedReason, &ttftMS, &outputTokens, &totalTokens, &pricingEvidenceTrust, &outputRateState, &outputDeliverySpanMS, &createdAt, &rowEndpointID); err != nil {
 			return nil, fmt.Errorf("scan terminal-target usage event: %w", err)
 		}
 		aggregate, ok := aggregates[connectionID]
@@ -458,9 +448,7 @@ func loadTerminalTargetAggregates(ctx context.Context, exec queryExecutor, profi
 			aggregate.eligibleRates++
 		}
 		aggregate.totalTokens += totalTokens
-		// Canonical money: only priced+trusted (trusted zero distinct from no trusted sample).
-		if rawPricingStatus.Valid && pricingEvidenceTrust.Valid && strings.TrimSpace(rawPricingStatus.String) == "priced" && strings.TrimSpace(pricingEvidenceTrust.String) == "trusted" {
-			aggregate.totalCostMicros += totalCostMicros
+		if strings.TrimSpace(pricingStatus) == "priced" && pricingEvidenceTrust.Valid && strings.TrimSpace(pricingEvidenceTrust.String) == "trusted" {
 			aggregate.costSamples++
 		}
 		status := "unknown"

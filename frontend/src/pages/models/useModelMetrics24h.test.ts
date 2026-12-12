@@ -14,37 +14,35 @@ const models = [{ id: 7, model_id: "gpt-4o-mini" } as ModelConfigListItem];
 
 const block = (
   scope: "ingress" | "final_execution" | "route_attempt",
-  overrides: Record<string, unknown> = {},
+  requestCount = 12,
 ) => ({
-  request_count: 12,
+  request_count: requestCount,
   success_rate: 99.5,
   p95_latency_ms: 340,
-  known_cost_micros: scope === "route_attempt" ? null : 5_000,
   caliber: {
     scope,
     grain: scope,
     identity_basis: scope,
     outcome_basis: scope === "route_attempt" ? "attempt" : "finalized_ingress",
     latency_basis: "attempt_duration",
-    cost_basis: scope === "route_attempt" ? "none" : "trusted_served_final",
+    cost_basis: scope === "route_attempt" ? "none" : "served_final_trusted_cost",
     datasets: [],
   },
   samples: {
-    observation_count: 12,
-    latency_sample_count: 12,
+    observation_count: requestCount,
+    latency_sample_count: requestCount,
     latency_missing_count: 0,
-    cost_sample_count: scope === "route_attempt" ? 0 : 12,
-    cost_missing_count: scope === "route_attempt" ? 12 : 0,
+    cost_sample_count: scope === "route_attempt" ? 0 : requestCount,
+    cost_missing_count: 0,
   },
-  ...overrides,
 });
 
 const response = () => ({
   items: [{
     model_id: "gpt-4o-mini",
     ingress: block("ingress"),
-    final_execution: block("final_execution", { request_count: 9 }),
-    route_attempt: block("route_attempt", { request_count: 18 }),
+    final_execution: block("final_execution", 9),
+    route_attempt: block("route_attempt", 18),
   }],
   coverage: { quality: {}, spending: {} },
 });
@@ -76,7 +74,7 @@ describe("model telemetry data truth", () => {
     });
     expect(result.current.modelMetricsByScope[7]?.ingress.success_rate).toBe(99.5);
     expect(result.current.modelMetricsByScope[7]?.final_execution.request_count_24h).toBe(9);
-    expect(result.current.modelMetricsByScope[7]?.route_attempt.known_cost_micros).toBeNull();
+    expect(result.current.modelMetricsByScope[7]?.route_attempt.samples?.observation_count).toBe(18);
   });
 
   it("reports genuinely absent metrics as null rather than zero", async () => {
@@ -91,7 +89,6 @@ describe("model telemetry data truth", () => {
       success_rate: null,
       request_count_24h: null,
       p95_latency_ms: null,
-      known_cost_micros: null,
       caliber: null,
       samples: null,
     });

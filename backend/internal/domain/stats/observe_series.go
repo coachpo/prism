@@ -14,17 +14,16 @@ import (
 // ---- usage-series ----
 
 type SeriesPoint struct {
-	BucketStart             string  `json:"bucket_start"`
-	RequestCount            int     `json:"request_count"`
-	HTTPSuccessCount        int     `json:"http_success_count"`
-	HTTPFailedCount         int     `json:"http_failed_count"`
-	FailedCount             int     `json:"failed_count"`
-	ClientDisconnectedCount int     `json:"client_disconnected_count"`
-	TTFTSampleCount         int     `json:"ttft_sample_count"`
-	P50TTFTMS               *int    `json:"p50_ttft_ms"`
-	P95TTFTMS               *int    `json:"p95_ttft_ms"`
-	TotalTokens             *int64  `json:"total_tokens"`
-	KnownCostMicros         *string `json:"known_cost_micros"`
+	BucketStart             string `json:"bucket_start"`
+	RequestCount            int    `json:"request_count"`
+	HTTPSuccessCount        int    `json:"http_success_count"`
+	HTTPFailedCount         int    `json:"http_failed_count"`
+	FailedCount             int    `json:"failed_count"`
+	ClientDisconnectedCount int    `json:"client_disconnected_count"`
+	TTFTSampleCount         int    `json:"ttft_sample_count"`
+	P50TTFTMS               *int   `json:"p50_ttft_ms"`
+	P95TTFTMS               *int   `json:"p95_ttft_ms"`
+	TotalTokens             *int64 `json:"total_tokens"`
 	// Output rate keeps the usage-summary caliber: only persisted measured
 	// evidence with an output-token numerator and positive visible-delivery
 	// span produces a per-request tok/s value, averaged with equal request
@@ -82,7 +81,7 @@ ORDER BY request_count DESC, entity_id ASC
 // LoadUsageSeries executes the two-statement main chart aggregate: statement 1
 // selects Top entity IDs; statement 2 builds buckets for those entities plus
 // the re-aggregated Other remainder.
-func LoadUsageSeries(ctx context.Context, exec queryExecutor, profileID int, scope string, bounds QueryBounds, usageCoverage Coverage, requestCoverage Coverage, metric string, groupBy string, interval string, seriesLimit int, referenceNow time.Time, reportCurrencyCode string, reportCurrencySymbol string) (UsageSeriesResult, error) {
+func LoadUsageSeries(ctx context.Context, exec queryExecutor, profileID int, scope string, bounds QueryBounds, usageCoverage Coverage, requestCoverage Coverage, metric string, groupBy string, interval string, seriesLimit int, referenceNow time.Time) (UsageSeriesResult, error) {
 	normalizedScope, err := NormalizeScope(scope)
 	if err != nil {
 		return UsageSeriesResult{}, err
@@ -320,7 +319,6 @@ WITH classified AS (
 		unpriced_reason,
 			%s AS ttft_ms,
 		total_tokens,
-		CASE WHEN pricing_status = 'priced' AND pricing_evidence_trust = 'trusted' THEN total_cost_user_currency_micros END AS trusted_cost,
 			`+outputRateTPSSQL+` AS output_rate_tps,
 		`+cacheBasisEligibleSQL+` AS cache_basis_eligible,
 		input_tokens,
@@ -342,7 +340,6 @@ SELECT
 	percentile_cont(0.50) WITHIN GROUP (ORDER BY ttft_ms) FILTER (WHERE outcome_detail = 'completed' AND ttft_ms >= 0) AS p50,
 	percentile_cont(0.95) WITHIN GROUP (ORDER BY ttft_ms) FILTER (WHERE outcome_detail = 'completed' AND ttft_ms >= 0) AS p95,
 	SUM(total_tokens) AS total_tokens,
-	SUM(trusted_cost) AS trusted_cost,
 	COUNT(output_rate_tps)::int AS output_rate_samples,
 	AVG(output_rate_tps) AS avg_output_rate,
 	COUNT(*) FILTER (WHERE cache_basis_eligible)::int AS cache_basis_requests,
@@ -407,12 +404,12 @@ func loadSeriesBuckets(ctx context.Context, exec queryExecutor, profileID int, b
 		var row bucketRow
 		var p50, p95 *float64
 		var avgOutputRate *float64
-		var tokens, cost *int64
+		var tokens *int64
 		var cacheBasisInput, cacheBasisRead, cacheBasisCreation *int64
 		var bucketStart time.Time
 		var priced, unpriced, ineligible, unknown, reasonDisabled, reasonUsage, reasonStream, reasonData, httpFailed, streamFailed, clientDisconnected, ttftSamples int
 		var outputRateSamples, cacheBasisRequests int
-		if err := rows.Scan(&row.entityLabel, &row.entityID, &bucketStart, &row.point.RequestCount, &httpFailed, &streamFailed, &clientDisconnected, &ttftSamples, &p50, &p95, &tokens, &cost, &outputRateSamples, &avgOutputRate, &cacheBasisRequests, &cacheBasisInput, &cacheBasisRead, &cacheBasisCreation, &priced, &unpriced, &ineligible, &unknown, &reasonDisabled, &reasonUsage, &reasonStream, &reasonData); err != nil {
+		if err := rows.Scan(&row.entityLabel, &row.entityID, &bucketStart, &row.point.RequestCount, &httpFailed, &streamFailed, &clientDisconnected, &ttftSamples, &p50, &p95, &tokens, &outputRateSamples, &avgOutputRate, &cacheBasisRequests, &cacheBasisInput, &cacheBasisRead, &cacheBasisCreation, &priced, &unpriced, &ineligible, &unknown, &reasonDisabled, &reasonUsage, &reasonStream, &reasonData); err != nil {
 			return nil, err
 		}
 		row.point.OutputRateSampleCount = outputRateSamples
@@ -430,10 +427,6 @@ func loadSeriesBuckets(ctx context.Context, exec queryExecutor, profileID int, b
 		row.point.P50TTFTMS = roundIntPointer(p50)
 		row.point.P95TTFTMS = roundIntPointer(p95)
 		row.point.TotalTokens = tokens
-		if cost != nil {
-			value := fmt.Sprintf("%d", *cost)
-			row.point.KnownCostMicros = &value
-		}
 		reconciliation := NewPricingReconciliation()
 		reconciliation.EligibleRequestCount = priced + unpriced + unknown
 		reconciliation.IneligibleRequestCount = ineligible

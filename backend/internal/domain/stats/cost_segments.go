@@ -88,6 +88,14 @@ END`
 // Observe aggregates, and all retained-history filters.
 var canonicalCostSegmentKeySQL = canonicalCostSegmentKeySQLFor("")
 
+// Unknown currency is a counting bucket, not a monetary unit. Filter only
+// the sum so the request and pricing counts still include those rows.
+// SUM returns NULL without a qualifying amount and "0" for a trusted zero.
+const knownSegmentCostSQL = `SUM(total_cost_user_currency_micros) FILTER (
+	WHERE canonical_segment_key <> 'l.__unknown__'
+		AND pricing_status = 'priced' AND pricing_evidence_trust = 'trusted'
+)::text`
+
 var costSegmentClassifiedEventsCTE = `WITH classified AS (
 		SELECT *,
 			` + canonicalCostSegmentKeySQL + ` AS canonical_segment_key
@@ -134,8 +142,7 @@ func ListCostSegments(ctx context.Context, exec queryExecutor, params CostSegmen
 			COUNT(*) FILTER (WHERE pricing_status = 'unpriced' AND unpriced_reason = 'MISSING_TOKEN_USAGE') AS missing_token_usage,
 			COUNT(*) FILTER (WHERE pricing_status = 'unpriced' AND unpriced_reason = 'STREAM_USAGE_UNAVAILABLE') AS stream_usage_unavailable,
 			COUNT(*) FILTER (WHERE pricing_status = 'unpriced' AND unpriced_reason = 'MISSING_PRICE_DATA') AS missing_price_data,
-			COALESCE(SUM(total_cost_user_currency_micros) FILTER (WHERE pricing_status = 'priced' AND pricing_evidence_trust = 'trusted'), 0) AS trusted_cost_micros,
-			COUNT(total_cost_user_currency_micros) FILTER (WHERE pricing_status = 'priced' AND pricing_evidence_trust = 'trusted') AS trusted_cost_samples,
+			`+knownSegmentCostSQL+` AS known_cost_micros,
 			ARRAY_AGG(report_currency_symbol ORDER BY created_at, id)
 				FILTER (WHERE report_currency_symbol IS NOT NULL AND report_currency_symbol <> '') AS observed_symbols,
 			COALESCE((
@@ -143,13 +150,12 @@ func ListCostSegments(ctx context.Context, exec queryExecutor, params CostSegmen
 					'card_role', role_rows.pricing_card_role,
 					'request_count', role_rows.request_count,
 					'priced_request_count', role_rows.priced_request_count,
-					'known_cost_micros', CASE WHEN grouped.canonical_segment_key <> 'l.__unknown__' AND role_rows.priced_request_count > 0 AND role_rows.trusted_cost_samples > 0 THEN role_rows.trusted_cost_micros::text END
+					'known_cost_micros', role_rows.known_cost_micros
 				) ORDER BY role_rows.pricing_card_role)
 				FROM (
 					SELECT pricing_card_role, COUNT(*)::int AS request_count,
 						COUNT(*) FILTER (WHERE pricing_status = 'priced')::int AS priced_request_count,
-						COALESCE(SUM(total_cost_user_currency_micros) FILTER (WHERE pricing_status = 'priced' AND pricing_evidence_trust = 'trusted'), 0) AS trusted_cost_micros,
-						COUNT(total_cost_user_currency_micros) FILTER (WHERE pricing_status = 'priced' AND pricing_evidence_trust = 'trusted')::int AS trusted_cost_samples
+						`+knownSegmentCostSQL+` AS known_cost_micros
 					FROM classified AS role_events
 					WHERE role_events.canonical_segment_key = grouped.canonical_segment_key
 						AND role_events.pricing_selection_state = 'selected'
@@ -167,8 +173,6 @@ func ListCostSegments(ctx context.Context, exec queryExecutor, params CostSegmen
 	segments := make([]CurrencyCostSegment, 0)
 	for rows.Next() {
 		var segment CurrencyCostSegment
-		var trustedCost int64
-		var trustedCostSamples int
 		var observedSymbols []string
 		var displaySymbol *string
 		var roleBreakdownJSON []byte
@@ -186,8 +190,7 @@ func ListCostSegments(ctx context.Context, exec queryExecutor, params CostSegmen
 			&segment.UnpricedReasonCounts.MISSING_TOKEN_USAGE,
 			&segment.UnpricedReasonCounts.STREAM_USAGE_UNAVAILABLE,
 			&segment.UnpricedReasonCounts.MISSING_PRICE_DATA,
-			&trustedCost,
-			&trustedCostSamples,
+			&segment.KnownCostMicros,
 			&observedSymbols,
 			&roleBreakdownJSON,
 		); err != nil {
@@ -222,10 +225,6 @@ func ListCostSegments(ctx context.Context, exec queryExecutor, params CostSegmen
 			segment.CurrencyAttribution = "legacy_unknown"
 		}
 		segment.PricingCoverageState = deriveCoverageState(segment.PricingEligibleRequestCount, segment.PricedRequestCount, segment.UnpricedRequestCount, segment.PricingUnknownRequestCount)
-		if segment.PricedRequestCount > 0 && trustedCostSamples > 0 {
-			cost := int64String(trustedCost)
-			segment.KnownCostMicros = &cost
-		}
 		segments = append(segments, segment)
 	}
 	if err := rows.Err(); err != nil {
