@@ -24,4 +24,4 @@ For the combined run, export `PRISM_OPENCODE_BINARY` (absolute binary path), `PR
 go test -timeout 10m ./tests/runtime -run '^(TestPiClientRegistration|TestOpenCodeProviderRoundTrip)$' -count=1 -json
 ```
 
-Both scenarios assessed through `abd8d9607bf6e8ba65e50f2f2748078420869f2b`. Only unrelated backend UTC test fixtures changed since the passing revision.
+Both scenarios assessed through `4dc564dc3f459b2664cbf7d9a7997f689980a88b`. The client versions, export renderers and gateway operation mapping were unchanged. Real client checks were not rerun.

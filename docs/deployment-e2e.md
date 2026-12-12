@@ -25,6 +25,6 @@ When the [operator SQL, qualification rules or runbook](operations.md#direct-req
 go test -timeout 30m ./tests/integration -run '^TestDirectRequestEntryReclassificationPlan$' -count=1 -json
 ```
 
-Last passed: `abd8d9607bf6e8ba65e50f2f2748078420869f2b`, macOS arm64, Go 1.26.12, disposable PostgreSQL 16, exit 0. All 19 cases passed: source binding and rollback-only preview, apply and repeat no-op with both existing and missing edges, and 16 rejected precondition, inventory, compatibility, graph and identity cases with unchanged state.
+Last passed: `4dc564dc3f459b2664cbf7d9a7997f689980a88b`, macOS arm64, Go 1.26.12, disposable PostgreSQL 16. The integration package passed in the full backend regression run (`go test -count=1 -timeout 30m`, exit 0), including the rollback-only preview, repeat no-op and rejection cases.
 
 Instance execution is unverified. Only the authorized operator's before/after inventory, backup, no-op preview and [post-commit checks](operations.md#reclassification-post-commit-verification) establish that outcome.
