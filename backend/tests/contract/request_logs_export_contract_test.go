@@ -23,6 +23,7 @@ func TestRequestLogCSVExportContract(t *testing.T) {
 	now := time.Now().UTC()
 	ensureContractTestLogPartitions(t, harness,
 		contractTestLogPartitionFor("request_logs", now),
+		contractTestLogPartitionFor("request_logs", now.Add(2*time.Minute)),
 		contractTestLogPartitionFor("usage_request_events", now),
 	)
 	var clientRuleID int
@@ -200,7 +201,8 @@ func TestRequestLogCSVExportTooLarge(t *testing.T) {
 	harness := newS15ContractHarness(t)
 	profileID := modelLoadDefaultProfileID(t, harness)
 	now := time.Now().UTC()
-	ensureContractTestLogPartitions(t, harness, contractTestLogPartitionFor("request_logs", now))
+	createdAt := now.Add(time.Second)
+	ensureContractTestLogPartitions(t, harness, contractTestLogPartitionFor("request_logs", createdAt))
 
 	// Seed 100,001 rows (well below the cap for a unit-ish contract test? No:
 	// the cap test needs >100k rows; seed them in one batch.)
@@ -214,9 +216,9 @@ func TestRequestLogCSVExportTooLarge(t *testing.T) {
 		}
 		values := make([]string, 0, count)
 		for index := 0; index < count; index++ {
-			values = append(values, fmt.Sprintf("(%d, 'export-bulk', 'openai', 'bulk-%d', 1, 'upstream', 'runtime_scrubbed', 200, 100, FALSE, TRUE, 'ineligible', 'trusted', '/v1/chat/completions', now() + interval '1 second')", profileID, inserted+index))
+			values = append(values, fmt.Sprintf("(%d, 'export-bulk', 'openai', 'bulk-%d', 1, 'upstream', 'runtime_scrubbed', 200, 100, FALSE, TRUE, 'ineligible', 'trusted', '/v1/chat/completions', $1)", profileID, inserted+index))
 		}
-		if _, err := harness.conn.Exec(context.Background(), `INSERT INTO request_logs (profile_id, model_id, api_family, ingress_request_id, attempt_number, row_kind, url_scrub_provenance, upstream_status_code, attempt_duration_ms, is_stream, success_flag, pricing_status, pricing_evidence_trust, request_path, created_at) VALUES `+strings.Join(values, ",")); err != nil {
+		if _, err := harness.conn.Exec(context.Background(), `INSERT INTO request_logs (profile_id, model_id, api_family, ingress_request_id, attempt_number, row_kind, url_scrub_provenance, upstream_status_code, attempt_duration_ms, is_stream, success_flag, pricing_status, pricing_evidence_trust, request_path, created_at) VALUES `+strings.Join(values, ","), createdAt); err != nil {
 			t.Fatalf("seed bulk export rows at %d: %v", inserted, err)
 		}
 		inserted += count
@@ -291,8 +293,8 @@ func TestRequestLogCSVExportSnapshotStableUnderConcurrentInserts(t *testing.T) {
 			}
 			concurrentID := fmt.Sprintf("snap-concurrent-%d", counter)
 			if _, err := harness.conn.Exec(context.Background(), `INSERT INTO request_logs (profile_id, model_id, api_family, ingress_request_id, attempt_number, row_kind, url_scrub_provenance, upstream_status_code, attempt_duration_ms, is_stream, success_flag, pricing_status, pricing_evidence_trust, request_path, created_at)
-				VALUES ($1, 'snap-model', 'openai', $2, 1, 'upstream', 'runtime_scrubbed', 200, 100, FALSE, TRUE, 'ineligible', 'trusted', '/v1/chat/completions', now())`,
-				profileID, concurrentID); err != nil {
+				VALUES ($1, 'snap-model', 'openai', $2, 1, 'upstream', 'runtime_scrubbed', 200, 100, FALSE, TRUE, 'ineligible', 'trusted', '/v1/chat/completions', $3)`,
+				profileID, concurrentID, now); err != nil {
 				t.Errorf("concurrent insert: %v", err)
 				return
 			}

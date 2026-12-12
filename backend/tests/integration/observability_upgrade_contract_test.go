@@ -98,6 +98,7 @@ func TestObservabilityUpgradeBackfillInterruptedResume(t *testing.T) {
 
 	now := time.Now().UTC()
 	ensureUpgradeLogPartitions(t, testContext, pool, "request_logs", now)
+	ensureUpgradeLogPartitions(t, testContext, pool, "request_logs", now.Add(time.Minute))
 	// Seed two legacy request logs; simulate a partial first batch by
 	// committing a scrubbed first row plus a cursor past it with the domain
 	// still running, so a restart must resume from the second row.

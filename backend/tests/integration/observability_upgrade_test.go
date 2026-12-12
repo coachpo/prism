@@ -198,7 +198,8 @@ func TestObservabilityUpgradeBackfillDomainsReady(t *testing.T) {
 	profileID := loadUpgradeDefaultProfileID(t, testContext, pool)
 	now := time.Now().UTC()
 	ensureUpgradeLogPartitions(t, testContext, pool, "request_logs", now)
-	ensureUpgradeLogPartitions(t, testContext, pool, "audit_logs", now)
+	ensureUpgradeLogPartitions(t, testContext, pool, "request_logs", now.Add(time.Minute))
+	ensureUpgradeLogPartitions(t, testContext, pool, "audit_logs", now.Add(-2*time.Minute))
 
 	// Seed legacy rows: a request log with raw-ish metadata + base URL, and an
 	// audit log with raw header shadows and a query-bearing URL.
@@ -422,9 +423,9 @@ func runUpgradeStartup(t *testing.T, ctx context.Context, databaseURL string) st
 func ensureUpgradeLogPartitions(t *testing.T, ctx context.Context, pool *pgxpool.Pool, tableName string, timestamp time.Time) {
 	t.Helper()
 	day := timestamp.UTC().Truncate(24 * time.Hour)
-	start := day.Format("2006-01-02")
-	end := day.Add(24 * time.Hour).Format("2006-01-02")
-	partitionName := fmt.Sprintf("%s_%s", tableName, strings.ReplaceAll(start, "-", ""))
+	start := day.Format(time.RFC3339)
+	end := day.Add(24 * time.Hour).Format(time.RFC3339)
+	partitionName := fmt.Sprintf("%s_%s", tableName, day.Format("20060102"))
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s PARTITION OF %s FOR VALUES FROM ('%s') TO ('%s')`, partitionName, tableName, start, end)); err != nil {
 		t.Fatalf("ensure partition %s for %s: %v", partitionName, tableName, err)
 	}

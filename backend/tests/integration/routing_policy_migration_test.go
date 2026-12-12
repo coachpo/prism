@@ -319,11 +319,11 @@ func TestRoutingPolicyEventsIdentityMigration(t *testing.T) {
 	// Columns are nullable on the parent and propagate to existing partitions.
 	assertColumnNullable(t, testContext, conn, "loadbalance_events", "admission_reason")
 	assertColumnNullable(t, testContext, conn, "loadbalance_events", "model_config_id")
-	partition := ensureDailyLogPartition(t, testContext, conn, "loadbalance_events", time.Now().UTC(), "identity")
+	now := time.Now().UTC()
+	partition := ensureDailyLogPartition(t, testContext, conn, "loadbalance_events", now, "identity")
 	assertColumnNullable(t, testContext, conn, partition, "admission_reason")
 	assertColumnNullable(t, testContext, conn, partition, "model_config_id")
 
-	now := time.Now().UTC()
 	profileID := seedMigrationProfile(t, testContext, conn, "events", now)
 
 	// Writer invariants: admission rows carry allowlisted reason and NULL

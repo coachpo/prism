@@ -19,7 +19,10 @@ func TestCostSegmentsCatalogue(t *testing.T) {
 	harness := newS15ContractHarness(t)
 	profileID := modelLoadDefaultProfileID(t, harness)
 	now := time.Now().UTC()
-	ensureContractTestLogPartitions(t, harness, contractTestLogPartitionFor("usage_request_events", now))
+	ensureContractTestLogPartitions(t, harness,
+		contractTestLogPartitionFor("usage_request_events", now),
+		contractTestLogPartitionFor("usage_request_events", now.Add(4*time.Minute)),
+	)
 
 	// Segment e.2: 1 priced trusted cost, then 2 unpriced rows whose symbols
 	// are $, US$, $ so full-symbol ordering must deduplicate the later repeat.
