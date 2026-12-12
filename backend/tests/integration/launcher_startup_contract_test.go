@@ -157,12 +157,16 @@ func preflightDockerCompose(t *testing.T) {
 
 func preflightLauncherPort(t *testing.T, port int) {
 	t.Helper()
-	listener, err := net.Listen("tcp4", fmt.Sprintf(":%d", port))
-	if err != nil {
-		t.Skipf("start.sh launcher preflight requires local port %d to be available: %v", port, err)
-	}
-	if err := listener.Close(); err != nil {
-		t.Skipf("start.sh launcher preflight could not release local port %d: %v", port, err)
+	// start.sh refuses any listener on the port. On macOS a wildcard bind still
+	// succeeds beside a listener bound only to loopback, so check both.
+	for _, address := range []string{fmt.Sprintf(":%d", port), fmt.Sprintf("127.0.0.1:%d", port)} {
+		listener, err := net.Listen("tcp4", address)
+		if err != nil {
+			t.Skipf("start.sh launcher preflight requires local port %d to be available: %v", port, err)
+		}
+		if err := listener.Close(); err != nil {
+			t.Skipf("start.sh launcher preflight could not release local port %d: %v", port, err)
+		}
 	}
 }
 
