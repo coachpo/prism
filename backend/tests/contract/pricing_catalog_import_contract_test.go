@@ -283,6 +283,11 @@ func TestCatalogPricingPreviewCarriesFullSourceEvidence(t *testing.T) {
 		"model_config_id": modelConfigID, "provider_id": "openai", "catalog_model_id": "gpt-long", "connection_ids": []int{},
 	})
 	tierPlan := asMap(t, tierImported.preview["plan"])
+	for _, plan := range []map[string]any{asMap(t, preview["plan"]), tierPlan} {
+		if blockers, ok := plan["incompatibilities"].([]any); !ok || len(blockers) != 0 {
+			t.Fatalf("compatible %s preview must expose an empty incompatibilities array, got %#v", plan["template_kind"], plan["incompatibilities"])
+		}
+	}
 	if tierPlan["template_kind"] != "tiered" {
 		t.Fatalf("single context tier must preview as tiered: %+v", tierPlan)
 	}

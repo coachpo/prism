@@ -23,7 +23,7 @@ func loadCurrencyMigrationPreviewPage(items []currencyMigrationPreviewItem, limi
 	if end > len(items) {
 		end = len(items)
 	}
-	pageItems := append([]currencyMigrationPreviewItem(nil), items[start:end]...)
+	pageItems := append([]currencyMigrationPreviewItem{}, items[start:end]...)
 	page := currencyMigrationPreviewPage{Items: pageItems, TotalCount: len(items), Limit: limit, HasMore: end < len(items)}
 	if page.HasMore && len(pageItems) > 0 {
 		placeholder := "pending"

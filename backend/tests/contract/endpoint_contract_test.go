@@ -561,6 +561,11 @@ func TestEndpointVerifyClassificationAndZeroSideEffects(t *testing.T) {
 	defer anthropicServer.Close()
 	geminiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1beta/models" && r.URL.Query().Get("pageSize") == "1" {
+			bearer, apiKey := r.Header.Get("Authorization"), r.Header.Get("X-Goog-Api-Key")
+			if !(bearer == "Bearer sk-gemini" && apiKey == "" || bearer == "" && apiKey == "gemini-probe-key") {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"models":[{"name":"models/gemini-2.0-flash"}]}`))
 			return
@@ -596,6 +601,7 @@ func TestEndpointVerifyClassificationAndZeroSideEffects(t *testing.T) {
 	openaiEndpointID := createEndpoint("Verify OpenAI", openaiServer.URL, "sk-verify-key")
 	anthropicEndpointID := createEndpoint("Verify Anthropic", anthropicServer.URL, "sk-anthropic")
 	geminiEndpointID := createEndpoint("Verify Gemini", geminiServer.URL, "sk-gemini")
+	keyEndpointID := createEndpoint("Verify Gemini API key", geminiServer.URL+"/", "gemini-probe-key")
 	failureEndpointID := createEndpoint("Verify Failure", failureServer.URL, "sk-fail")
 
 	beforeCounts := countVerifySideEffectRows(t, harness)
@@ -618,6 +624,19 @@ func TestEndpointVerifyClassificationAndZeroSideEffects(t *testing.T) {
 		}
 		if verify["api_key_fingerprint"] == nil {
 			t.Fatalf("expected fingerprint in verify response, got %+v", verify)
+		}
+	}
+
+	// The verification scheme is selected per probe, not saved on the Endpoint.
+	probePath := fmt.Sprintf("/api/endpoints/%d/verify", keyEndpointID)
+	for _, test := range []struct{ scheme, outcome string }{
+		{"gemini_api_key", "verified"}, {"gemini", "authentication_failed"},
+	} {
+		probe := requestJSONStatus[map[string]any](t, harness, http.MethodPost, probePath, map[string]any{
+			"api_family": "gemini", "auth_type": test.scheme, "expected_config_revision": 1,
+		}, modelHeader(defaultProfileID), http.StatusOK)
+		if probe["auth_type"] != test.scheme || probe["outcome"] != test.outcome || probe["is_current"] != true || jsonInt(t, probe["config_revision"]) != 1 || probe["api_key_fingerprint"] == nil {
+			t.Fatalf("unexpected verification result for %s: %v", test.scheme, probe["outcome"])
 		}
 	}
 

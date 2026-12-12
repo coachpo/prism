@@ -3,8 +3,73 @@ package contracttest
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"testing"
 )
+
+func TestCurrencyMigrationPreviewWithoutTemplates(t *testing.T) {
+	harness := newS11ContractHarness(t)
+	headers := modelHeader(modelLoadDefaultProfileID(t, harness))
+	settings := requestJSONStatus[map[string]any](t, harness, http.MethodGet, "/api/settings/costing", nil, headers, http.StatusOK)
+	draft := requestJSONStatus[map[string]any](t, harness, http.MethodPost, "/api/settings/costing/currency-migration-drafts", map[string]any{
+		"draft_id": "62c93c10-4e84-4b79-ac48-70e961ee3fb7", "migration_operation_id": "6f005c15-492a-4023-9387-2422d6299a71",
+		"operation_kind": "currency_cutover", "target_currency_code": "EUR", "target_currency_symbol": "€",
+		"expected_reporting_currency_epoch": 1, "expected_settings_updated_at": settings["updated_at"],
+	}, headers, http.StatusCreated)
+	sealed := requestJSONStatus[map[string]any](t, harness, http.MethodPost, "/api/settings/costing/currency-migration-drafts/"+draft["draft_id"].(string)+"/seal", nil, headers, http.StatusOK)
+	preview := requestJSONStatus[map[string]any](t, harness, http.MethodPost, "/api/settings/costing/currency-migrations/preview", map[string]any{
+		"operation_kind": "currency_cutover", "migration_operation_id": sealed["migration_operation_id"], "draft_id": sealed["draft_id"], "draft_hash": sealed["draft_hash"],
+	}, headers, http.StatusOK)
+	page := asMap(t, preview["template_page"])
+	if items, ok := page["items"].([]any); !ok || len(items) != 0 || page["next_cursor"] != nil || preview["committable"] != true {
+		t.Fatalf("expected a committable empty preview with an items array, got %#v", page)
+	}
+}
+
+func seedUnusedFXInventory(t *testing.T, h *contractHarness, profileID int) {
+	t.Helper()
+	_, err := h.conn.Exec(context.Background(), `WITH inventory AS (
+		INSERT INTO pricing_migration_inventories (profile_id, generation, settings_generation, epoch_generation, template_generation,
+			reference_generation, issue_codes, fx_evidence_count, fx_assessment_count, fx_evidence_hash_root, legacy_fx_source_count, created_at)
+		VALUES ($1, 1, 1, 1, 1, 1, '{unused_fx_evidence}', 1, 1, md5('row'), 1, now()) RETURNING inventory_id
+	), evidence AS (
+		INSERT INTO currency_migration_legacy_fx_evidence (inventory_id, source_fx_row_id, profile_id, model_id, endpoint_id,
+			fx_rate, source_created_at, source_updated_at, row_hash, recorded_at)
+		SELECT inventory_id, 1, $1, 'unused', 1, '1', now(), now(), 'row', now() FROM inventory RETURNING legacy_fx_evidence_id
+	)
+	INSERT INTO currency_migration_legacy_fx_assessments (legacy_fx_evidence_id, attribution, scan_proof_code, scan_proof_hash, evaluated_at)
+	SELECT legacy_fx_evidence_id, 'unused', 'zero_dependency_scan', 'proof', now() FROM evidence`, profileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCurrencyMigrationArchiveWithActiveTemplate(t *testing.T) {
+	h := newS11ContractHarness(t)
+	profileID := modelLoadDefaultProfileID(t, h)
+	headers := modelHeader(profileID)
+	template := insertContractPricingTemplate(t, h, profileID, "Active template")
+	seedUnusedFXInventory(t, h, profileID)
+	const costing = "/api/settings/costing"
+	current := requestJSONStatus[map[string]any](t, h, http.MethodGet, costing, nil, headers, http.StatusOK)
+	inventory := asMap(t, current["pricing_migration_inventory"])
+	request := map[string]any{
+		"operation_kind": "archive_unused_fx", "migration_operation_id": "9ef90410-2bb5-4311-b206-af0b24b2c865",
+		"expected_inventory_id": inventory["inventory_id"], "expected_inventory_hash": inventory["inventory_hash"],
+		"expected_inventory_generation": inventory["generation"], "expected_reporting_currency_epoch": 1, "expected_settings_updated_at": current["updated_at"],
+	}
+	preview := requestJSONStatus[map[string]any](t, h, http.MethodPost, costing+"/currency-migrations/preview", request, headers, http.StatusOK)
+	request["preview_hash"] = "stale"
+	requestJSONStatus[map[string]any](t, h, http.MethodPost, costing+"/currency-migrations/commit", request, headers, http.StatusConflict)
+	request["preview_hash"] = preview["preview_hash"]
+	result := requestJSONStatus[map[string]any](t, h, http.MethodPost, costing+"/currency-migrations/commit", request, headers, http.StatusOK)
+	after := requestJSONStatus[map[string]any](t, h, http.MethodGet, costing, nil, headers, http.StatusOK)
+	if inventory["archive_only_available"] != true || result["epoch_change"] != false || jsonInt(t, result["archived_fx_evidence_count"]) != 1 ||
+		after["pricing_migration_inventory"] != nil || after["reporting_currency_epoch"] != "1" || after["report_currency_code"] != "USD" {
+		t.Fatalf("unexpected archive: inventory=%v result=%v after=%v", inventory, result, after)
+	}
+	assertTemplateRevisionCount(t, h, template, 1)
+}
 
 func TestCurrencyMigrationAtomicCutover(t *testing.T) {
 	harness := newS11ContractHarness(t)
@@ -54,6 +119,22 @@ func TestCurrencyMigrationAtomicCutover(t *testing.T) {
 		t.Fatalf("expected two templates to bump versions, got %+v", preview)
 	}
 	previewHash := preview["preview_hash"].(string)
+	pagePath := "/api/settings/costing/currency-migration-drafts/" + draftID + "/preview-items?limit=1&preview_hash="
+	page := requestJSONStatus[map[string]any](t, harness, http.MethodGet, pagePath+url.QueryEscape(previewHash), nil, modelHeader(profileID), http.StatusOK)
+	first := asMap(t, page["page"])
+	if page["preview_hash"] != previewHash || first["has_more"] != true || len(first["items"].([]any)) != 1 {
+		t.Fatal("expected a signed continuation for the first preview item")
+	}
+	cursor := "&cursor=" + url.QueryEscape(first["next_cursor"].(string))
+	requestJSONStatus[map[string]any](t, harness, http.MethodGet, pagePath+"stale"+cursor, nil, modelHeader(profileID), http.StatusConflict)
+	next := requestJSONStatus[map[string]any](t, harness, http.MethodGet, pagePath+url.QueryEscape(previewHash)+cursor, nil, modelHeader(profileID), http.StatusOK)
+	second := asMap(t, next["page"])
+	last := asMap(t, second["items"].([]any)[0])
+	if next["preview_hash"] != previewHash || second["next_cursor"] != nil || jsonInt(t, last["template_id"]) != templateB ||
+		jsonInt(t, asMap(t, first["items"].([]any)[0])["template_id"]) != templateA ||
+		asMap(t, last["new_cards"].([]any)[0])["card_role"] != "standard" {
+		t.Fatal("second preview page did not preserve the sealed template order and card role")
+	}
 
 	// No writes happened during preview.
 	var epochCount int

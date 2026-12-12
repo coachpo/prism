@@ -173,7 +173,7 @@ func (s *Service) buildCatalogPricingPreview(ctx context.Context, r *http.Reques
 				TemplateKind:      plan.Kind,
 				Cards:             priceCardsPayload(plan),
 				TierThreshold:     plan.TierThreshold,
-				Incompatibilities: plan.Incompatibilities,
+				Incompatibilities: append([]modelsdev.Incompatibility{}, plan.Incompatibilities...),
 			},
 		}
 		if linked != nil {

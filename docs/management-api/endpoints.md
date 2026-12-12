@@ -18,4 +18,6 @@ An omitted, null or blank update key does not clear a credential. Only normalize
 
 [Verification](../../backend/internal/httpapi/management/endpoints/verify.go) sends a family-specific metadata probe, not a generation request. A stale expected revision prevents the probe. Check the outcome and whether it is still current, not just HTTP success. A failed check is not a failed save.
 
+For a Gemini probe use `api_family: "gemini"` and select the [credential scheme](../runtime-routing.md#api-family-routing) with `auth_type`. This choice applies to the probe only. To change runtime credentials, set the scheme on the Terminal Target, not the Endpoint. On conflict, review the returned revision before probing again.
+
 [Direct references](../../backend/internal/httpapi/management/endpoints/references_store.go) block deletion with 409 even if disabled or ownerless. Refresh the blockers; orphan cleanup is a separate operation.

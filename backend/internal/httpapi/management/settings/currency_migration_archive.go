@@ -123,18 +123,65 @@ func (s *Service) loadArchiveCurrencyMigrationProjection(ctx context.Context, tx
 	if nonUnused != 0 {
 		return archiveCurrencyMigrationProjection{}, &domainError{StatusCode: http.StatusConflict, Detail: "currency_migration_stale: FX evidence assessment changed"}
 	}
-	var nonReady int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM pricing_templates AS templates LEFT JOIN pricing_template_revisions AS revisions ON revisions.id = templates.current_revision_id WHERE templates.profile_id = $1 AND templates.deleted_at IS NULL AND (revisions.id IS NULL OR revisions.currency_code IS DISTINCT FROM $2 OR revisions.reporting_currency_epoch_id IS DISTINCT FROM $3 OR revisions.currency_attribution <> 'active_epoch' OR revisions.template_kind NOT IN ('standard','tiered','peak_valley') OR NOT EXISTS (SELECT 1 FROM unnest(CASE revisions.template_kind WHEN 'standard' THEN ARRAY['standard']::text[] WHEN 'tiered' THEN ARRAY['tier_base','tier_above']::text[] ELSE ARRAY['peak','offpeak']::text[] END) AS required(role) WHERE NOT EXISTS (SELECT 1 FROM pricing_template_cards cards WHERE cards.revision_id = revisions.id AND cards.card_role = required.role AND cards.input_price IS NOT NULL AND cards.output_price IS NOT NULL)) OR (revisions.template_kind = 'peak_valley' AND (revisions.pricing_schedule_timezone IS NULL OR revisions.pricing_schedule_digest IS NULL OR NOT EXISTS (SELECT 1 FROM pricing_template_windows windows WHERE windows.revision_id = revisions.id))))`, profileID, settings.ReportCurrencyCode, activeEpochID).Scan(&nonReady); err != nil {
+	if err := validateArchiveTemplates(ctx, tx, profileID, settings.ReportCurrencyCode, activeEpochID); err != nil {
 		return archiveCurrencyMigrationProjection{}, err
-	}
-	if nonReady != 0 {
-		return archiveCurrencyMigrationProjection{}, &domainError{StatusCode: http.StatusConflict, Detail: "currency_migration_inventory_conflict: active templates are not single-currency ready"}
 	}
 	page, err := s.loadArchiveFXEvidencePage(ctx, tx, profileID, *inventory, currencyDraftPreviewLimit, 0)
 	if err != nil {
 		return archiveCurrencyMigrationProjection{}, err
 	}
 	return archiveCurrencyMigrationProjection{Settings: settings, Inventory: *inventory, InventoryHash: currencyMigrationInventoryHash(*inventory), Epoch: epoch, ActiveEpochID: activeEpochID, EvidenceCount: inventory.FXEvidenceCount, FXEvidencePage: page}, nil
+}
+
+// Archive does not reprice anything. Every active template must already
+// belong to this epoch and have the required input/output cards. Specialty
+// prices are optional, and a recorded zero is a configured price.
+func validateArchiveTemplates(ctx context.Context, tx pgx.Tx, profileID int, currency string, epochID int64) error {
+	var blocked bool
+	err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM pricing_templates AS templates
+			LEFT JOIN pricing_template_revisions AS revisions ON revisions.id = templates.current_revision_id
+			WHERE templates.profile_id = $1 AND templates.deleted_at IS NULL
+			AND (
+				revisions.id IS NULL
+				OR revisions.currency_code IS DISTINCT FROM $2
+				OR revisions.reporting_currency_epoch_id IS DISTINCT FROM $3
+				OR revisions.currency_attribution <> 'active_epoch'
+				OR revisions.template_kind NOT IN ('standard', 'tiered', 'peak_valley')
+				OR EXISTS (
+					SELECT 1
+					FROM unnest(CASE revisions.template_kind
+						WHEN 'standard' THEN ARRAY['standard']::text[]
+						WHEN 'tiered' THEN ARRAY['tier_base', 'tier_above']::text[]
+						ELSE ARRAY['peak', 'offpeak']::text[]
+					END) AS required(role)
+					WHERE NOT EXISTS (
+						SELECT 1
+						FROM pricing_template_cards AS cards
+						WHERE cards.revision_id = revisions.id
+						AND cards.card_role = required.role
+						AND cards.input_price IS NOT NULL AND cards.output_price IS NOT NULL
+					)
+				)
+				OR (revisions.template_kind = 'peak_valley' AND (
+					revisions.pricing_schedule_timezone IS NULL
+					OR revisions.pricing_schedule_digest IS NULL
+					OR NOT EXISTS (
+						SELECT 1 FROM pricing_template_windows AS windows
+						WHERE windows.revision_id = revisions.id
+					)
+				))
+			)
+		)`, profileID, currency, epochID).Scan(&blocked)
+	if err != nil {
+		return fmt.Errorf("check active template readiness for FX archive: %w", err)
+	}
+	if blocked {
+		return &domainError{StatusCode: http.StatusConflict, Detail: "currency_migration_inventory_conflict: active templates are not single-currency ready"}
+	}
+	return nil
 }
 
 func (s *Service) loadArchiveFXEvidencePage(ctx context.Context, tx pgx.Tx, profileID int, inventory pricingMigrationInventoryRow, limit, lastID int) (pricingMigrationFXEvidencePage, error) {
