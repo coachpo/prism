@@ -61,8 +61,8 @@ it.each([
   fireEvent.change(screen.getByLabelText("基础 URL"), { target: { value: "https://example.invalid" } });
   fireEvent.change(screen.getByLabelText("API 密钥"), { target: { value: "fixture" } });
   fireEvent.click(screen.getByRole("button", { name: "保存服务连接" }));
-  await waitFor(() => expect(create).toHaveBeenCalledOnce());
-  expect(name).toHaveAttribute("aria-invalid", "true");
+  await waitFor(() => expect(name).toHaveAttribute("aria-invalid", "true"));
+  expect(create).toHaveBeenCalledOnce();
   expect(name).toHaveAccessibleDescription(message);
   expect(name).toHaveValue("draft");
   expect(notify).not.toHaveBeenCalled();
