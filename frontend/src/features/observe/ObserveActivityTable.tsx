@@ -234,16 +234,18 @@ export function ObserveActivityTable({
 
   const openRequests = useCallback(
     (item: ObserveActivityItem) => {
+      // No window: the server resolves an exact ingress lookup against retained
+      // bounds, while a forwarded preset would re-anchor at click time and can
+      // exclude the very row that was clicked.
       void navigate({
         to: "/observe/requests",
         search: {
           view: "ingress_chains",
           ingress_request_id: item.final_ingress_request_id,
-          time_range: preset,
         },
       });
     },
-    [navigate, preset],
+    [navigate],
   );
 
   const tableCopy = messages.operationalTable;

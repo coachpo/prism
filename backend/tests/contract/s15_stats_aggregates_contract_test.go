@@ -563,6 +563,12 @@ func TestEndpointTerminalTargetStatisticsDrillDown(t *testing.T) {
 			t.Fatalf("expected fresh event owner on every item, got %+v", item)
 		}
 	}
+	// The endpoint summary covers every target, so a one-item page still reports both.
+	onePage := s15GET[map[string]any](t, harness, profileID, strings.Replace(terminalTargetURL, "&limit=50", "&limit=1", 1), http.StatusOK)
+	summary, summarySamples := asMap(t, onePage["summary"]), asMap(t, asMap(t, onePage["summary"])["samples"])
+	if len(onePage["items"].([]any)) != 1 || jsonInt(t, summary["known_cost_micros"]) != 1500 || jsonInt(t, summarySamples["observation_count"]) != 4 || jsonInt(t, summarySamples["cost_sample_count"]) != 2 || jsonInt(t, summarySamples["cost_missing_count"]) != 1 || fmt.Sprint(summary) != fmt.Sprint(payload["summary"]) {
+		t.Fatalf("expected the endpoint summary to cover every terminal target, got page=%+v full=%+v", onePage, payload["summary"])
+	}
 	epochPayload, legacyPayload := s15GET[map[string]any](t, harness, profileID, terminalTargetURL+"&cost_segment_key=e.1", http.StatusOK), s15GET[map[string]any](t, harness, profileID, terminalTargetURL+"&cost_segment_key=l.USD", http.StatusOK)
 	epochItems, legacyItems := epochPayload["items"].([]any), legacyPayload["items"].([]any)
 	if jsonInt(t, payload["total"]) != 2 || len(epochItems) != 2 || jsonInt(t, epochPayload["total"]) != 2 || jsonInt(t, asMap(t, epochItems[0])["connection_id"]) != 17 || jsonInt(t, asMap(t, epochItems[0])["request_count"]) != 2 || jsonInt(t, asMap(t, epochItems[1])["connection_id"]) != 18 || jsonInt(t, asMap(t, epochItems[1])["request_count"]) != 1 || len(legacyItems) != 1 || jsonInt(t, legacyPayload["total"]) != 1 || jsonInt(t, asMap(t, legacyItems[0])["connection_id"]) != 17 || jsonInt(t, asMap(t, legacyItems[0])["request_count"]) != 1 || jsonInt(t, asMap(t, legacyItems[0])["ban_event_count"]) != 2 || jsonInt(t, asMap(t, legacyItems[0])["pricing_status_counts"].(map[string]any)["ineligible"]) != 1 {
@@ -570,7 +576,7 @@ func TestEndpointTerminalTargetStatisticsDrillDown(t *testing.T) {
 	}
 	for _, offset := range []int{2, 3} {
 		outOfRange := s15GET[map[string]any](t, harness, profileID, terminalTargetURL+"&offset="+strconv.Itoa(offset), http.StatusOK)
-		if len(outOfRange["items"].([]any)) != 0 || jsonInt(t, outOfRange["total"]) != 2 || jsonInt(t, outOfRange["limit"]) != 50 || jsonInt(t, outOfRange["offset"]) != offset || fmt.Sprint(outOfRange["coverage"]) != fmt.Sprint(payload["coverage"]) {
+		if len(outOfRange["items"].([]any)) != 0 || jsonInt(t, outOfRange["total"]) != 2 || jsonInt(t, outOfRange["limit"]) != 50 || jsonInt(t, outOfRange["offset"]) != offset || fmt.Sprint(outOfRange["coverage"]) != fmt.Sprint(payload["coverage"]) || fmt.Sprint(outOfRange["summary"]) != fmt.Sprint(payload["summary"]) {
 			t.Fatalf("offset %d must return an empty page without changing metadata: %+v", offset, outOfRange)
 		}
 	}

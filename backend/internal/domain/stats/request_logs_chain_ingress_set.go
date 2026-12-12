@@ -170,9 +170,6 @@ func buildFinalizedChainSelectorClauses(args *[]any, params ChainQueryParams) st
 			query = fmt.Sprintf("%s AND reporting_currency_epoch = $%d", query, appendArg(*params.ReportingCurrencyEpoch))
 		}
 	}
-	if params.IsStream != nil {
-		query = fmt.Sprintf("%s AND is_stream = $%d", query, appendArg(*params.IsStream))
-	}
 	if usesFinalizedChainCohort(params) && len(params.StreamOutcomes) > 0 {
 		// stream_outcome is a retained-row selector that the finalized cohort
 		// additionally applies to the finalized event. Narrower than the

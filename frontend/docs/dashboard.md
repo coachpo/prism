@@ -75,7 +75,7 @@ Dashboard routes are relative to the Prism origin. See [Operations](../../docs/o
 - `GET /api/stats/usage-summary` for fixed-ingress Window KPIs
 - `GET /api/stats/usage-series` and `/api/stats/usage-errors` for scoped analysis
 - `GET /api/stats/observe-activity` for paginated finalized-ingress activity
-- `GET /api/stats/endpoints/{endpoint_id}/terminal-targets` for the selected endpoint's scoped target statistics
+- `GET /api/stats/endpoints/{endpoint_id}/terminal-targets` for the selected endpoint's scoped target statistics; its `summary` covers every target of the endpoint, so the endpoint row states observations and cost evidence without adding up a page that may be truncated
 - `POST /api/loadbalance/events/query-context`, `GET /api/loadbalance/events`, and `GET /api/loadbalance/current-state` for Routing Health
 - Setup card existing-owner reads: endpoint, pricing-template, routing-policy, model and model-detail APIs, plus proxy-key setup readiness with the expected route-witness generation
 

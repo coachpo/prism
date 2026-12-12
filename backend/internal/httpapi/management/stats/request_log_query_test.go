@@ -228,6 +228,17 @@ func TestParseChainQueryAcceptsSignedFinalSelectorGrammar(t *testing.T) {
 	}
 }
 
+// usage_request_events has no is_stream column, so the chain grammar has no
+// is_stream selector and rejects the key like any other unsupported one.
+func TestParseChainQueryRejectsIsStream(t *testing.T) {
+	request := httptest.NewRequest("GET", "/api/stats/requests?view=ingress_chains&is_stream=true", nil)
+	_, err := parseChainQueryParams(request, 1)
+	var httpErr *statsdomain.HTTPError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != 422 || httpErr.Code != "unknown_query_key" {
+		t.Fatalf("is_stream error = %#v", err)
+	}
+}
+
 func TestRequestLogExportTreatsQueryContextAsBoundedRange(t *testing.T) {
 	withContext := httptest.NewRequest("GET", "/api/stats/requests/export?view=attempts&query_context=signed", nil)
 	if !requestLogExportHasBoundedRange(withContext) {

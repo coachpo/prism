@@ -7,6 +7,7 @@ import { useRequestLogPageState } from "./request-logs/useRequestLogPageState";
 import { useRequestLogDetail } from "./request-logs/useRequestLogDetail";
 import { useRequestLogsPageData } from "./request-logs/useRequestLogsPageData";
 import { downloadRequestLogsCsv } from "./request-logs/requestLogsCsv";
+import { exactIngressReadsRetainedBounds } from "./request-logs/requestLogQuery";
 import {
   DEFAULT_CHAIN_COLUMN_PREFERENCES,
   DEFAULT_COLUMN_PREFERENCES,
@@ -28,6 +29,7 @@ import { IngressChainsTable } from "./request-logs/IngressChainsTable";
 import { RequestLogDetailSheet } from "./request-logs/RequestLogDetailSheet";
 import { Download, ListFilter, SearchX } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import {
   OperatorCallout,
   OperatorEmptyState,
@@ -52,6 +54,15 @@ export function RequestLogsPage() {
   const { messages } = useLocale();
   const actions = useRequestLogPageState();
   const { state, isExactMode } = actions;
+  const [exportingCsv, setExportingCsv] = useState(false);
+  const exportCsv = async () => {
+    setExportingCsv(true);
+    try {
+      await downloadRequestLogsCsv(state);
+    } finally {
+      setExportingCsv(false);
+    }
+  };
   const [columnPreferences, setColumnPreferences] = useState(() =>
     loadColumnPreferences(),
   );
@@ -215,7 +226,9 @@ export function RequestLogsPage() {
   const declaredWindowLabel =
     state.from_time && state.to_time
       ? `${format(state.from_time)} — ${format(state.to_time)}`
-      : getTimeLabel(state.time_range);
+      : getTimeLabel(
+          exactIngressReadsRetainedBounds(state) ? "all" : state.time_range,
+        );
   const windowBasis = [
     messages.requestLogs.windowBasis(declaredWindowLabel),
     coverage
@@ -234,8 +247,11 @@ export function RequestLogsPage() {
   // 空态必须给出下一步，而「没有保留的」这种措辞只有在 coverage 真的说被裁剪
   // 时才成立——默认落地的 0 行只是不在 24 小时内。
   const retentionClipped = coverage?.complete === false;
+  // 精确查找本来就读全部保留数据，「改为全部时间」不会多出任何一行。
   const canWidenToAllTime =
-    state.time_range !== "all" && !(state.from_time && state.to_time);
+    state.time_range !== "all" &&
+    !(state.from_time && state.to_time) &&
+    !exactIngressReadsRetainedBounds(state);
   const emptyStateAction =
     canWidenToAllTime || actions.hasActiveFilters ? (
       <>
@@ -266,10 +282,15 @@ export function RequestLogsPage() {
           <Button
             type="button"
             variant="outline"
-            onClick={() => void downloadRequestLogsCsv(state)}
+            disabled={exportingCsv}
+            onClick={() => void exportCsv()}
             data-testid="request-logs-export-csv"
           >
-            <Download data-icon="inline-start" />
+            {exportingCsv ? (
+              <Spinner aria-hidden="true" data-icon="inline-start" />
+            ) : (
+              <Download data-icon="inline-start" />
+            )}
             {messages.requestLogs.exportCsv}
           </Button>
         }

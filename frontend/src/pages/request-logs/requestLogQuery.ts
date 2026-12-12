@@ -25,6 +25,16 @@ export const EMPTY_REQUEST_LOG_FILTER_OPTIONS: RequestLogFilterOptions = {
   resolved_target_models: [],
 };
 
+/**
+ * An exact ingress lookup on the default window sends no bounds, so the server
+ * resolves it against all retained history.
+ */
+export function exactIngressReadsRetainedBounds(
+  state: Pick<RequestLogPageState, "ingress_request_id" | "time_range">,
+): boolean {
+  return Boolean(state.ingress_request_id) && state.time_range === "24h";
+}
+
 export function buildRequestLogTimeParams(
   state: RequestLogPageState,
 ): Partial<StatsRequestParams> {
@@ -40,7 +50,7 @@ export function buildRequestLogTimeParams(
       to_time: state.to_time,
     };
   }
-  if (state.ingress_request_id && state.time_range === "24h") return {};
+  if (exactIngressReadsRetainedBounds(state)) return {};
   return { time_range: state.time_range };
 }
 

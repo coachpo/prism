@@ -112,12 +112,16 @@ export function TerminalTargetDrillDown({
               {messages.observe.retry}
             </Button>
           </div>
+        ) : endpoints === null ? (
+          <p role="status" className="text-xs text-muted-foreground">
+            {messages.observe.ttDrillDownEndpointsLoading}
+          </p>
         ) : endpoints.length === 0 ? (
           <p className="text-xs text-muted-foreground">
             {messages.observe.ttDrillDownNoEndpoints}
           </p>
         ) : null}
-        {endpoints.map((endpoint) => {
+        {endpoints?.map((endpoint) => {
           const isOpen = expanded.has(endpoint.id);
           const detail = details.get(endpoint.id);
           const endpointLabel = endpoint.name ?? endpoint.base_url;
@@ -223,14 +227,10 @@ function EndpointSummary({
   const { currencyState } = useReportingCurrencyContext();
   const { formatNumber, locale, messages } = useLocale();
   const copy = messages.observe;
-  const observations = response.items.reduce(
-    (total, item) => total + item.request_count,
-    0,
-  );
-  const knownCost = response.items.reduce<number | null>((total, item) => {
-    if (item.known_cost_micros === null) return total;
-    return (total ?? 0) + item.known_cost_micros;
-  }, null);
+  // 端点汇总由后端按全部终端目标给出；这里只有一页，不能把它加总成端点的数字。
+  const { known_cost_micros: knownCost, samples } = response.summary;
+  const costSamples = samples.cost_sample_count;
+  const costMissing = samples.cost_missing_count;
 
   return (
     <span className="flex shrink-0 items-center gap-1.5 text-xs font-normal text-muted-foreground">
@@ -240,7 +240,7 @@ function EndpointSummary({
           scope === "final_execution"
             ? copy.finalRequestsShort
             : copy.attemptsShort,
-          formatNumber(observations),
+          formatNumber(samples.observation_count),
         )}
       </span>
       {scope === "final_execution" ? (
@@ -259,6 +259,12 @@ function EndpointSummary({
             )
           )}
         </span>
+      ) : null}
+      {scope === "final_execution" && costMissing > 0 ? (
+        <OperatorClippedBadge
+          label={copy.partialCost}
+          reason={copy.terminalTargetCostPartial(costSamples, costMissing)}
+        />
       ) : null}
       {response.total > response.items.length ? (
         <OperatorClippedBadge
@@ -420,18 +426,18 @@ function TerminalTargetRow({
           ) : (
             <OperatorMissingValue
               reason={
-                (item.samples?.latency_sample_count ?? 0) === 0
+                item.samples.latency_sample_count === 0
                   ? copy.ttNoLatencySample
                   : copy.readMissingField
               }
             />
           )}
-          {(item.samples?.latency_missing_count ?? 0) > 0 ? (
+          {item.samples.latency_missing_count > 0 ? (
             <OperatorClippedBadge
               label={copy.partialSamples}
               reason={copy.terminalTargetLatencyPartial(
-                item.samples?.latency_sample_count ?? 0,
-                item.samples?.latency_missing_count ?? 0,
+                item.samples.latency_sample_count,
+                item.samples.latency_missing_count,
               )}
             />
           ) : null}
@@ -456,13 +462,12 @@ function TerminalTargetRow({
         )}
       </TableCell>
       <TableCell>
-        {scope === "final_execution" &&
-        (item.samples?.cost_missing_count ?? 0) > 0 ? (
+        {scope === "final_execution" && item.samples.cost_missing_count > 0 ? (
           <OperatorClippedBadge
             label={copy.partialCost}
             reason={copy.terminalTargetCostPartial(
-              item.samples?.cost_sample_count ?? 0,
-              item.samples?.cost_missing_count ?? 0,
+              item.samples.cost_sample_count,
+              item.samples.cost_missing_count,
             )}
           />
         ) : null}

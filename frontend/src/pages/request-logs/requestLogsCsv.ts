@@ -1,8 +1,9 @@
 // Full filtered CSV export is server-side (Requests SPEC §6.8): one
 // REPEATABLE READ snapshot, bounded rows, formula-safe cells. The frontend
 // only downloads the produced file; current-page client CSV is gone.
+import { toast } from "sonner";
 import { getStaticMessages } from "@/i18n/staticMessages";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import type { StatsRequestParams } from "@/lib/types";
 import type { RequestLogPageState } from "./queryParams";
 import type { RequestLogListItem } from "@/lib/types";
@@ -52,10 +53,20 @@ export function buildExportParams(
   } as StatsRequestParams;
 }
 
+// The server bounds every export (31 days, 100,000 rows) and names the limit it
+// hit; the generic 422 copy talks about a form and would send the operator to
+// look for one.
+function exportFailureReason(error: ApiError): string {
+  const copy = getStaticMessages().requestLogs;
+  if (error.code === "export_range_exceeded") return copy.exportCsvRangeExceeded;
+  if (error.code === "request_export_too_large") return copy.exportCsvTooLarge;
+  if (error.status === 400 || error.status === 422) return copy.exportCsvRejected;
+  return error.message;
+}
+
 export async function downloadRequestLogsCsv(
   state?: RequestLogPageState,
 ): Promise<void> {
-  const messages = getStaticMessages();
   try {
     const blob = await api.stats.exportCsv(
       state ? buildExportParams(state) : {},
@@ -68,6 +79,12 @@ export async function downloadRequestLogsCsv(
     URL.revokeObjectURL(url);
   } catch (err) {
     console.error("request log CSV export failed", err);
-    alert(err instanceof Error ? err.message : messages.requestLogs.loadFailed);
+    // The request boundary reports failures as ApiError; its other errors are
+    // auth-session boundaries that end silently while the session flow takes over.
+    if (err instanceof ApiError) {
+      toast.error(getStaticMessages().requestLogs.exportCsvFailed, {
+        description: exportFailureReason(err),
+      });
+    }
   }
 }

@@ -31,7 +31,6 @@ type ChainQueryParams struct {
 	PricingSelectionState   *string
 	ReportingCurrencyEpoch  *string
 	CostSegmentKey          *string
-	IsStream                *bool
 	StreamOutcomes          []string
 	StreamErrorKinds        []string
 	UpstreamStatusCodes     []int
@@ -762,7 +761,7 @@ func buildChainCohortWhere(params ChainQueryParams, outerAlias string) (string, 
 func usesFinalizedChainCohort(params ChainQueryParams) bool {
 	return params.IngressFinalResult != nil || params.ConfirmedFailover != nil ||
 		params.PricingStatus != nil || len(params.UnpricedReasons) > 0 ||
-		params.ReportingCurrencyEpoch != nil || params.IsStream != nil ||
+		params.ReportingCurrencyEpoch != nil ||
 		len(params.IngressFinalStatusCodes) > 0 || params.FinalTargetModelID != nil ||
 		params.CostSegmentKey != nil
 }

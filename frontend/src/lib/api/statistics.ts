@@ -33,7 +33,6 @@ export interface TerminalTargetStatistic {
   avg_output_rate_tps: number | null;
   total_tokens: number;
   known_cost_micros: number | null;
-  total_cost_micros?: number;
   pricing_status_counts: {
     priced: number;
     unpriced: number;
@@ -45,7 +44,7 @@ export interface TerminalTargetStatistic {
   ban_event_count: number;
   admission_rejection_count: number;
   event_coverage_complete: boolean;
-  samples?: {
+  samples: {
     observation_count: number;
     latency_sample_count: number;
     latency_missing_count: number;
@@ -64,6 +63,11 @@ export interface TerminalTargetStatisticsResponse {
   scope: "final_execution" | "route_attempt";
   caliber?: Record<string, unknown>;
   dataset_coverage?: Record<string, unknown>;
+  /** Covers every Terminal Target of the endpoint in the window, not only this page. */
+  summary: {
+    known_cost_micros: number | null;
+    samples: TerminalTargetStatistic["samples"];
+  };
 }
 
 export const statistics = {

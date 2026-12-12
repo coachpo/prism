@@ -358,7 +358,7 @@ func neutraliseCSVFormula(cell string) string {
 type exportRowRecord struct {
 	ID                             int64
 	RowKind                        string
-	IngressRequestID               string
+	IngressRequestID               *string
 	ModelID                        string
 	ResolvedTargetModelID          *string
 	UpstreamModelID                *string
@@ -445,7 +445,7 @@ func (record exportRowRecord) csvCells() []string {
 	return []string{
 		record.RowKind,
 		int64String(record.ID),
-		record.IngressRequestID,
+		optionalString(record.IngressRequestID),
 		optionalIntString(record.AttemptNumber),
 		optionalString(record.AttemptTrigger),
 		optionalString(record.AttemptResult),

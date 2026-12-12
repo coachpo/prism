@@ -31,8 +31,12 @@ describe("request-log query projection", () => {
 
     const listParams = buildRequestLogQueryParams(state);
     expect(listParams.ingress_request_id).toBe("old-ingress");
-    expect(listParams).not.toHaveProperty("time_range");
-    expect(buildExportParams(state)).not.toHaveProperty("time_range");
+    // The server widens to retained bounds only when all three are absent.
+    for (const params of [listParams, buildExportParams(state)]) {
+      for (const key of ["time_range", "from_time", "to_time"]) {
+        expect(params).not.toHaveProperty(key);
+      }
+    }
   });
 
   it("keeps chain cursor navigation in one query scope", () => {

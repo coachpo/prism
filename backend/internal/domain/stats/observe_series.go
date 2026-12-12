@@ -65,57 +65,6 @@ type UsageSeriesResult struct {
 	Samples         ScopeSampleCounts `json:"samples"`
 }
 
-// ResolveSeriesInterval resolves interval=auto into a concrete bucket size
-// bounded to 24..120 buckets (hard cap 400). A zero-length span is the query
-// context's empty half-open interval for a domain with no retained rows; it
-// resolves to the finest bucket and yields an empty chart, not an error.
-func ResolveSeriesInterval(interval string, from time.Time, to time.Time) (string, time.Duration, error) {
-	span := to.Sub(from)
-	if span < 0 {
-		return "", 0, &HTTPError{StatusCode: 422, Detail: "invalid_time_range"}
-	}
-	normalized := strings.TrimSpace(interval)
-	if normalized == "" || normalized == "auto" {
-		for _, candidate := range []struct {
-			name string
-			size time.Duration
-		}{
-			{"1h", time.Hour}, {"6h", 6 * time.Hour}, {"1d", 24 * time.Hour},
-			{"1w", 7 * 24 * time.Hour}, {"1mo", 30 * 24 * time.Hour}, {"1y", 365 * 24 * time.Hour},
-		} {
-			buckets := span / candidate.size
-			if buckets >= 24 && buckets <= 120 {
-				return candidate.name, candidate.size, nil
-			}
-		}
-		// Fall back to the finest bounded bucket.
-		if span <= 5*time.Minute {
-			return "5m", 5 * time.Minute, nil
-		}
-		return "15m", 15 * time.Minute, nil
-	}
-	switch normalized {
-	case "5m":
-		return normalized, 5 * time.Minute, nil
-	case "15m":
-		return normalized, 15 * time.Minute, nil
-	case "1h":
-		return normalized, time.Hour, nil
-	case "6h":
-		return normalized, 6 * time.Hour, nil
-	case "1d":
-		return normalized, 24 * time.Hour, nil
-	case "1w":
-		return normalized, 7 * 24 * time.Hour, nil
-	case "1mo":
-		return normalized, 30 * 24 * time.Hour, nil
-	case "1y":
-		return normalized, 365 * 24 * time.Hour, nil
-	default:
-		return "", 0, &HTTPError{StatusCode: 422, Detail: fmt.Sprintf("unknown interval %q", normalized)}
-	}
-}
-
 // seriesTopIDsQuery composes the Top-entity statement. The only interpolated
 // fragments are the allowlisted group column from `groupColumnFor` and an
 // already-validated integer bound; every runtime value binds through $n
@@ -356,7 +305,9 @@ func seriesLabel(labels map[string]string, entityID string) string {
 // interpolated fragment is allowlisted: the bucket literal comes from the
 // closed `bucketDurationLiteral` enum, the entity expressions embed only the
 // `groupColumnFor` column name, and the predicates are package constants;
-// runtime values bind through $n parameters and never enter the text.
+// runtime values bind through $n parameters and never enter the text. The
+// result is bounded by seriesMaxBuckets times the series limit, so it carries
+// no row limit.
 func seriesBucketsQuery(bucketLiteral string, entityExpr string, entityIDExpr string, latencyExpr string, extraJoin string, where string) string {
 	return fmt.Sprintf(`
 WITH classified AS (
@@ -408,8 +359,7 @@ SELECT
 	COUNT(*) FILTER (WHERE pricing_status = 'unpriced' AND unpriced_reason = 'MISSING_PRICE_DATA')::int AS reason_data
 FROM classified
 GROUP BY entity_label, entity_id, bucket_start
-ORDER BY entity_label ASC, bucket_start ASC
-	LIMIT 2000`, bucketLiteral, entityExpr, entityIDExpr, latencyExpr, extraJoin, where)
+ORDER BY entity_label ASC, bucket_start ASC`, bucketLiteral, entityExpr, entityIDExpr, latencyExpr, extraJoin, where)
 }
 
 func loadSeriesBuckets(ctx context.Context, exec queryExecutor, profileID int, bounds QueryBounds, scope string, groupBy string, topIDs []string, labels map[string]string, bucketSize time.Duration, where string) ([]SeriesItem, error) {
@@ -546,49 +496,6 @@ func loadSeriesBuckets(ctx context.Context, exec queryExecutor, profileID int, b
 		series = append(series, *byKey[key])
 	}
 	return series, nil
-}
-
-func bucketDurationLiteral(duration time.Duration) string {
-	switch duration {
-	case 5 * time.Minute:
-		return "5 minutes"
-	case 15 * time.Minute:
-		return "15 minutes"
-	case time.Hour:
-		return "1 hour"
-	case 6 * time.Hour:
-		return "6 hours"
-	case 24 * time.Hour:
-		return "1 day"
-	case 7 * 24 * time.Hour:
-		return "7 days"
-	case 30 * 24 * time.Hour:
-		return "30 days"
-	case 365 * 24 * time.Hour:
-		return "365 days"
-	default:
-		return "1 hour"
-	}
-}
-
-// resolveBoundedInterval keeps hourly buckets while the window fits maxBuckets
-// of them and otherwise widens to the finest usage-series interval that does.
-// The width alone bounds a statement binned by it, so that statement carries
-// no row limit that could cut off its newest buckets.
-func resolveBoundedInterval(from time.Time, to time.Time, maxBuckets int) (string, time.Duration) {
-	span := to.Sub(from)
-	for _, interval := range []struct {
-		name string
-		size time.Duration
-	}{
-		{"1h", time.Hour}, {"6h", 6 * time.Hour}, {"1d", 24 * time.Hour},
-		{"1w", 7 * 24 * time.Hour}, {"1mo", 30 * 24 * time.Hour},
-	} {
-		if span <= time.Duration(maxBuckets)*interval.size {
-			return interval.name, interval.size
-		}
-	}
-	return "1y", 365 * 24 * time.Hour
 }
 
 func boolPointer(value bool) *bool {

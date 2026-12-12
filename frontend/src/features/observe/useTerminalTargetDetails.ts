@@ -15,7 +15,8 @@ export type EndpointDetail = {
 /** Lazy endpoint observations retain last-good data only within the same scope and preset. */
 export function useTerminalTargetDetails(preset: ObservePreset, scope: TerminalTargetScope) {
   const { track, revision } = useObserveReadCycle();
-  const [endpoints, setEndpoints] = useState<Endpoint[]>([]);
+  // null until a list read succeeds: an unread list must not read as an empty one.
+  const [endpoints, setEndpoints] = useState<Endpoint[] | null>(null);
   const [endpointsFailed, setEndpointsFailed] = useState(false);
   const [endpointsReloadKey, setEndpointsReloadKey] = useState(0);
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());

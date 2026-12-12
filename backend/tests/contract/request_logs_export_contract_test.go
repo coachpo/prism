@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -330,5 +331,29 @@ func TestRequestLogCSVExportSnapshotStableUnderConcurrentInserts(t *testing.T) {
 	thirdLines := strings.Split(strings.TrimSpace(string(thirdBody)), "\n")
 	if len(thirdLines) < len(secondLines) {
 		t.Fatalf("expected third export count to be monotonic (got %d < %d): RR snapshot must never see rows shrink", len(thirdLines), len(secondLines))
+	}
+}
+
+// TestRequestLogCSVExportKeepsNullIngressAttemptRows verifies that the
+// attempts-view export includes retained rows without an ingress id (legacy
+// history) and leaves their ingress_request_id cell empty.
+func TestRequestLogCSVExportKeepsNullIngressAttemptRows(t *testing.T) {
+	harness := newS15ContractHarness(t)
+	profileID := modelLoadDefaultProfileID(t, harness)
+	insertRequestLogSummaryRow(t, harness, 9700, profileID, "legacy-export-model", "openai", 12, 91, 200, 100, 1, 2, 3, fixedS15Now.Add(-5*time.Minute))
+
+	path := fmt.Sprintf("/api/stats/requests/export?view=attempts&from_time=%s&to_time=%s", fixedS15Now.Add(-time.Hour).Format(time.RFC3339), fixedS15Now.Format(time.RFC3339))
+	response := harness.requestJSONRaw(t, harness.client, http.MethodGet, path, "", modelHeader(profileID))
+	body := readResponseBody(t, response)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("expected attempts export 200, got %d: %s", response.StatusCode, body)
+	}
+	records, err := csv.NewReader(strings.NewReader(body)).ReadAll()
+	if err != nil {
+		t.Fatalf("parse export CSV: %v", err)
+	}
+	// The first three columns are row_kind, request_log_id, ingress_request_id.
+	if len(records) != 2 || !slices.Equal(records[1][:3], []string{"legacy_unknown", "9700", ""}) {
+		t.Fatalf("expected the legacy row with an empty ingress_request_id cell, got %+v", records)
 	}
 }

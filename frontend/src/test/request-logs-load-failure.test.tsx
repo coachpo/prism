@@ -11,7 +11,7 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -450,6 +450,44 @@ describe("request-log list read failure", () => {
     expect(
       screen.queryByTestId("request-logs-load-error"),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows an empty exact ingress lookup on the retained window it already reads", async () => {
+    listChains.mockResolvedValue({
+      ...chainResponse(chainRow("101", 1), true, null),
+      source_ingress_total: 0,
+      retained_ingress_total: 0,
+      retained_upstream_attempt_total: 0,
+      retained_request_log_row_total: 0,
+      page_ingress_count: 0,
+      page_upstream_attempt_count: 0,
+      page_request_log_row_count: 0,
+      items: [],
+    });
+
+    renderRequestLogsPage("?view=ingress_chains&ingress_request_id=ingress-missing");
+
+    const emptyState = (
+      await screen.findByText(messages.chainEmpty, undefined, { timeout: 3000 })
+    ).closest<HTMLElement>('[data-slot="empty"]');
+    // 口径、选择器和空态操作必须说同一个窗口：精确查找已读全部保留数据，
+    // 再提供「改为全部时间」只是一个什么都不会变的按钮。
+    expect(
+      screen.getByText((content) =>
+        content.startsWith(messages.windowBasis(messages.requestLogsAllTime)),
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("request-logs-time-range")).toHaveTextContent(
+      messages.requestLogsAllTime,
+    );
+    expect(
+      screen.queryByTestId("request-logs-empty-all-time"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(emptyState!).getByRole("button", {
+        name: getStaticMessages().statistics.clearFilters,
+      }),
+    ).toBeInTheDocument();
   });
 
   it("loads the next signed row page and preserves BIGINT request ids", async () => {

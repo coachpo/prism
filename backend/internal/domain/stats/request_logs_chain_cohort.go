@@ -217,9 +217,6 @@ func appendChainFinalizedCohortExists(query string, args *[]any, params ChainQue
 			add(*params.ReportingCurrencyEpoch, "final_rows.reporting_currency_epoch = $%d")
 		}
 	}
-	if params.IsStream != nil {
-		add(*params.IsStream, "final_rows.is_stream = $%d")
-	}
 	if len(params.IngressFinalStatusCodes) > 0 {
 		placeholders := make([]string, 0, len(params.IngressFinalStatusCodes))
 		for _, code := range params.IngressFinalStatusCodes {

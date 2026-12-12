@@ -121,7 +121,6 @@ describe("ObserveActivityTable ingress attribution", () => {
         search: {
           view: "ingress_chains",
           ingress_request_id: "ingress-1",
-          time_range: "7d",
         },
       }),
     );

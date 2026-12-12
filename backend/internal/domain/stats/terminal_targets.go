@@ -62,15 +62,16 @@ type PricingStatusCounts struct {
 }
 
 type TerminalTargetStatisticsResponse struct {
-	Items           []TerminalTargetStatistic `json:"items"`
-	Total           int                       `json:"total"`
-	Limit           int                       `json:"limit"`
-	Offset          int                       `json:"offset"`
-	Coverage        QueryCoverage             `json:"coverage"`
-	GeneratedAt     time.Time                 `json:"generated_at"`
-	Scope           string                    `json:"scope"`
-	Caliber         ScopeCaliber              `json:"caliber"`
-	DatasetCoverage DatasetCoverage           `json:"dataset_coverage"`
+	Items           []TerminalTargetStatistic     `json:"items"`
+	Total           int                           `json:"total"`
+	Limit           int                           `json:"limit"`
+	Offset          int                           `json:"offset"`
+	Coverage        QueryCoverage                 `json:"coverage"`
+	GeneratedAt     time.Time                     `json:"generated_at"`
+	Scope           string                        `json:"scope"`
+	Caliber         ScopeCaliber                  `json:"caliber"`
+	DatasetCoverage DatasetCoverage               `json:"dataset_coverage"`
+	Summary         TerminalTargetEndpointSummary `json:"summary"`
 }
 
 type terminalTargetAggregate struct {
@@ -170,38 +171,28 @@ func GetEndpointTerminalTargetStatistics(ctx context.Context, exec queryExecutor
 	if err != nil {
 		return TerminalTargetStatisticsResponse{}, err
 	}
-	items := make([]TerminalTargetStatistic, 0, len(aggregates))
-	total := len(aggregates)
 	sort.Slice(aggregates, func(i, j int) bool {
 		if aggregates[i].requestCount != aggregates[j].requestCount {
 			return aggregates[i].requestCount > aggregates[j].requestCount
 		}
 		return aggregates[i].connectionID < aggregates[j].connectionID
 	})
-	page := aggregates
-	if offset < len(page) {
-		page = page[offset:]
-	} else {
-		page = nil
-	}
-	if len(page) > limit {
-		page = page[:limit]
-	}
-	eventCoverageComplete := eventWindow.coverage.State == "known" && eventWindow.coverage.Complete && len(eventWindow.coverage.Gaps) == 0
-	for _, aggregate := range page {
-		coverage := usageWindow.coverage
-		if scope == ScopeRouteAttempt {
-			coverage = requestWindow.coverage
-		}
-		items = append(items, terminalTargetStatisticFromAggregate(scope, aggregate, coverage, eventCoverageComplete))
-	}
 	primaryCoverage := usageWindow.coverage
 	if scope == ScopeRouteAttempt {
 		primaryCoverage = requestWindow.coverage
 	}
+	eventCoverageComplete := eventWindow.coverage.State == "known" && eventWindow.coverage.Complete && len(eventWindow.coverage.Gaps) == 0
+	all := make([]TerminalTargetStatistic, 0, len(aggregates))
+	for _, aggregate := range aggregates {
+		all = append(all, terminalTargetStatisticFromAggregate(scope, aggregate, primaryCoverage, eventCoverageComplete))
+	}
+	items := all[min(offset, len(all)):]
+	if len(items) > limit {
+		items = items[:limit]
+	}
 	return TerminalTargetStatisticsResponse{
 		Items:           items,
-		Total:           total,
+		Total:           len(all),
 		Limit:           limit,
 		Offset:          offset,
 		Coverage:        primaryCoverage,
@@ -209,6 +200,7 @@ func GetEndpointTerminalTargetStatistics(ctx context.Context, exec queryExecutor
 		Scope:           scope,
 		Caliber:         CaliberForScope(scope),
 		DatasetCoverage: DatasetCoverage{UsageRequestEvents: queryCoverageToCoveragePointer(usageWindow.coverage), RequestLogs: queryCoverageToCoveragePointer(requestWindow.coverage), LoadbalanceEvents: queryCoverageToCoveragePointer(eventWindow.coverage)},
+		Summary:         summarizeTerminalTargets(all),
 	}, nil
 }
 
@@ -244,15 +236,7 @@ func loadTerminalTargetAttemptAggregates(ctx context.Context, exec queryExecutor
 			byID[connectionID] = aggregate
 			order = append(order, connectionID)
 		}
-		aggregate.requestCount++
-		if result.Valid && result.String == "completed" {
-			aggregate.httpSuccess++
-		} else {
-			aggregate.httpFailed++
-			if !result.Valid || result.String != "cancelled" {
-				aggregate.finalFailed++
-			}
-		}
+		aggregate.countAttemptOutcome(result)
 		if duration.Valid && duration.Int32 >= 0 {
 			aggregate.ttftValues = append(aggregate.ttftValues, int(duration.Int32))
 		}
@@ -267,6 +251,28 @@ func loadTerminalTargetAttemptAggregates(ctx context.Context, exec queryExecutor
 		result = append(result, byID[id])
 	}
 	return result, nil
+}
+
+// countAttemptOutcome applies the route-attempt outcome definitions of the
+// scoped usage summary: a 2xx that later broke or lost its client still counts
+// as an HTTP success, and a cancelled hedge loser is neither success nor failure.
+func (aggregate *terminalTargetAggregate) countAttemptOutcome(result sql.NullString) {
+	aggregate.requestCount++
+	switch classifyAttemptResult(result) {
+	case attemptClassCompleted:
+		aggregate.httpSuccess++
+	case attemptClassStreamError:
+		aggregate.httpSuccess++
+		aggregate.finalFailed++
+	case attemptClassClientDisconnected:
+		aggregate.httpSuccess++
+		aggregate.clientDisconnect++
+	case attemptClassHTTPError:
+		aggregate.httpFailed++
+		aggregate.finalFailed++
+	case attemptClassTransportError, attemptClassUnknown:
+		aggregate.finalFailed++
+	}
 }
 
 func normalizeTerminalTargetCoverageRequest(params TerminalTargetStatisticsParams, referenceNow time.Time) (string, *time.Time, *time.Time, error) {
@@ -309,7 +315,7 @@ func resolveTerminalTargetCoverageWindow(ctx context.Context, exec queryExecutor
 }
 
 func terminalTargetStatisticFromAggregate(scope string, aggregate *terminalTargetAggregate, coverage QueryCoverage, eventCoverageComplete bool) TerminalTargetStatistic {
-	p50, p95 := percentileTTFT(aggregate.ttftValues)
+	p50, p95 := percentileContInt(aggregate.ttftValues, 0.50), percentileContInt(aggregate.ttftValues, 0.95)
 	var avgOutputRate *float64
 	if aggregate.eligibleRates > 0 {
 		resolved := aggregate.outputRateSum / float64(aggregate.eligibleRates)
@@ -536,18 +542,6 @@ func classifyOutcomeDetail(statusCode int, streamOutcome string) string {
 	default:
 		return "stream_error"
 	}
-}
-
-func percentileTTFT(values []int) (*int, *int) {
-	if len(values) == 0 {
-		return nil, nil
-	}
-	sorted := append([]int(nil), values...)
-	sort.Ints(sorted)
-	p50 := sorted[(len(sorted)-1)/2]
-	p95Index := int(float64(len(sorted)-1) * 0.95)
-	p95 := sorted[p95Index]
-	return &p50, &p95
 }
 
 func minTimePointer(current *time.Time, candidate time.Time) *time.Time {
