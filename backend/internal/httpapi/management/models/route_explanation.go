@@ -9,7 +9,9 @@ import (
 
 func (s *Service) SetRouteExplainer(explainer interface {
 	ExplainRoute(context.Context, int, string) (runtime.RouteExplanation, error)
-}) { s.routeExplainer = explainer }
+}) {
+	s.routeExplainer = explainer
+}
 func (s *Service) handleRouteExplanation(w http.ResponseWriter, r *http.Request) {
 	id, err := routeInt(r, "model_config_id")
 	if err != nil {

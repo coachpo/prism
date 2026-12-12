@@ -2,12 +2,32 @@ package runtimetest
 
 import (
 	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	runtimeapi "github.com/coachpo/prism/backend/internal/httpapi/runtime"
 )
 
+func newRecoveryHarness(t *testing.T, wantSubmissions int32) *runtimeHarness {
+	t.Helper()
+	// Feedback is submitted before the response, but a delayed or failed write can leave the table empty.
+	var submissions atomic.Int32
+	hooks := &runtimeapi.RuntimeFeedbackPipelineHooks{
+		AfterEnqueue: func(runtimeapi.RuntimeFeedbackEnqueueResult) { submissions.Add(1) },
+	}
+	t.Cleanup(func() {
+		if got := submissions.Load(); got != wantSubmissions {
+			t.Errorf("expected %d runtime feedback submissions, got %d", wantSubmissions, got)
+		}
+	})
+	return newRuntimeHarnessWithConfig(t, runtimeHarnessConfig{
+		RuntimeOptions: runtimeapi.Options{FeedbackPipeline: runtimeapi.RuntimeFeedbackPipelineOptions{Hooks: hooks}},
+	})
+}
+
 func TestRuntimeLoadBalanceWinningSuccessUpdatesRuntimeState(t *testing.T) {
-	harness := newRuntimeHarness(t)
+	harness := newRecoveryHarness(t, 0)
 	activeProfileID := harness.activeProfileID(t)
 	suffix := randomSuffix()
 	route := seedSelectorRoute(t, harness, selectorRouteSeed{
@@ -41,18 +61,12 @@ func TestRuntimeLoadBalanceWinningSuccessUpdatesRuntimeState(t *testing.T) {
 	if !successState.LastLiveSuccessAt.Valid || !successState.LastSuccessResponseHeadersLatencyMS.Valid || successState.LastSuccessResponseHeadersLatencyMS.Int32 < 1 {
 		t.Fatalf("expected success observation to persist latency and timestamp, got %+v", successState)
 	}
-	events := loadLoadbalanceEvents(t, harness.conn, activeProfileID, route.connectionIDs[0])
-	assertLoadbalanceEventTypeSequence(t, events, "unbanned")
-	if events[0].FailureKind.Valid {
-		t.Fatalf("expected unbanned event after winning success to keep an empty failure kind for stale retry state, got %+v", events[0])
-	}
-	if !events[0].ModelID.Valid || events[0].ModelID.String != route.targetModelID || !events[0].EndpointID.Valid || int(events[0].EndpointID.Int32) != route.endpointIDs[0] {
-		t.Fatalf("expected unbanned event model/endpoint snapshot %q/%d, got %+v", route.targetModelID, route.endpointIDs[0], events[0])
-	}
+	events := queryLoadbalanceEvents(t, harness.conn, activeProfileID, route.connectionIDs[0])
+	assertLoadbalanceEventTypeSequence(t, events)
 }
 
 func TestRuntimeLoadBalanceProbeSuccessClosesRuntimeState(t *testing.T) {
-	harness := newRuntimeHarness(t)
+	harness := newRecoveryHarness(t, 1)
 	activeProfileID := harness.activeProfileID(t)
 	suffix := randomSuffix()
 	route := seedSelectorRoute(t, harness, selectorRouteSeed{
@@ -96,15 +110,43 @@ func TestRuntimeLoadBalanceProbeSuccessClosesRuntimeState(t *testing.T) {
 		t.Fatalf("expected probe success to persist latency and success timestamp, got %+v", successState)
 	}
 	events := loadLoadbalanceEvents(t, harness.conn, activeProfileID, route.connectionIDs[0])
-	assertLoadbalanceEventTypeSequence(t, events, "recovered", "unbanned")
+	assertLoadbalanceEventTypeSequence(t, events, "recovered")
 	if !events[0].FailureKind.Valid || events[0].FailureKind.String != "transient_http" {
 		t.Fatalf("expected recovered transient_http success event, got %+v", events[0])
 	}
 	if !events[0].ModelID.Valid || events[0].ModelID.String != route.targetModelID || !events[0].EndpointID.Valid || int(events[0].EndpointID.Int32) != route.endpointIDs[0] {
 		t.Fatalf("expected recovery event model/endpoint snapshot %q/%d, got %+v", route.targetModelID, route.endpointIDs[0], events[0])
 	}
-	if !events[1].FailureKind.Valid || events[1].FailureKind.String != "transient_http" || events[1].ConsecutiveFailures != 1 || events[1].CooldownSeconds != 60 {
-		t.Fatalf("expected trailing unbanned transient_http event after recovery, got %+v", events[1])
+}
+
+func TestRuntimeLoadBalanceDeferredTargetReportsBanExpiryOnce(t *testing.T) {
+	harness := newRecoveryHarness(t, 1)
+	profileID := harness.activeProfileID(t)
+	waiting := newScriptedUpstream(t, http.StatusOK, map[string]any{"id": "waiting"})
+	route := seedSelectorRoute(t, harness, selectorRouteSeed{
+		profileID: profileID, prefix: "expired-ban", strategyType: "fill-first",
+		endpoints: []selectorEndpointSeed{
+			{label: "waiting", baseURL: waiting.baseURL("/waiting"), priority: 0},
+			{label: "ready", baseURL: harness.upstream.baseURL("/ready"), priority: 1},
+		},
+	})
+	expired, retryAt := time.Now().Add(-time.Minute), time.Now().Add(time.Minute)
+	harness.seedRuntimeState(t, runtimeStateSeed{
+		ProfileID: profileID, ConnectionID: route.connectionIDs[0],
+		BanMode: "temporary", BannedUntilAt: &expired, NextRetryAt: &retryAt,
+	})
+
+	for range 2 {
+		response := harness.requestJSON(t, http.MethodPost, "/v1/chat/completions", chatCompletionsBody(route.publicModelID, "deferred ban expiry"), nil)
+		assertStatus(t, response, http.StatusOK)
+	}
+	if got := len(waiting.requestsSnapshot()); got != 0 {
+		t.Fatalf("expected the ready peer to win without launching the waiting target, got %d launches", got)
+	}
+	events := loadLoadbalanceEvents(t, harness.conn, profileID, route.connectionIDs[0])
+	assertLoadbalanceEventTypeSequence(t, events, "unbanned")
+	if !events[0].NextRetryAt.Valid || events[0].BannedUntilAt.Valid || events[0].BanMode.String != "off" {
+		t.Fatalf("expected the ban to lift without clearing the retry wait, got %+v", events[0])
 	}
 }
 

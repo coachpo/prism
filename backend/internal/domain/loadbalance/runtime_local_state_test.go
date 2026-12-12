@@ -228,10 +228,31 @@ func TestSnapshotReadsDoNotConsumeExpiredTemporaryBan(t *testing.T) {
 	}
 }
 
+func TestRuntimeAttemptReportsExpiredBanWhileRetryWaitContinues(t *testing.T) {
+	store := NewLocalRuntimeStateStore()
+	nowAt := time.Date(2026, time.April, 25, 12, 0, 0, 0, time.UTC)
+	ban := RuntimeStrategy{CycleRetryAttemptLimit: 1, BanMode: "temporary", BanCumulativeRetryAttemptThreshold: 1, BanDurationSeconds: 1}
+	store.RecordRuntimeTransportFailure(1, 20, 200, ban, nowAt)
+	// A request launched under the previous strategy can fail after the ban starts.
+	previous := RuntimeStrategy{RetryBaseDelayMS: 5000, BanMode: "off"}
+	store.RecordRuntimeTransportFailure(1, 20, 200, previous, nowAt.Add(time.Millisecond))
+	attempt := RuntimeConnectionAttemptInput{ProfileID: 1, ModelConfigID: 20, ConnectionID: 200, ObservedAt: nowAt.Add(time.Second)}
+
+	first := store.TryBeginConnectionAttempt(attempt)
+	if !first.Skipped || !first.DeferredForRetryWait || first.UnbannedRecord == nil {
+		t.Fatalf("expected one ban lift while deferring for retry, got %+v", first)
+	}
+	attempt.AllowRetryWait = true
+	if fallback := store.TryBeginConnectionAttempt(attempt); fallback.Skipped || fallback.UnbannedRecord != nil {
+		t.Fatalf("expected fallback without another ban lift, got %+v", fallback)
+	}
+}
+
 func TestRuntimeAttemptAdmitsRetryWaitOnlyAsLastResort(t *testing.T) {
 	nowAt := time.Date(2026, time.April, 25, 12, 0, 0, 0, time.UTC)
 	retryAt := nowAt.Add(time.Minute)
 	retryWait := RuntimeConnectionState{ConnectionID: 200, BanMode: "off", NextRetryAt: &retryAt, CycleRetryAttempts: 1, CumulativeRetryAttempts: 1}
+	expiredRetryWait := RuntimeConnectionState{ConnectionID: 200, BanMode: "off", NextRetryAt: timePointer(nowAt.Add(-time.Millisecond))}
 	banned := RuntimeConnectionState{ConnectionID: 200, BanMode: "until_reset", NextRetryAt: &retryAt, CycleRetryAttempts: 2, CumulativeRetryAttempts: 2}
 	tests := []struct {
 		name           string
@@ -242,6 +263,7 @@ func TestRuntimeAttemptAdmitsRetryWaitOnlyAsLastResort(t *testing.T) {
 	}{
 		{name: "retry wait defers on the first pass", state: retryWait, wantSkipped: true, wantDeferred: true},
 		{name: "retry wait admits on the last-resort pass", state: retryWait, allowRetryWait: true},
+		{name: "expired retry wait admits without an unban", state: expiredRetryWait},
 		{name: "ban skips even on the last-resort pass", state: banned, allowRetryWait: true, wantSkipped: true},
 	}
 	for _, test := range tests {
@@ -251,6 +273,9 @@ func TestRuntimeAttemptAdmitsRetryWaitOnlyAsLastResort(t *testing.T) {
 			decision := store.TryBeginConnectionAttempt(RuntimeConnectionAttemptInput{ProfileID: 1, ModelConfigID: 20, ConnectionID: 200, Policy: runtimeAdmissionPolicy{RespectQPSLimit: true, RespectInFlightLimits: true}, ObservedAt: nowAt, AllowRetryWait: test.allowRetryWait})
 			if decision.Skipped != test.wantSkipped || decision.DeferredForRetryWait != test.wantDeferred || decision.AdmissionReason != "" {
 				t.Fatalf("expected skipped=%t deferred=%t, got %+v", test.wantSkipped, test.wantDeferred, decision)
+			}
+			if decision.UnbannedRecord != nil {
+				t.Fatalf("expected no unban, got %+v", *decision.UnbannedRecord)
 			}
 		})
 	}
@@ -268,7 +293,8 @@ func TestRuntimeLocalRetryWindowResetsCycleOnly(t *testing.T) {
 	if decision.Skipped || decision.AdmissionReason != "" {
 		t.Fatalf("expected retry window expiry to allow the next attempt, got %+v", decision)
 	}
-	state, ok := store.SnapshotConnectionState(1, 300)
+	// Read the stored state without refreshing a copy on the test machine's clock.
+	state, ok := store.SnapshotConnectionStates(1, []RuntimeConnectionRef{{ModelConfigID: 30, ConnectionID: 300}})[300]
 	if !ok || state.CycleRetryAttempts != 0 || state.CumulativeRetryAttempts != 1 || state.NextRetryAt != nil {
 		t.Fatalf("expected cycle reset with cumulative attempts preserved, got %+v ok=%t", state, ok)
 	}

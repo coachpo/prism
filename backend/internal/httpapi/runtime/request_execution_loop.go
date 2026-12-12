@@ -60,8 +60,8 @@ func (s *Service) executeRequest(ctx context.Context, method string, plan reques
 		lifecycle := runtimeAttemptLifecycle{LaunchOrdinal: state.nextLaunchOrdinal, AttemptTrigger: state.nextLaunchTrigger(plan, index, terminalAttempts[index])}
 		outcome := s.executeSingleAttempt(ctx, method, plan, requestQuery, terminalAttempts[index], bodySource, lifecycle, launches[cursor].lastResort)
 		if outcome.RetryWaitDeferred {
+			// A deferred attempt can still report a ban expiry before the fallback pass.
 			launches = append(launches, plannedLaunch{index: index, lastResort: true})
-			continue
 		}
 		hasLaterCandidate := cursor < len(launches)-1
 		result, done, err := s.handleSingleExecutionOutcome(ctx, plan, &state, outcome, hasLaterCandidate, limits.MaxAttempts)
