@@ -1,4 +1,5 @@
 export * from "./design-system"
+export { coverageNotice } from "./coverageNotice"
 export { rewriteQueryKeys } from "./api/queryKeys"
 export { getRewriteMutationInvalidationKeys, invalidateRewriteMutationScope } from "./api/queryInvalidation"
 export { rewriteTableColumns } from "./table/rewriteTable"
