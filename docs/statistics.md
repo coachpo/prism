@@ -6,7 +6,7 @@
 
 A request ID identifies a stored row. An ingress ID groups [retained chains](observability-api/request-logs.md) including retries and failovers. Planning and admission diagnostics are not upstream launches. Keep actual execution distinct from a selected route. Read [status and duration](observability-api/request-detail.md) by row kind: upstream completion timing takes precedence over attempt timing. A header sample does not prove a stream completed.
 
-Use the server's [cost segments](../backend/internal/domain/stats/cost_segments.go), separating reporting epochs from legacy currency groups. Only priced, trusted evidence contributes to amounts within one identified segment. A trusted zero is a sample, not missing evidence. The `l.__unknown__` segment and its selected-card roles keep counts but have null amounts. Individual requests and finalized chains retain their own costs.
+Use the server's [cost segments](../backend/internal/domain/stats/cost_segments.go), separating reporting epochs from legacy currency groups. Only priced, trusted evidence contributes to amounts, and only within one epoch segment (`e.N`) or one legacy currency-code segment (`l.AAA`). A trusted zero is a sample, not missing evidence. The `l.__unknown__` segment and its selected-card roles keep counts but have null amounts. Individual requests and finalized chains retain their own costs.
 
 ## Dashboard And Analytics REST Polling
 
