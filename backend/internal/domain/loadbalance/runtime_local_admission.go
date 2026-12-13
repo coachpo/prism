@@ -133,15 +133,17 @@ func (s *LocalRuntimeStateStore) TryBeginConnectionAttempt(input RuntimeConnecti
 	defer state.mu.Unlock()
 
 	decision := RuntimeConnectionAttemptDecision{}
-	// A retry wait keeps the target eligible as a last resort, so its expiry is not an unban.
-	wasTemporarilyBanned := strings.EqualFold(strings.TrimSpace(state.state.BanMode), "temporary")
-	if changed := state.refreshAvailabilityLocked(nowAt); changed && wasTemporarilyBanned {
-		record := state.snapshotLocked()
-		if record.BanMode == "off" && record.BannedUntilAt == nil {
-			decision.UnbannedRecord = &record
-		}
-	}
+	previousBanMode := normalizeBanMode(state.state.BanMode)
+	previousBannedUntilAt := state.state.BannedUntilAt
+	changed := state.refreshAvailabilityLocked(nowAt)
 	snapshot := state.snapshotLocked()
+	if changed && previousBanMode == "temporary" && snapshot.BanMode == "off" && snapshot.BannedUntilAt == nil {
+		// Record the lifted ban, but keep the refreshed retry state if both timers expired.
+		record := snapshot
+		record.BanMode = previousBanMode
+		record.BannedUntilAt = cloneTimePointer(previousBannedUntilAt)
+		decision.UnbannedRecord = &record
+	}
 	if snapshot.isBanned(nowAt) {
 		return RuntimeConnectionAttemptDecision{Skipped: true}
 	}

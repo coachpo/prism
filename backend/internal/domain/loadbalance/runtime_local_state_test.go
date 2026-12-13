@@ -218,9 +218,7 @@ func TestSnapshotReadsDoNotConsumeExpiredTemporaryBan(t *testing.T) {
 				t.Fatalf("expected the read to show the expired ban as lifted, got %+v", got)
 			}
 			first := store.TryBeginConnectionAttempt(attempt)
-			if first.UnbannedRecord == nil || first.UnbannedRecord.BanMode != "off" || first.UnbannedRecord.BannedUntilAt != nil {
-				t.Fatalf("expected the next attempt to report the ban lift, got %+v", first)
-			}
+			assertExpiredBanRecord(t, first.UnbannedRecord, bannedUntil)
 			if second := store.TryBeginConnectionAttempt(attempt); second.UnbannedRecord != nil {
 				t.Fatalf("expected the ban lift to be reported once, got %+v", *second.UnbannedRecord)
 			}
@@ -239,12 +237,20 @@ func TestRuntimeAttemptReportsExpiredBanWhileRetryWaitContinues(t *testing.T) {
 	attempt := RuntimeConnectionAttemptInput{ProfileID: 1, ModelConfigID: 20, ConnectionID: 200, ObservedAt: nowAt.Add(time.Second)}
 
 	first := store.TryBeginConnectionAttempt(attempt)
-	if !first.Skipped || !first.DeferredForRetryWait || first.UnbannedRecord == nil {
-		t.Fatalf("expected one ban lift while deferring for retry, got %+v", first)
+	if !first.Skipped || !first.DeferredForRetryWait {
+		t.Fatalf("expected deferral for retry, got %+v", first)
 	}
+	assertExpiredBanRecord(t, first.UnbannedRecord, attempt.ObservedAt)
 	attempt.AllowRetryWait = true
 	if fallback := store.TryBeginConnectionAttempt(attempt); fallback.Skipped || fallback.UnbannedRecord != nil {
 		t.Fatalf("expected fallback without another ban lift, got %+v", fallback)
+	}
+}
+
+func assertExpiredBanRecord(t *testing.T, record *RuntimeConnectionState, bannedUntil time.Time) {
+	t.Helper()
+	if record == nil || record.BanMode != "temporary" || record.BannedUntilAt == nil || !record.BannedUntilAt.Equal(bannedUntil) {
+		t.Fatalf("expected the temporary ban ending at %v, got %+v", bannedUntil, record)
 	}
 }
 

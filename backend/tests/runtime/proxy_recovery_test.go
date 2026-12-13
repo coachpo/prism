@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coachpo/prism/backend/internal/domain/loadbalance"
 	runtimeapi "github.com/coachpo/prism/backend/internal/httpapi/runtime"
 )
 
@@ -130,7 +131,8 @@ func TestRuntimeLoadBalanceDeferredTargetReportsBanExpiryOnce(t *testing.T) {
 			{label: "ready", baseURL: harness.upstream.baseURL("/ready"), priority: 1},
 		},
 	})
-	expired, retryAt := time.Now().Add(-time.Minute), time.Now().Add(time.Minute)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	expired, retryAt := now.Add(-time.Minute), now.Add(time.Minute)
 	harness.seedRuntimeState(t, runtimeStateSeed{
 		ProfileID: profileID, ConnectionID: route.connectionIDs[0],
 		BanMode: "temporary", BannedUntilAt: &expired, NextRetryAt: &retryAt,
@@ -145,8 +147,17 @@ func TestRuntimeLoadBalanceDeferredTargetReportsBanExpiryOnce(t *testing.T) {
 	}
 	events := loadLoadbalanceEvents(t, harness.conn, profileID, route.connectionIDs[0])
 	assertLoadbalanceEventTypeSequence(t, events, "unbanned")
-	if !events[0].NextRetryAt.Valid || events[0].BannedUntilAt.Valid || events[0].BanMode.String != "off" {
-		t.Fatalf("expected the ban to lift without clearing the retry wait, got %+v", events[0])
+	event := events[0]
+	if !event.NextRetryAt.Valid || !event.NextRetryAt.Time.Equal(retryAt) || event.BanMode.String != "temporary" || !event.BannedUntilAt.Valid || !event.BannedUntilAt.Time.Equal(expired) {
+		t.Errorf("expected temporary ban ending at %v and retry at %v, got %+v", expired, retryAt, event)
+	}
+	filters := loadbalance.EventQueryFilters{TerminalTargetID: &route.connectionIDs[0]}
+	page, err := loadbalance.ListEvents(t.Context(), harness.conn, profileID, filters, loadbalance.EventQueryBounds{}, loadbalance.EventSortDesc, 1, nil, 0, time.Now())
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("expected one event, got %d: %v", len(page.Items), err)
+	}
+	if summary := page.Items[0].Summary; summary.Version != 1 || summary.Code != "loadbalance.unbanned" || summary.Params.EvidenceState != "complete" {
+		t.Fatalf("expected complete unbanned summary, got %+v", summary)
 	}
 }
 
