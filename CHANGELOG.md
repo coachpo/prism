@@ -2,6 +2,12 @@
 
 See [deployment acceptance](docs/deployment-e2e.md) for historical image availability and deployment observations.
 
+## Unreleased
+
+- Cost reports separate currencies and reporting epochs instead of adding unlike amounts. Request exports preserve the selected cohort, including an explicit 24-hour window for a single ingress.
+- The load-balancing timeline identifies the temporary ban that expired, even when the retry wait ended at the same time.
+- Replaying a confirmed retention policy save after a lost response no longer requires a second confirmation.
+
 ## v1.1.21
 
 - Reroute a request after a provider error in the first SSE event without cooling down the rejected Terminal Target or incrementing its shared Ban Policy failure state. The next launch is recorded as `reroute`. See [ADR 0001](docs/adr/0001-keep-stream-start-rejections-request-scoped.md).

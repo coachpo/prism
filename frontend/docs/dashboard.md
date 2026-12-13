@@ -40,7 +40,7 @@ Window KPI amounts and their selected-card breakdown come from the first currenc
 
 Trend, Errors, Activity and Terminal Targets share the selected window. Trend and Errors use the same [scope-specific metric catalog](../src/features/observe/observeSearch.ts); withdraw stale data on cohort changes, not silently alias metrics. Carry the signed error cohort into Requests. Activity opens finalized ingress chains; Terminal Targets belongs to the selected endpoint and distinguishes final execution from route attempts. Open exact Activity chains without a new time preset or query context.
 
-Open an Errors remainder only with its [server-supplied filter set](../../docs/observability-api/usage-errors.md). Each expanded service pages through its own [Terminal Target results](../src/features/observe/useTerminalTargetDetails.ts); a retry requests the failed page. These are rolling reads, not a frozen ranking. Use the service summary, not a sum of the visible rows.
+Open an Errors remainder only with its [server-supplied filter set](../../docs/observability-api/usage-errors.md). Each expanded service pages through its own [Terminal Target results](../src/features/observe/useTerminalTargetDetails.ts); a retry requests the failed page. These are rolling reads, not a frozen ranking.
 
 Read on entry, URL changes, refresh and retry. Automatic refresh is opt-in. Pause in hidden tabs, prevent overlapping cycles and cancel work on exit or identity change. Keep fragment failures independent. Mark stale data; show a separate observation time for stale or differently timed fragments. Complete the current read cycle before a page refresh. Reissue signed contexts and keep an error selection only if the new response still owns it, refreshing its filters and context together.
 
@@ -97,7 +97,7 @@ Display the current reporting currency, not internal epochs. Use [migration pref
 - Retention jobs are a snapshot. Refresh loaded pages serially with new cursors and replace them together. Keep progress and cleanup results independently pageable. Allow queued manual cancellation, not cancellation of running manual purges. Automatic cancellation can remain pending.
 - Distinguish disabled, metadata-only and body capture in [audit settings](../../docs/audit.md). Show bounded storage and capture limits; distinguish exact, estimated and unavailable evidence.
 
-5. Startup settings are maintained through the [bootstrap file](../../docs/operations.md#startup-config-file).
+Startup settings are maintained through the [bootstrap file](../../docs/operations.md#startup-config-file).
 
 Require the applicable acknowledgements for no safely active key, permissive access or session invalidation. Broadcast a new generation and re-bootstrap after a successful change. Redirect to login on the server's clear-and-login instruction.
 

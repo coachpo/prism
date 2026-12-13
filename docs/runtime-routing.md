@@ -34,7 +34,7 @@ After native model/path rewriting apply each target's [validated overlay](../bac
 
 On re-encoding discard stale body-dependent headers from all sources and recompute length. Non-identity encoding fails on overlaid Gemini requests with 415; body-bound operations can instead fail JSON parsing with 400.
 
-One configured candidate requires a replayable body for the request. A Gemini path probe must not validate or overlay an unread body. Apply [body limits](runtime-api.md#unsupported-routes-and-methods) per attempt; retries, failovers and reroutes must not share mutable bodies.
+If any candidate has an overlay, the entire request needs a replayable body. Apply [body limits](runtime-api.md#unsupported-routes-and-methods) per attempt; retries, failovers and reroutes must not share mutable bodies.
 
 Invalid persisted parameters block an initial snapshot; on refresh retain the last good one. Do not echo values in validation errors or logs. Capture audit and generation evidence from each final upstream body under the applicable [capture limits](audit.md).
 
@@ -42,7 +42,7 @@ Invalid persisted parameters block an initial snapshot; on refresh retain the la
 
 A target lease precedes a provider launch. The [runtime transport](../backend/internal/httpapi/runtime/service.go) adds no strategy timeout or active connection cap. `runtime.sideEffects.attemptTimeout` budgets activity handoff, not provider requests.
 
-Freeze a single planning instant across probes, schedule evaluation and pricing. Recheck admission and bans at execution time. Select operation hooks by their registered collection, not a name heuristic: count and compact operations have dedicated handling. See [routing failures](runtime-api.md#routing-failures) for partial versus exclusive exclusions. Retry waits defer a candidate; bans exclude it.
+Use the ingress time for route selection, schedule evaluation and pricing, regardless of upload duration. Recheck admission and bans at execution time. Select operation hooks by their registered collection, not a name heuristic: count and compact operations have dedicated handling. See [routing failures](runtime-api.md#routing-failures) for partial versus exclusive exclusions. Retry waits defer a candidate; bans exclude it.
 
 Retry and ban state, capacity, leases and rotation cursors are process-local. Restart loses these observations; retained SQL compatibility tables are not the current provider. Use durable events for history.
 

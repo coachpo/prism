@@ -21,13 +21,15 @@ The registered operation name is the telemetry identity, not a family alias. Gem
 
 An unregistered operation returns 404; a wrong method returns 405 with `Allow`. [Registry rejection](../backend/internal/httpapi/runtime/ingress.go) precedes body reads, planning, target admission, provider calls, telemetry, audit and feedback.
 
-Forwarded operations share the [request-size limit](../backend/internal/platform/bodylimits/body_limits.go). Oversize returns `413 request_body_too_large` with the byte limit. A known oversized length fails before planning. For unknown lengths on path-bound Gemini requests, candidate probing can precede detection.
+Forwarded operations share the [request-size limit](../backend/internal/platform/bodylimits/body_limits.go). Oversize returns `413 request_body_too_large` with the byte limit. A known oversized length fails before planning. For an unknown-length Gemini upload, routing precedes size detection. A directly streamed body can already have reached the provider when the limit is hit. The cancelled attempt remains visible; the final 413 does not count as a provider failure.
 
 If any planned candidate has [request overlays](management-api/targets.md), require a JSON object (400) and identity encoding for Gemini (415). Recheck the merged size per attempt (413). Reject before Terminal Target admission, failure counting, provider transport and audit-body capture.
 
 ## Routing Failures
 
-Only enabled direct entries qualify as roots. A non-entry returns 404 without request history, but an enabled child may serve a parent. [Strategy and availability](load-balancing.md) determine which leaves remain. A retry delay lowers priority, not eligibility. [Try waiting targets](../backend/internal/httpapi/runtime/request_execution_loop.go) in planned order after nonwaiting candidates. A ban still excludes a target. No eligible target and exhausted admission both return 503; `admission_exhausted` identifies the latter when all otherwise eligible attempts were blocked.
+Only enabled direct entries qualify as roots. A non-entry returns 404 without request history, but an enabled child may serve a parent. [Strategy and availability](load-balancing.md) determine which leaves remain. A retry delay lowers priority, not eligibility. [Try waiting targets](../backend/internal/httpapi/runtime/request_execution_loop.go) in planned order after nonwaiting candidates. A ban still excludes a target. With no eligible target, no attempt starts and the gateway returns 503. If admission blocks all otherwise eligible attempts, the response is `503 admission_exhausted`.
+
+If all launched transports fail with no response to return, the [gateway](../backend/internal/httpapi/runtime/request_execution.go) returns `502 transport_error`. Exhausting the launch budget returns `503 attempt_budget_exhausted`. Neither final error adds a fictitious upstream attempt.
 
 [Schedule errors](../backend/internal/httpapi/runtime/planning_schedule_codes.go) are 503 only under exclusive schedule attribution: `terminal_target_schedule_closed` when all evaluated targets were closed, `terminal_target_schedule_unresolvable` if any timezone could not resolve. Mixed causes keep the ordinary error with a partial exclusion count. Respect truncated identity lists and unknown next-open times; do not infer missing timestamps.
 

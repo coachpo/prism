@@ -30,4 +30,4 @@ The preview covers all active templates, even when only the first page is visibl
 
 The commit applies the entire sealed draft atomically. If the commit succeeds but the settings refresh fails, retry only the settings read.
 
-Historical FX is read-only. [Archiving unused FX](../../backend/internal/httpapi/management/settings/currency_migration_archive.go) records evidence without changing the active epoch, template prices or source mappings.
+Historical FX is read-only. [Archiving unused FX](../../backend/internal/httpapi/management/settings/currency_migration_archive.go) records evidence without changing the active epoch, template prices or source mappings. Archive only if unused FX is the sole inventory issue and no FX evidence has dependents. Every active template must belong to the current currency and epoch, with input and output prices on every required card and schedule evidence for peak/valley pricing. Zero is a price; specialty prices are optional.

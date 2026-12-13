@@ -8,7 +8,7 @@ Use the [quick start](../README.md#quick-start) for a new installation. Apply th
 
 ## Local Tooling and Build Workflow
 
-For development only, [start.sh](../start.sh) loads the root `.env` without overriding shell values. Use an isolated `PRISM_DATABASE_COMPOSE_PROJECT`: the launcher takes down its selected Compose project before starting PostgreSQL. Never select a retained installation.
+For development only, [start.sh](../start.sh) loads the root `.env` without overriding shell values. Set a distinct `PRISM_DATABASE_COMPOSE_PROJECT` for each worktree. Detached checkouts all default to `prism`, and the launcher takes down its selected Compose project before starting PostgreSQL. Never select a retained installation.
 
 A relative `PRISM_CONFIG_PATH` starts at the repository root; a leading `~/` starts at the current user's home directory. The launcher validates the selected bootstrap before taking control of local services.
 

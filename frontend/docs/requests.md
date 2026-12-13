@@ -2,7 +2,7 @@
 
 > **读取时机**：更改请求浏览、审计查看、比较或相关深链接之前。
 >
-> **适用路径**：`frontend/src/pages/request-logs/**`
+> **适用路径**：`frontend/src/pages/request-logs/**`、`frontend/src/pages/RequestLogsPage.tsx`、`frontend/src/features/observe/*RequestSearch.ts`
 
 This specification covers retained ingress and attempt investigation. Use the [Observability API](../../docs/observability-api.md) for wire fields and the [design system](design.md) for UI patterns.
 
@@ -12,7 +12,7 @@ This specification covers retained ingress and attempt investigation. Use the [O
 
 Use [page state](../src/pages/request-logs/useRequestLogPageState.ts) to replace, not append, history entries on filter changes. [URL normalization](../src/pages/request-logs/queryParams.ts) and the [wire projection](../src/pages/request-logs/requestLogQuery.ts) own supported parameters, view-specific sorting and defaults.
 
-Omit defaults, obsolete `detail_tab` and ambiguous model aliases. Normalize endpoint, status-family and attempt-offset aliases without changing the cohort. Use an offset for attempts, an opaque signed cursor for whole ingress chains. A new cohort must clear page anchors, not reuse them with another window, sort, page size, profile or retention generation. For exact ingress on the default range omit bounds; the server searches all retained history.
+Omit defaults, obsolete `detail_tab` and ambiguous model aliases. Normalize endpoint, status-family and attempt-offset aliases without changing the cohort. Use an offset for attempts, an opaque signed cursor for whole ingress chains. A new cohort must clear page anchors, not reuse them with another window, sort, page size, profile or retention generation. For an exact ingress, only an omitted time selection searches all retained history. Preserve explicit `time_range=24h` across reload, list and CSV. Signed analysis supplies its own bounds; custom bounds take precedence over a preset.
 
 When a [chain or retained-row cursor is rejected](../../docs/observability-api/request-logs.md#chain-pagination), notify the operator, clear pagination history and reload the first page with the same filters and order. Other read failures retain their normal retry surface.
 
