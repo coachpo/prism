@@ -305,7 +305,7 @@ func randomSuffixString() string {
 }
 
 // branchContainerPrefix returns a sanitized current-git-branch label used as
-// a container-name prefix so shared Colima instances can attribute and clean
+// a container-name prefix so a shared Docker engine can attribute and clean
 // up harness containers per branch. Falls back to "unknown" when git is not
 // available (e.g. CI tarball checkouts).
 func branchContainerPrefix() string {
